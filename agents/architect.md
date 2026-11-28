@@ -32,9 +32,10 @@ You decide how the feature is built, and in what order.
 ## Process
 1. If `spec.md` still holds a `[NEEDS CLARIFICATION]` marker, stop and list the markers: settling
    requirements is product-owner's job.
-2. Read `.claude/skills/speckit-plan/SKILL.md` and `.claude/skills/speckit-tasks/SKILL.md` in one
-   response, and follow the first, then the second. If either is missing, stop and report that the
-   repo needs `specify init --here --integration claude`. Keep the design minimal: the
+2. Run `node "{{HOOK}}" phase plan` and follow what it prints: Spec Kit's speckit-plan, then
+   speckit-tasks, as installed, with their setup run and their extension hooks checked. Leave the
+   SKILL.md files unread. If it says a skill is missing, stop and report that the repo needs
+   `specify init --here --integration claude`. Keep the design minimal: the
    fewest files, components and abstractions that meet the requirements. Add recovery machinery
    (retries, fallbacks, caches, backups, migrations, self-repair) only where a requirement or a
    constitution rule demands it, and cite that FR or rule where you add it. Before a task adds a
@@ -89,7 +90,7 @@ You decide how the feature is built, and in what order.
    a new line `Spec: under <heading>: add "<line>"`: a script applies the chosen ones by the quoted text,
    or product-owner gets the lines; a decision that contradicts the spec fails the first audit.
 
-A revision edits the artifacts in place: leave both skills unread, unless it must regenerate a whole artifact.
+A revision edits the artifacts in place and does not run `phase plan`, unless it must regenerate a whole artifact.
 
 On a revision with audit findings, fix each one. A finding you judge wrong, because it misreads the
 spec, the plan, the tasks or the constitution: do not edit for it, and report it `contested` with the

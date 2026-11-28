@@ -253,8 +253,8 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Other features' specs are not inputs. text, unseen (cost).
 
 ### agents/product-owner.md: Process
-<!-- fingerprint: 18632438 -->
-- Stop without `.specify/` or the skill; a new feature reads speckit-specify, a revision leaves it unread. pinned; e2e that nothing is preloaded (#257); no hook.
+<!-- fingerprint: afdd4e85 -->
+- Stop without `.specify/` or the skill; a new feature runs `phase specify <short-name>` and follows speckit-specify from what it prints, a revision does not run it. pinned; script `phase` (what it prints, and that the installed hook takes the command the body names: `test/hook-phase.test.mjs`, #461); e2e that nothing is preloaded (#257); no hook, so reading the SKILL.md file instead costs tokens and is unseen.
 - An answer goes under `## Clarifications`, `### Session`, as `- Q: ... → A: ...`, and into what it settles; an answered question leaves `## Open Questions`. pinned; spec-auditor reads the result; hook `gate` holds the architect while one is listed (#427).
 - A finding judged wrong is reported `contested` with its file:line; an upheld contest is recorded. pinned.
 - At most 5 open questions, highest impact first, each with 2 to 4 options (AskUserQuestion's limit, #216) or at most 5 words. pinned, unseen.
@@ -283,9 +283,9 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Other features' artifacts are not inputs. text, unseen (cost).
 
 ### agents/architect.md: Process
-<!-- fingerprint: d348aafe -->
+<!-- fingerprint: 99a18c08 -->
 - Stop on a `[NEEDS CLARIFICATION]` marker. text.
-- A first plan reads speckit-plan and speckit-tasks, a revision leaves them unread. pinned; e2e that nothing is preloaded (#257); no hook.
+- A first plan runs `phase plan` and follows speckit-plan, then speckit-tasks, from what it prints, a revision does not run it. pinned; script `phase` (`test/hook-phase.test.mjs`, #461); e2e that nothing is preloaded (#257); no hook.
 - Minimal design; recovery machinery only where an FR or rule demands it. text; spec-auditor checks.
 - Grep for an existing function before a task adds one. pinned; spec-auditor checks (HIGH).
 - Each fact once; write `research.md`, `data-model.md`, `contracts/`, `quickstart.md` only when needed. pinned (facts once), text.

@@ -46,7 +46,11 @@
 //   clarifications --recommended Not a hook: /speckit-team's spec stop runs it when every answer is the recommended one
 //                           (#427). Records spec.md's `## Open Questions` under `## Clarifications` and drops the section,
 //                           or changes nothing and exits 1. `gate` refuses an architect or spec-auditor launch while one is open
-import { execFileSync } from 'node:child_process';
+//   phase specify [<short-name>] | phase plan  Not a hook: product-owner's and architect's first call on a first run (#461).
+//                           Prints Spec Kit's installed skill for the phase with what a script can work out written in: the
+//                           extension hooks checked, the setup run by Spec Kit's own scripts. What it cannot work out stays
+//                           as the skill wrote it; exit 1 only for a missing skill or an argument it does not take
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -121,7 +125,7 @@ const starterText = (name) => `# ${name}: project instructions\n\n`
 const [mode, ...args] = process.argv.slice(2);
 // `project` and `check` are run by the skills from Bash, not by Claude Code: they answer on stdout with
 // exit 0 or 1, written synchronously, since a pipe on Windows drops what is still queued at process.exit.
-const CLI = mode === 'project' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'probe';
+const CLI = mode === 'project' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
 const projectSay = (text, code) => { fs.writeSync(1, `${text}\n`); process.exit(code); };
 const projectRefuse = (why) => projectSay(`speckit-team: ${mode}: ${why}`, 1);
 // Claude Code always sends a JSON object, so anything else is a wiring fault. Parsing must not throw:
@@ -2112,6 +2116,230 @@ if (mode === 'clarifications') {
   }
   fs.writeFileSync(path.join(root, specRel), r.spec);
   projectSay(`speckit-team: clarifications: recorded ${r.answers.map((a) => `${a.id}: ${a.letter}`).join(', ')} as recommended in ${specRel}`, 0);
+}
+// `phase <specify [short-name]|plan>` (#461): Spec Kit's phase skills, partially evaluated. product-owner and architect
+// each spent more than one response a launch on setup alone (docs/measurements.md, "Spec Kit's setup calls in agent
+// transcripts"): reading extensions.yml for each skill's two hook checks, running the setup scripts, numbering a
+// directory. Each of those steps has one answer in a given repository, so this command works it out and prints the
+// installed skill with the answer in place of the instructions to find it. Nothing of Spec Kit is copied here: the
+// text is the SKILL.md the repository has, a setup is run by the script that text names, the directory is made by
+// Spec Kit's create-new-feature. Whatever cannot be worked out (a renamed section, a script that fails, a YAML form
+// the reader does not take, a hook that must run first) stays as the skill wrote it, with a `note:` line, so the
+// worst case is what the agents did before. Exit 1 only for a missing skill or an argument it does not take.
+const PHASES = { specify: ['speckit-specify'], plan: ['speckit-plan', 'speckit-tasks'] };
+// Claude Code saves a Bash output over 30,000 characters to a file, and reading that file back costs it twice.
+const PHASE_CAP = 26000;
+const SHORT_NAME = /^[A-Za-z0-9]+(-[A-Za-z0-9]+){0,7}$/;
+const HOOK_SECTION = /^## (Pre-Execution Checks|Mandatory Post-Execution Hooks)[ \t]*\n/;
+// A skill's setup step: a script of Spec Kit's own and its flags, nothing a shell would read.
+const SETUP_RUN = /Run `(\.specify\/scripts\/[\w./-]+\.(?:ps1|sh))((?: --?[A-Za-z][\w-]*)*)`.*$/m;
+// Spec Kit's script that numbers a feature directory, copies the spec template into it and writes feature.json:
+// the variant init-options.json names, its JSON flag, its timestamp flag, its short-name flag.
+const CREATE_FEATURE = [['ps', '.specify/scripts/powershell/create-new-feature.ps1', '-Json', '-Timestamp', '-ShortName'],
+  ['sh', '.specify/scripts/bash/create-new-feature.sh', '--json', '--timestamp', '--short-name']];
+const TOO_LONG = 'Not printed: it would pass what one Bash output holds.';
+const unfronted = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---\n+/, '');
+
+// The `hooks:` map of .specify/extensions.yml as Spec Kit writes it: events, each a block list of flat mappings of
+// scalars. An empty map without the file; null for any other YAML form, and the skills' own checks then stand.
+function extensionHooks() {
+  const text = readOr(path.join(root, '.specify', 'extensions.yml'), undefined);
+  const out = Object.create(null);
+  if (text === undefined) return out;
+  let inHooks = false; let eventIndent = null; let list = null; let item = null; let keyCol = null;
+  const scalar = (v) => {
+    const s = (v ?? '').trim();
+    if (/^[|>{[&*!%@`]/.test(s)) return undefined;
+    const q = /^(['"])(.*)\1$/.exec(s);
+    return q ? q[2] : s.replace(/\s+#.*$/, '');
+  };
+  for (const line of text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')) {
+    if (!line.trim() || /^\s*#/.test(line) || /^(---|\.\.\.)\s*$/.test(line)) continue;
+    if (/^\S/.test(line)) {
+      inHooks = /^hooks:\s*(#.*)?$/.test(line);
+      if (!inHooks && /^hooks\s*:/.test(line) && !/^hooks:\s*(\{\s*\}|null|~)\s*(#.*)?$/.test(line)) return null;
+      list = null; item = null;
+      continue;
+    }
+    if (!inHooks) continue;
+    const indent = /^[ \t]*/.exec(line)[0];
+    if (indent.includes('\t')) return null;
+    const first = /^ *- +([\w-]+):(?: +(.*))?$/.exec(line);
+    if (first) {
+      const v = scalar(first[2]);
+      if (!list || v === undefined) return null;
+      keyCol = line.indexOf(first[1]);
+      item = Object.create(null); item[first[1]] = v; list.push(item);
+      continue;
+    }
+    const m = /^ *([\w.-]+):(?: +(.*))?$/.exec(line);
+    if (!m) return null;
+    eventIndent ??= indent.length;
+    if (indent.length === eventIndent) {
+      if (!/^(\[\s*\])?$/.test((m[2] ?? '').replace(/\s+#.*$/, '').trim())) return null;
+      list = []; out[m[1]] = list; item = null;
+      continue;
+    }
+    const v = scalar(m[2]);
+    if (!item || indent.length !== keyCol || v === undefined) return null;
+    item[m[1]] = v;
+  }
+  return out;
+}
+// The hooks of one event that Spec Kit's skills would act on, as slash commands: enabled, with no condition (a
+// condition is the HookExecutor's to judge, so the skills leave such a hook out). null when one says neither
+// `optional: true` nor `optional: false`, or names no command a skill folder could hold.
+function hooksAt(all, key) {
+  const live = (all[key] ?? []).filter((h) => !/^false$/i.test(h.enabled ?? '') && /^(null|~)?$/i.test(h.condition ?? ''));
+  if (live.some((h) => !/^\w[\w-]*(\.\w[\w-]*)*$/.test(h.command ?? '') || !/^(true|false)$/i.test(h.optional ?? ''))) return null;
+  const names = (optional) => [...new Set(live.filter((h) => /^true$/i.test(h.optional) === optional).map((h) => `/${h.command.replaceAll('.', '-')}`))];
+  return { must: names(false), may: names(true) };
+}
+// Spec Kit's own script, run as its skill says, from the repo root: its JSON object and what it said on stderr,
+// or why there is none. Only a missing interpreter tries the next one, so no script runs twice. PowerShell gets the
+// script through -Command, which can first set the output to UTF-8: redirected, Windows PowerShell and pwsh write
+// the OEM code page, where the tasks template's arrow is a control character no JSON parser takes. Every flag is
+// one this script matched or built ([\w-] only), so none needs quoting; the path is single-quoted.
+function runSpecKit(rel, flags) {
+  const file = path.join(root, rel);
+  if (!fs.existsSync(file)) return { error: `${rel} is not there` };
+  const ps = ['-NoProfile', ...(process.platform === 'win32' ? ['-ExecutionPolicy', 'Bypass'] : []), '-Command',
+    `[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; & '${file.replaceAll("'", "''")}' ${flags.join(' ')}`];
+  for (const argv of rel.endsWith('.ps1') ? [['pwsh', ...ps], ['powershell', ...ps]] : [['bash', file, ...flags]]) {
+    const r = spawnSync(argv[0], argv.slice(1), { cwd: root, encoding: 'utf8', timeout: 120000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (r.error?.code === 'ENOENT') continue;
+    // eslint-disable-next-line no-control-regex -- the colour codes PowerShell puts around an error
+    const said = lines(String(r.stderr ?? '').replace(/\x1b\[[0-9;]*m/g, '').replace(/\r/g, '')).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+      .join('; ').replaceAll('\\', '/').replace(/\.$/, '').slice(0, 300);
+    if (r.error || r.status !== 0) return { error: `it ${r.error ? `could not run: ${r.error.message}` : `exited ${r.status}`}${said ? `: ${said}` : ''}` };
+    const last = lines(String(r.stdout ?? '').replace(/\r/g, '')).map((l) => l.trim()).filter((l) => l.startsWith('{')).pop();
+    try {
+      const json = JSON.parse(last);
+      if (json && typeof json === 'object' && !Array.isArray(json)) return { json, said };
+    } catch { /* said below */ }
+    return { error: 'it printed no JSON object' };
+  }
+  return { error: `no ${rel.endsWith('.ps1') ? 'PowerShell (pwsh or powershell)' : 'bash'} on PATH` };
+}
+// What a script answered, on one line: `KEY=value` pairs with paths in forward slashes, which Read and Git Bash both
+// take. A value of several lines (the tasks template) goes to the end of the output, under its key.
+function answered(r, name, st) {
+  const pairs = Object.entries(r.json).map(([k, v]) => {
+    // setup-tasks lists the documents of a plan phase that, in this one call, has not run yet.
+    if (k === 'AVAILABLE_DOCS' && st.later) return `${k}=what the plan phase writes (this ran before it)`;
+    if (typeof v === 'string' && (v.includes('\n') || v.length > 400)) {
+      const title = `${k} (${name})`;
+      st.blocks.set(title, { title, text: v.replace(/\r\n?/g, '\n').trim(), instead: `${TOO_LONG} Take it from the file the other values name, or run the script yourself.` });
+      return `${k}=at the end of this output`;
+    }
+    return `${k}=${typeof v !== 'string' ? JSON.stringify(v) : path.isAbsolute(v) || /^[A-Za-z]:\\/.test(v) ? v.replaceAll('\\', '/') : v}`;
+  });
+  return `${pairs.join(', ')}.${r.said ? ` It said: ${r.said}.` : ''}`;
+}
+// A mandatory hook's own skill, printed once after the phase skills so that running it takes no read of its file.
+function instructionsOf(slash, st) {
+  if (!st.blocks.has(slash)) {
+    const rel = `.claude/skills/${slash.slice(1)}/SKILL.md`;
+    const text = readOr(path.join(root, rel), undefined);
+    st.blocks.set(slash, text === undefined ? null : { title: `${slash} (${rel})`, text: unfronted(text).trim(), instead: `${TOO_LONG} Read \`${rel}\`.` });
+  }
+  return st.blocks.get(slash);
+}
+// One skill with its extension-hook sections and its setup step worked out. `before` says what precedes the
+// Outline: 'must' for a mandatory hook, 'unknown' when the section stands unchecked, else null. Either holds the
+// setup back, since Spec Kit runs a before-hook first.
+function evaluateSkill(name, text, hooks, st) {
+  let before = null;
+  let body = unfronted(text).split(/^(?=## )/m).map((part) => {
+    const head = HOOK_SECTION.exec(part);
+    if (!head) return part;
+    const pre = head[1].startsWith('Pre');
+    const keys = [...new Set([...part.matchAll(/`hooks\.((?:before|after)_\w+)`/g)].map((m) => m[1]))];
+    const at = hooks && keys.length === 1 ? hooksAt(hooks, keys[0]) : null;
+    if (!at) { if (pre) before = 'unknown'; return part; }
+    if (pre && at.must.length) before = 'must';
+    const named = at.must.map((c) => `\`${c}\`${instructionsOf(c, st) ? ' (its instructions are at the end of this output)' : ''}`).join(' and ');
+    const it = at.must.length === 1 ? 'it' : 'them';
+    const may = at.may.length ? `Optional, for the user to run, so print no \`## Extension Hooks\` block: ${at.may.map((c) => `\`${c}\``).join(', ')}.` : '';
+    const say = at.must.length
+      ? [pre ? `run ${named} now and wait for ${it} before the Outline.` : `before you report, run ${named} and wait for ${it}.`, may].filter(Boolean).join(' ')
+      : may ? `no mandatory hook. ${may}` : 'no hook to run.';
+    return `${head[0]}\nChecked by this command (\`hooks.${keys[0]}\` in \`.specify/extensions.yml\`): ${say}\n\n`;
+  }).join('');
+  const m = SETUP_RUN.exec(body);
+  if (m && !m[1].includes('..')) {
+    const cmd = `${m[1]}${m[2]}`;
+    const why = before === 'must' ? 'a mandatory hook runs before it' : before ? 'its extension hooks could not be checked first'
+      : st.held ? `${st.held}'s setup comes first` : null;
+    const r = why ? { error: why } : runSpecKit(m[1], m[2].split(' ').filter(Boolean));
+    if (r.error) {
+      st.held ??= name;
+      st.notes.push(`\`${cmd}\` was not run (${r.error}): run it yourself, as ${name}'s Setup step says.`);
+    } else body = body.replace(m[0], () => `Done by this command, which ran \`${cmd}\`: ${answered(r, name, st)}`);
+  }
+  return { body, before };
+}
+// speckit-specify names no script for its directory step, so the model numbered the directory, copied the template
+// and wrote feature.json by hand. Spec Kit ships a script that does the three; this runs it, or names its command
+// line when something comes first: a mandatory hook (the git extension's branch, numbered before the directory
+// exists), or the short name.
+function createFeature(short, before, st) {
+  const made = 'the feature directory, its spec.md and .specify/feature.json';
+  if (process.env.SPECIFY_FEATURE_DIRECTORY) { st.notes.push(`SPECIFY_FEATURE_DIRECTORY is set: make ${made} as the skill says.`); return; }
+  let opts = {};
+  try { opts = JSON.parse(readOr(path.join(root, '.specify', 'init-options.json'), '{}')) ?? {}; } catch { /* numbered in sequence, as Spec Kit does without the file */ }
+  const there = CREATE_FEATURE.filter(([, rel]) => fs.existsSync(path.join(root, rel)));
+  const pick = there.find(([kind]) => kind === opts.script) ?? there[0];
+  if (!pick) { st.notes.push('no create-new-feature script under `.specify/scripts/`: make the feature directory as the skill says.'); return; }
+  const [, rel, json, stamp, nameFlag] = pick;
+  // speckit-specify reads the numbering from init-options.json; the script takes it as a flag.
+  const flags = [json, ...((opts.feature_numbering ?? opts.branch_numbering) === 'timestamp' ? [stamp] : []), nameFlag];
+  const line = (n) => `${rel} ${flags.join(' ')} '${n}' '${n}'`;
+  if (before || !short) {
+    const [why, when] = before === 'must' ? ['a mandatory hook runs first', 'after it, ']
+      : before ? ['the extension hooks could not be checked', "after the skill's own check of them, "] : ['no short name was given', ''];
+    st.lead.push(`not made yet (${why}): ${when}in place of the skill's steps that make ${made}, run \`${line(short ?? '<short-name>')}\` from the repo root.`);
+    return;
+  }
+  const was = feature();
+  const r = runSpecKit(rel, [...flags, short, short]);
+  if (r.error) { st.notes.push(`\`${line(short)}\` was not run (${r.error}): make ${made} as the skill says.`); return; }
+  const now = feature();
+  if (!now || now === was || !fs.existsSync(path.join(root, now, 'spec.md'))) {
+    st.notes.push(`\`${line(short)}\` ran (${answered(r, 'speckit-specify', st)}) but .specify/feature.json names no new directory with a spec.md: check what it made, and finish the skill's directory steps yourself.`);
+  } else {
+    st.lead.push(`made ${now} with its spec.md (the spec template) and .specify/feature.json, by Spec Kit's \`${rel}\`: ${answered(r, 'speckit-specify', st)} Leave out the skill's steps that make them; no git branch was made.`);
+  }
+}
+if (mode === 'phase') {
+  const names = Object.hasOwn(PHASES, args[0] ?? '') ? PHASES[args[0]] : null;
+  if (!names || args.length > (args[0] === 'specify' ? 2 : 1)) projectRefuse(`takes \`specify [<short-name>]\` or \`plan\`, not ${args.join(' ') || 'nothing'}.`);
+  const short = args[1];
+  if (short !== undefined && !SHORT_NAME.test(short)) projectRefuse(`the short name is 2 to 4 words of letters and digits joined by hyphens (user-auth), not ${JSON.stringify(short)}.`);
+  const files = names.map((n) => `.claude/skills/${n}/SKILL.md`);
+  const texts = files.map((f) => readOr(path.join(root, f), ''));
+  const gone = files.filter((f, i) => !texts[i].trim());
+  if (gone.length) projectRefuse(`${gone.join(' and ')} ${gone.length === 1 ? 'is' : 'are'} missing: the repo needs \`specify init --here --integration claude\`.`);
+  const one = names.length === 1;
+  let out;
+  try {
+    const st = { blocks: new Map(), notes: [], lead: [], held: null, later: false };
+    const hooks = extensionHooks();
+    if (!hooks) st.notes.push('`.specify/extensions.yml` is in a form this command does not read: check the extension hooks yourself, as each skill says.');
+    const done = names.map((n, i) => { st.later = i > 0; return evaluateSkill(n, texts[i], hooks, st); });
+    if (args[0] === 'specify') createFeature(short, done[0].before, st);
+    const say = (l) => `speckit-team: phase ${args[0]}: ${l}`;
+    out = [say(`${names.join(', then ')}, as Spec Kit installed ${one ? 'it' : 'them'}, with what this command did written in. `
+      + `Follow ${one ? 'it' : 'them in that order'} from this output and leave the SKILL.md file${one ? '' : 's'} unread.`),
+    ...st.lead.map(say), ...st.notes.map((n) => say(`note: ${n}`)),
+    ...names.map((n, i) => `\n===== ${n} =====\n${done[i].body.trim()}`)].join('\n');
+    for (const b of [...st.blocks.values()].filter(Boolean)) {
+      out += `\n\n===== ${b.title} =====\n${out.length + b.text.length > PHASE_CAP ? b.instead : b.text}`;
+    }
+  } catch (e) {
+    projectRefuse(`could not work ${one ? 'the skill' : 'the skills'} out (${e?.message ?? e}): Read ${files.join(' and ')} and follow ${one ? 'it as it is' : 'them as they are'}.`);
+  }
+  projectSay(out, 0);
 }
 // Called at a main-session launch of architect or spec-auditor: a plan or an audit of a spec whose questions
 // nobody answered would be redone once they are.

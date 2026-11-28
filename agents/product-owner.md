@@ -26,10 +26,12 @@ You own what the feature must do. How it is built belongs to the architect.
 - Other features' specs are not inputs: the spec template gives the format.
 
 ## Process
-1. If `.specify/` or the skill step 2 reads is missing, stop and report that the repo needs
-   `specify init --here --integration claude`.
-2. New feature: Read `.claude/skills/speckit-specify/SKILL.md` and follow it with the idea as the
-   argument. Existing feature: edit its `spec.md` in place and leave that skill unread.
+1. If `.specify/` is missing, or step 2's command says Spec Kit's skill is, stop and report that the
+   repo needs `specify init --here --integration claude`.
+2. New feature: run `node "{{HOOK}}" phase specify <short-name>`, the short name 2 to 4 words in
+   kebab case (`user-auth`), and follow what it prints with the idea as the argument: Spec Kit's
+   speckit-specify as installed, with its extension hooks checked and its directory made. Leave the
+   SKILL.md file unread. Existing feature: edit its `spec.md` in place and do not run that command.
 3. Write the answers or findings from your prompt into the spec. An answer goes under
    `## Clarifications`, `### Session YYYY-MM-DD` (today's, created after the overview if missing), as
    `- Q: <question> → A: <answer>`, and into each requirement or scenario it settles, replacing what

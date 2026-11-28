@@ -579,16 +579,27 @@ test("installed product-owner and architect read Spec Kit's skills on a first ru
   for (const a of ['product-owner', 'architect']) assert.doesNotMatch(raw(a).split(/^---$/m)[1], /^skills:/m, `${a} preloads no skill`);
   assert.match(raw('spec-auditor').split(/^---$/m)[1], /^skills:\n {2}- speckit-analyze$/m, 'spec-auditor runs its whole phase on every launch');
   const owner = flat(raw('product-owner'));
-  assert.ok(owner.includes('New feature: Read `.claude/skills/speckit-specify/SKILL.md`'), 'a first spec reads speckit-specify');
-  assert.match(owner, /Existing feature: edit its `spec\.md` in place and leave that skill unread/);
+  assert.match(owner, /New feature: run `node "[^"]+" phase specify <short-name>`, the short name 2 to 4 words in kebab case/, 'a first spec follows speckit-specify from the hook (#461)');
+  assert.match(owner, /Leave the SKILL\.md file unread\. Existing feature: edit its `spec\.md` in place and do not run that command/);
   assert.doesNotMatch(owner, /speckit-clarify/, 'its rules are in the body, so the body does not send it there');
   for (const rule of ['`## Clarifications`', '`### Session YYYY-MM-DD`', '`- Q: <question> → A: <answer>`', 'at most 5, highest impact first', 'at most 5 words']) {
     assert.ok(owner.includes(rule), `product-owner states ${rule}`);
   }
   const architect = flat(raw('architect'));
-  assert.ok(architect.includes('Read `.claude/skills/speckit-plan/SKILL.md` and `.claude/skills/speckit-tasks/SKILL.md`'), 'a first plan reads both');
-  assert.match(architect, /A revision edits the artifacts in place: leave both skills unread/);
+  assert.match(architect, /Run `node "[^"]+" phase plan` and follow what it prints: Spec Kit's speckit-plan, then speckit-tasks/, 'a first plan follows both from the hook (#461)');
+  assert.match(architect, /Leave the SKILL\.md files unread\. If it says a skill is missing, stop/);
+  assert.match(architect, /A revision edits the artifacts in place and does not run `phase plan`/);
   for (const a of ['product-owner', 'architect']) assert.match(flat(raw(a)), /specify init --here --integration claude/, `${a} says what a missing skill means`);
+  // #461, both halves: the command each body names is one the installed hook takes, and in a repo without Spec Kit's
+  // skills it answers with the line the bodies tell the agent to act on.
+  const repo = specRepo();
+  for (const [text, command] of [[owner, / phase specify <short-name>`/], [architect, / phase plan`/]]) {
+    const [, hookPath, args] = /`node "([^"]+)" (phase (?:specify <short-name>|plan))`/.exec(text);
+    assert.match(text, command);
+    const r = spawnSync(process.execPath, [hookPath, ...args.replace('<short-name>', 'user-auth').split(' ')], { cwd: repo, encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /^speckit-team: phase: \.claude\/skills\/speckit-\S+\/SKILL\.md .*missing: the repo needs `specify init --here --integration claude`\.$/m);
+  }
 });
 
 // #254: a task cited FR-009 and told test-writer to keep a test as it is. test-writer did, no test file named
