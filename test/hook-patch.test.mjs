@@ -1494,6 +1494,18 @@ test('#444: patch alone denies a Write to a protected path, naming it, and lets 
   assert.ok(!denied(patchTool(r.dir, 'Edit', { file_path: path.join(r.dir, 'src/fix.js'), old_string: 'a = 1', new_string: 'a = 2' })));
 });
 
+// 011: a repository's own agents, skills, hooks and settings for Codex (.codex/) and for the hosts that read
+// .agents/ are what .claude/ is for Claude Code: instructions and guardrails, which the fast track never changes.
+test('011: patch denies a write under .agents/ and .codex/, as under .claude/', () => {
+  const r = fresh({ 'src/fix.js': 'export const a = 1;\n' });
+  begin(r.dir);
+  for (const rel of ['.claude/settings.json', '.agents/skills/speckit-plan/SKILL.md', '.codex/hooks.json', '.codex/config.toml']) {
+    const out = patchTool(r.dir, 'Write', { file_path: path.join(r.dir, rel), content: 'x' });
+    assert.ok(denied(out), `${rel}: ${JSON.stringify(out)}`);
+    assert.match(why(out), new RegExp(`may not write ${rel.replaceAll('.', '\\.')}: it is a protected path`));
+  }
+});
+
 test('#444: the installed patcher starts one hook process per write: no scope protected entry beside patch', () => {
   const fm = fs.readFileSync(path.join(path.dirname(HOOK), '..', 'agents', 'patcher.md'), 'utf8').split(/^---$/m)[1];
   assert.doesNotMatch(fm, /scope protected/);

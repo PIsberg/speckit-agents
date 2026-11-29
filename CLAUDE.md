@@ -15,8 +15,9 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
 - `docs/rules.md`: every rule of the skills and agents and what holds it: hook, script, pinned text, or
   nothing. A section added, changed or dropped fails `test/rules.test.mjs` until its entry is reviewed.
 - `docs/architecture.md`: pipeline overview, security-reviewer dual-gate lifecycle, and diagram prompt.
-- `docs/hosts.md`: which assistants the team installs for (Claude Code today; Codex and Antigravity are
-  feature 011), the guardrail table by host, and what was measured about each.
+- `docs/hosts.md`: which assistants the team installs for (Claude Code; Codex, experimental, with
+  `--host codex`; Antigravity is feature 011's third pull request), the guardrail table by host, and what was
+  measured about each.
 - `.specify/memory/constitution.md`: the rules every change is held to (tests first, guardrails never
   fail silently, docs in the same change).
 - `specs/<NNN-feature>/`: one feature's spec, plan, contracts and tasks, and the decisions behind it.
@@ -25,10 +26,11 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
 - `agents/*.md`: the nine subagents, `patcher` (the fast track's) among them. The installer replaces
   `{{HOOK}}` with the installed hook's absolute path; never write a path or `$HOME` there.
 - `hooks/speckit-team.mjs`: every guardrail, one script; modes `scope`, `gate`, `verdict`, `result`,
-  `ends`, `start`, `lane`, `patch`, `relay`, `project`, `check`, `decisions`, `clarifications`, `phase`, `probe`. `hooks/speckit-drift.mjs`: the drift check, installed
+  `ends`, `start`, `lane`, `patch`, `relay`, `project`, `check`, `decisions`, `clarifications`, `phase`, `probe`, and `role` (011: every Codex hook entry; it finds the acting role in the payload and runs that role's frontmatter commands from `speckit-roles.json`). `hooks/speckit-drift.mjs`: the drift check, installed
   beside it and loaded at spec-gatekeeper's `APPROVED` (#228); `tools/drift.mjs` is its command line.
   `hooks/speckit-hosts.mjs` (011): the host edge, read only when a hook command starts with `--host <name>`
-  for a host other than `claude`; it is not installed for Claude Code.
+  for a host other than `claude`; it is not installed for Claude Code. `install.mjs --host codex` installs it with
+  `speckit-roles.json`, which `rolesManifest` writes from each agent's frontmatter and `SETTINGS_GATES`.
 - `skills/<name>/SKILL.md`: `/speckit-team` runs the pipeline, `/speckit-patch` the fast track (one
   `patcher`), `/speckit-triage` suggests a track and runs nothing.
 - `skills/speckit-role-<role>/SKILL.md`: not in the repo; `install.mjs` generates eight from
@@ -55,14 +57,14 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   when it builds features here.
 
 ## Verify
-- `npm test`: every suite, no network beyond localhost, 868 tests (the files and what each runs:
+- `npm test`: every suite, no network beyond localhost, 911 tests (the files and what each runs:
   README.md, "Test suite"), through `tools/test.mjs`, which takes `node --test` options and files
   (`node tools/test.mjs --test-name-pattern=x test/hook.test.mjs`). Tests that need `claude` skip
-  without it. `SPECKIT_E2E_CONCURRENCY=1` runs the e2e tests one by one; `SPECKIT_E2E_TIME_SCALE=3`
+  without it, and `test/e2e-codex.test.mjs` without `codex`. `SPECKIT_E2E_CONCURRENCY=1` runs the e2e tests one by one; `SPECKIT_E2E_TIME_SCALE=3`
   triples their timeouts and session kill timers (CI's Windows leg, #329).
 - CI runs it on Linux, macOS and Windows with Claude Code 2.1.293 (`package.json` `config.claudeCode`,
   the oldest supported, moved by hand; `latest.yml` runs the same jobs weekly on `latest` and the newest stable Node, #381) and `SPECKIT_REQUIRE_CLAUDE=1` (those tests fail instead of
-  skipping), then on Linux `npm ci` and lints with
+  skipping), with the Codex CLI of `config.codex` and `SPECKIT_REQUIRE_CODEX=1` beside it, then on Linux `npm ci` and lints with
   `npx --no-install eslint` (`eslint.config.mjs`; pre-commit's eslint hook runs the same one, from
   `node_modules`, so a clone needs `npm ci` once before it can commit JavaScript). A
   `live-board` job runs `tools/live-board.mjs` on Linux and macOS (vhs from its release, version and
@@ -98,7 +100,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   in the hook and in `install.mjs`, which writes the exact allow rule for the hook's export line (#122,
   #123), held by `test/hook-patch.test.mjs`. A change to the line adds the old rule to
   `OLD_NO_NETWORK_RULES` in `install.mjs`, so a reinstall replaces it.
-- `phase` (#461, #531) prints Spec Kit's phase skills with their setup done; product-owner's and architect's step 2 and
+- `phase` (#461, #531) prints Spec Kit's phase skills with their setup done (from `.claude/skills`; with `--host codex` from `.agents/skills` first, `HOSTS[host].specKit`); product-owner's and architect's step 2 and
   spec-auditor's Process name the command, no agent declares `skills:`, and its tests in `test/hook-phase.test.mjs` run this repository's own `.claude/skills/speckit-*` and
   `.specify/scripts`: after a Spec Kit update here, run that file first. Both halves are held by `test/install.test.mjs`.
 - `--models fast` (#429): `install.mjs` records `models` in its manifest beside the hook, and the hook's `quickModel` reads it to put a
@@ -135,6 +137,11 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   translate another host's. A guardrail never branches on the host. `GUARDRAILS` there has one entry per row of
   README.md's guardrail table, in its order: a row added, moved or reworded in its first cell needs the same change
   there and in `docs/hosts.md`. Held by `test/hosts.test.mjs`, with the rule that no host flag changes nothing.
+  A `held` cell names a test that exists; a new Codex behaviour the edge relies on gets a case in
+  `test/e2e-codex.test.mjs` that fails with `SPECKIT_E2E_NO_HOOK=1`. The skills and agents have one source:
+  `renderFor` in `install.mjs` adds `--host`, the `$` prefix and the `## On Codex` section (`hostSkillNote`,
+  `hostAgentNote`) at install, so write no host's wording into `skills/` or `agents/`; held by
+  `test/install-hosts.test.mjs`. After moving `config.codex`, run `test/e2e-codex.test.mjs` on that version.
 
 The SPECKIT block below is Spec Kit's: `speckit-plan` rewrites it to name the plan of the feature it
 planned last. Read that plan only when you work on that feature.

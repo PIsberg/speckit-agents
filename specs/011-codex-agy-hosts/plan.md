@@ -110,9 +110,11 @@ versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
   (contracts/hosts.md section 1), one install record per host, so uninstalling one leaves the others.
   Hook entries are merged into the host's hooks file by the entries' own text, the user's entries keeping
   their bytes and order. On Antigravity the always-on group matches `invoke_subagent` only.
-- **Phase text and start context** (FR-025, FR-026). The `phase` command is host-neutral already; a role
-  on a new host runs it from its shell, and its prompt block for those hosts says to stop and report when
-  the command cannot run. Start context is the `start` mode's `additionalContext`: on Codex it
+- **Phase text and start context** (FR-025, FR-026). A role on a new host runs the `phase` command from its
+  shell, and its note for that host says to stop and report when the command cannot run. The command reads
+  Spec Kit's skills where the host's integration lays them (`HOSTS[host].specKit`; Codex: `.agents/skills`,
+  R16), then where Claude Code's does, so a repository set up for either works. (The plan first called the
+  command host-neutral; it read `.claude/skills` only, found 2026-11-29.) Start context is the `start` mode's `additionalContext`: on Codex it
   reaches the role's first request as a developer message (measured 2026-11-29, R5); Antigravity's
   per-agent `SessionStart` answers with `injectSteps` (read, R12; T028).
 

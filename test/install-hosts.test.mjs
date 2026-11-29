@@ -51,7 +51,7 @@ test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, 
     const body = /^developer_instructions = '''\n([\s\S]*)\n'''\n?$/m.exec(toml)?.[1];
     // The body is the agent file's, one source; a hook command in it names the host, and Codex's own note follows.
     const source = bodyOf(role).replaceAll('node "{{HOOK}}" ', `node "${hook}" --host codex `).replaceAll('{{HOOK}}', hook).replace(/\n+$/, '')
-      .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2');
+      .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2').replaceAll('--integration claude', '--integration codex');
     assert.ok(body.startsWith(`${source}\n\n## On Codex\n`), `${role}: the agent file's body, then the host's note`);
     assert.ok(!body.includes("'''"), 'a literal TOML string cannot hold its own delimiter');
   }
@@ -256,8 +256,11 @@ test('011 T018 FR-016 US2-5: on Codex, check names every rule that is weaker the
   const { GUARDRAILS } = await import(new URL('../hooks/speckit-hosts.mjs', import.meta.url).href);
   const notHeld = GUARDRAILS.filter((g) => g.codex.status !== 'held');
   const lines = out.split('\n').filter((l) => l.startsWith('weaker: '));
-  assert.equal(lines.length, notHeld.length, out);
-  for (const g of notHeld) assert.ok(lines.some((l) => l.includes(g.codex.reason)), `${g.rule}: ${g.codex.reason}`);
+  // One line per reason, naming every rule it covers: the same sentence five times is five lines nobody reads.
+  assert.equal(lines.length, new Set(notHeld.map((g) => g.codex.reason)).size, out);
+  for (const g of notHeld) assert.ok(lines.some((l) => l.includes(g.codex.reason) && l.slice(0, l.indexOf(g.codex.reason)).includes(g.rule)), `${g.rule}: ${g.codex.reason}`);
+  // 011 T024, US5-3: the fast track's network switch is among them.
+  assert.ok(lines.some((l) => /^weaker: .*`patch`.*: .*git's network transports stay on/.test(l)), out);
   // A stand-in codex on PATH that reports a version above the one this build was checked on, then the same one.
   const pinned = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).config.codex;
   const bin = tmp('skih-bin-');
@@ -293,9 +296,10 @@ test('011 T020 FR-002: the Codex skills are the source skills with the $ prefix,
     assert.doesNotMatch(text, /(^|[\s`(])\/speckit-(team|patch|triage|implement)\b/m, `${name}: a slash command is Claude Code's`);
     assert.doesNotMatch(text, /node "[^"]+speckit-team\.mjs" (?!--host codex )/, `${name}: every hook command names the host`);
     assert.equal(text.split('\n').filter((l) => l === '## On Codex').length, 1, name);
+    assert.doesNotMatch(text, /--integration claude/, `${name}: the Spec Kit integration a Codex user is sent to is Codex's`);
     assert.ok(text.split('\n').length < 500, `${name}: under the authoring limit as Codex gets it`);
     // Everything but the prefix, the host argument, the stamp and the added section is the source's.
-    const back = text.slice(0, text.indexOf('\n## On Codex\n')).replaceAll(' --host codex', '').replaceAll(hook, '{{HOOK}}').replace(/\$(speckit-(?:team|patch|triage|implement))/g, '/$1').replace(STAMP, 'speckit-agents: managed by install.mjs');
+    const back = text.slice(0, text.indexOf('\n## On Codex\n')).replaceAll(' --host codex', '').replaceAll(hook, '{{HOOK}}').replace(/\$(speckit-(?:team|patch|triage|implement))/g, '/$1').replaceAll('--integration codex', '--integration claude').replace(STAMP, 'speckit-agents: managed by install.mjs');
     assert.equal(back.replace(/\n+$/, ''), source.replace(/\n+$/, ''), `${name}: the rest is the source skill`);
     assert.equal(/^description: (.*)$/m.exec(text)[1].replace(/\$speckit-/g, '/speckit-'), /^description: (.*)$/m.exec(source)[1]);
   }

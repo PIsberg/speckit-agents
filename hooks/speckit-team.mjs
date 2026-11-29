@@ -95,6 +95,7 @@ const PROTECTED = [
   [/^\.specify\//i, "Spec Kit's config and the constitution"],
   [/^specs\//i, 'feature specs, plans and tasks, which belong to /speckit-team'],
   [/^\.claude\//i, "the project's Claude Code agents, skills, hooks and settings"],
+  [/^\.(agents|codex)\//i, "the project's agents, skills, hooks and settings for another assistant"],
   [/^\.github\//i, 'CI workflows and repository settings'],
   [/^(\.gitlab-ci\.yml|\.circleci\/|azure-pipelines\.yml|Jenkinsfile|\.pre-commit-config\.yaml)/i, 'CI and commit-hook configuration'],
 ];
@@ -1849,10 +1850,15 @@ if (mode === 'check') {
           + 'If they are trusted, see that codex features list shows hooks as true. Then run this again.');
       }
     }
+    // One line per reason, with every rule it covers.
+    const weaker = new Map();
     for (const g of hostEdge.GUARDRAILS ?? []) {
       const cell = g[HOST];
-      if (cell && cell.status !== 'held') hostLines.push(`weaker: ${g.rule}: ${cell.status === 'weaker' ? '' : 'not held: '}${cell.reason}`);
+      if (!cell || cell.status === 'held') continue;
+      const why = `${cell.status === 'weaker' ? '' : 'not held: '}${cell.reason}`;
+      weaker.set(why, [...(weaker.get(why) ?? []), g.rule]);
     }
+    for (const [why, rules] of weaker) hostLines.push(`weaker: ${rules.join(', ')}: ${why}`);
     const pinned = str(readState(path.join(TEAM_DIR, 'hooks', 'speckit-agents.install.json'))?.checkedOn);
     const parts = (v) => /(\d+)\.(\d+)\.(\d+)/.exec(v ?? '')?.slice(1).map(Number);
     let installed = null;
@@ -1969,6 +1975,9 @@ if (mode === 'gate') {
       : roles[0] === 'hybrid' && nextWord !== 'noagents' && nextWord !== 'skill-agents') ? roles[0] : null;
     if (typedMode) {
       const hybrid = typedMode === 'hybrid';
+      // 011: these two modes keep each role's rules in a skill's own hooks. On a host without them the request is
+      // stopped here, since run there it would hold nothing and say nothing about it.
+      if (hostEdge && !hostEdge.HOSTS[HOST].skillHooks) block(`speckit-team: --team ${typedMode} is not available on ${HOST}: its rules are declared in a skill's hooks, which ${HOST} does not have. Type the request without it; the roles then run as agents, each held by the team's hooks.`);
       const missing = missingRoleSkills(hybrid ? HYBRID_WRITERS : TEAM_ROLES);
       if (missing.length) block(`speckit-team: --team ${typedMode} needs the role skills ${missing.map((r) => `speckit-role-${r}`).join(', ')}, which are not installed. Run node install.mjs and type the request again.`);
       writeJson(teamFile(id), { session_id: id, roles: TEAM_ROLES, skillAgents: true, ...(hybrid ? { hybrid: true } : {}), ...(afterTeam.includes('--security') ? { security: true } : {}), at: new Date().toISOString() });
@@ -2480,10 +2489,17 @@ function answered(r, name, st) {
   });
   return `${pairs.join(', ')}.${r.said ? ` It said: ${r.said}.` : ''}`;
 }
+// 011, FR-025: where Spec Kit laid its own skills in this repository. The host's integration first, then Claude
+// Code's, whose text is the same but for the command prefix; with no host named, Claude Code's alone, as before.
+function specKitSkill(name) {
+  const own = hostEdge?.HOSTS[HOST].specKit?.skills;
+  const files = [...(own ? [`${own}/${name}/SKILL.md`] : []), `.claude/skills/${name}/SKILL.md`];
+  return files.find((f) => (readOr(path.join(root, f), '') ?? '').trim()) ?? files[0];
+}
 // A mandatory hook's own skill, printed once after the phase skills so that running it takes no read of its file.
 function instructionsOf(slash, st) {
   if (!st.blocks.has(slash)) {
-    const rel = `.claude/skills/${slash.slice(1)}/SKILL.md`;
+    const rel = specKitSkill(slash.slice(1));
     const text = readOr(path.join(root, rel), undefined);
     st.blocks.set(slash, text === undefined ? null : { title: `${slash} (${rel})`, text: unfronted(text).trim(), instead: `${TOO_LONG} Read \`${rel}\`.` });
   }
@@ -2566,10 +2582,10 @@ if (mode === 'phase') {
   if (!names || args.length > (args[0] === 'specify' ? 2 : 1)) projectRefuse(`takes \`specify [<short-name>]\`, \`plan\` or \`analyze\`, not ${args.join(' ') || 'nothing'}.`);
   const short = args[1];
   if (short !== undefined && !SHORT_NAME.test(short)) projectRefuse(`the short name is 2 to 4 words of letters and digits joined by hyphens (user-auth), not ${JSON.stringify(short)}.`);
-  const files = names.map((n) => `.claude/skills/${n}/SKILL.md`);
+  const files = names.map(specKitSkill);
   const texts = files.map((f) => readOr(path.join(root, f), ''));
   const gone = files.filter((f, i) => !texts[i].trim());
-  if (gone.length) projectRefuse(`${gone.join(' and ')} ${gone.length === 1 ? 'is' : 'are'} missing: the repo needs \`specify init --here --integration claude\`.`);
+  if (gone.length) projectRefuse(`${gone.join(' and ')} ${gone.length === 1 ? 'is' : 'are'} missing: the repo needs \`specify init --here --integration ${hostEdge?.HOSTS[HOST].specKit?.integration ?? 'claude'}\`.`);
   const one = names.length === 1;
   let out;
   try {

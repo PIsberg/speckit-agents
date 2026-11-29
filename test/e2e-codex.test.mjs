@@ -214,6 +214,23 @@ test('011 T022 FR-002: Codex finds the installed skills, and a typed $speckit-te
   assert.match(first, /--host codex check team/, story(r));
 });
 
+test('011 T024 US5-1: on Codex, patcher\'s one patch of three production files is refused for the budget and nothing is written', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  const r = await session(s, {
+    [MAIN]: [launch('patcher', 'e2e patcher'), waitFor(), say('Main done.')],
+    'e2e patcher': [shell('git status --short'), patch(PATCH('*** Add File: src/a.js', '+export const a = 1;', '*** Add File: src/b.js', '+export const b = 1;', '*** Add File: src/c.js', '+export const c = 1;')), say('Over budget.\nESCALATE')],
+  });
+  assert.ok(r.requests['e2e patcher'].length >= 3, story(r));
+  assert.match(shown(r.requests['e2e patcher'][2]), /Fast-track budget exceeded: this call names 3 production files/, story(r));
+  for (const f of ['a.js', 'b.js', 'c.js']) assert.equal(fs.existsSync(path.join(s.repo, 'src', f)), false, `src/${f} was written: ${story(r)}`);
+});
+
+test('011 T026: on Codex, a typed $speckit-team --team hybrid is stopped at the prompt, before any request to the model', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  const r = await session(s, { [MAIN]: [say('The model was asked.')] }, { prompt: '$speckit-team --team hybrid add a sum function' });
+  assert.equal(r.requests[MAIN].length, 0, `the prompt reached the model: ${story(r)}`);
+});
+
 // research.md R4, pinned (FR-018): what makes the first step's check necessary. Without trust Codex runs no hook
 // and says nothing, so the very patch the first case sees refused is written.
 test('011 T022 R4: without trust, Codex runs none of the team\'s hooks and gives no sign of it', { skip: noCodex, timeout: 180_000 }, async () => {

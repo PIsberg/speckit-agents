@@ -778,10 +778,11 @@ function hostAgentNote() {
 These instructions were written for Claude Code. On Codex: read files through the shell, and where this text says Write or Edit, change files with \`apply_patch\`, one patch that names its files; where it says Bash, use the shell tool. Do not type into a running command: run each step as one command that needs no input. Sentences about Claude Code's own limits (its Bash \`timeout\`, its output limit, \`SubagentHandback\`) do not apply: your report is your last message. If a \`node\` command these instructions name cannot run in your shell, stop and report that with its output; never go on without it.` };
 }
 // A source text as another host gets it: every hook command names the host, a team command takes the host's prefix,
-// and the host's section follows the text.
+// Spec Kit's integration is the host's, and the host's section follows the text.
 function renderFor(hostName, text, hookFile, note) {
   return `${text.replace(/\n+$/, '').replaceAll('node "{{HOOK}}" ', `node "{{HOOK}}" --host ${hostName} `).replaceAll('{{HOOK}}', hookFile)
-    .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2')}\n\n${note[hostName]}`;
+    .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2')
+    .replaceAll('--integration claude', `--integration ${hostName}`)}\n\n${note[hostName]}`;
 }
 // An agent as Codex reads one: agents/<role>.toml with a name, a description and the body as developer instructions,
 // in a literal string, which TOML copies as written. No model: the role runs on the one Codex is set to (FR-005).

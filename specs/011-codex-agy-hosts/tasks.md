@@ -206,25 +206,32 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice P1** (US5, Q1)
 
-- [ ] T024 [US5] Test `patcher` through `role` in `test/hosts.test.mjs` and one case in
+- [X] T024 [US5] Test `patcher` through `role` in `test/hosts.test.mjs` and one case in
   `test/e2e-codex.test.mjs`. Covers US5-1, US5-2, US5-3. An `apply_patch` of 3 files is refused for the
   budget; `git push` is refused; a shell command goes through without the export line, `check` prints the
   network switch as `weaker:` on Codex, and `GUARDRAILS` names the reason.
-- [ ] T025 [US5] Implement: `letThrough` (hooks/speckit-team.mjs:4137) emits no `updatedInput` when
-  `HOSTS[host].rewrites` is false; the `GUARDRAILS` row.
+- [X] T025 [US5] No new code for the rewrite: `toHost` already drops `updatedInput` where
+  `HOSTS[host].rewrites` is false (T003), which T024 pins for patcher by breaking it once. Added with the
+  tests: `.agents/` and `.codex/` are protected paths of the fast track on every host.
 
 ## Phase 5: pull request B: Codex's docs and its real run
 
-- [ ] T026 [US1] Fill Codex's column of `GUARDRAILS` from T010 to T024's tests (with, as weaker on every
+- [X] T026 [US1] Fill Codex's column of `GUARDRAILS` from T010 to T024's tests (with, as weaker on every
   platform: text a role types into a running command is not seen before it runs, since Codex sends no hook for
   `write_stdin`, research.md R2d; the lane check at the role's stop reads what it wrote), and write the docs
   (FR-023 (No test: docs), FR-024 (No test: docs), SC-004 (No test: timed by hand, quickstart.md)):
-  README.md (the first lines, Requirements, Install, Quick start, Guardrails, Known limits,
+  README.md (the first lines, Requirements, Install, Guardrails, Known limits,
   Troubleshooting for the trust step, Test suite, CI), CLAUDE.md, `docs/hosts.md`, `docs/architecture.md`,
-  `install.mjs --help`. Until T027's run is recorded they call Codex experimental; no figure of
-  `docs/measurements.md` is given as Codex's. Before the pull request is handed over, run quickstart.md's
-  "Codex: from a clean install to a guarded run" by hand and state what was observed in its body
-  (constitution II).
+  `install.mjs --help`. They call Codex experimental; no figure of `docs/measurements.md` is given as Codex's.
+  As built: 21 held, 9 weaker, 2 not available. Found while writing them and built here, tests first:
+  `check` prints one `weaker:` line per reason; a typed `--team skill-agents` or `--team hybrid` is stopped
+  on a host without hooks of a skill (`HOSTS[host].skillHooks`); `phase` reads the skills Spec Kit lays for
+  Codex in `.agents/skills`, then Claude Code's (`HOSTS[host].specKit`, FR-025).
+- [ ] T026b [US1] Run quickstart.md's "Codex: from a clean install to a guarded run" by hand, in an interactive
+  Codex session with `/hooks`, and record what was observed and the time (SC-004 (No test: timed by hand)).
+  Not run in pull request B: it needs a logged-in Codex at the screen; the same steps run in
+  `test/e2e-codex.test.mjs` with `--dangerously-bypass-hook-trust` in place of `/hooks`. Also see whether
+  Codex asks for the trust again after the team is updated.
 - [ ] T027 [US1] One real-model `$speckit-team` run on Codex, recorded in `docs/live-results.md`
   (FR-021 (No test: a recorded run), SC-007 (No test: a recorded run)), after the owner confirms its
   cost; then README.md calls Codex supported.

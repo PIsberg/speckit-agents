@@ -8,10 +8,14 @@
 
 // explicitAllow: the host reads an empty answer as a refusal, so every path with no objection must say allow.
 // rewrites: the host runs a command a PreToolUse answer rewrote; where it does not, such an answer is dropped.
+// skillHooks: a skill may declare hooks of its own, which is where --team skill-agents and --team hybrid keep a
+// role's rules; where it may not, the hook stops a request typed with either.
+// specKit: the Spec Kit integration of the host and where it lays Spec Kit's own skills in a repository, which the
+// hook's `phase` command reads (Codex: measured on Spec Kit 1.2.5, 2026-11-29). Absent: Claude Code's place only.
 export const HOSTS = {
-  claude: { explicitAllow: false, rewrites: true },
-  codex: { explicitAllow: false, rewrites: false },
-  antigravity: { explicitAllow: true, rewrites: true },
+  claude: { explicitAllow: false, rewrites: true, skillHooks: true },
+  codex: { explicitAllow: false, rewrites: false, skillHooks: false, specKit: { integration: 'codex', skills: '.agents/skills' } },
+  antigravity: { explicitAllow: true, rewrites: true, skillHooks: false },
 };
 
 // The files a Codex patch names: every `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:`
@@ -141,41 +145,46 @@ export function toHost(host, event, out) {
 // its order, `rule` being the row's first cell. A host's cell is held, with the test or live check behind it, or
 // weaker or not held, with the reason. docs/hosts.md shows the table; test/hosts.test.mjs holds the three together.
 const held = (evidence) => ({ status: 'held', evidence });
-const B = { status: 'not held', reason: 'not built yet: pull request B of feature 011' };
+// Codex (011, its second pull request). CODEX_ROLES is the case that runs every command of every role through
+// `role` on a Codex payload; the others are the cases that exercise that one row.
+const CODEX_ROLES = 'test/hosts.test.mjs: 011 T026 FR-011: on Codex each role\'s own commands decide as they do on Claude Code, for a patch, a shell write and a stop';
+const CODEX_CLI = 'test/hosts.test.mjs: 011 T026: the hook\'s shell commands print the same with the host named';
+const CODEX_SHELL = { status: 'weaker', reason: "held for a patch and at the role's stop; before a shell command runs, the check cannot read a PowerShell write (Codex on Windows) or text typed into a running command, for which Codex sends no hook" };
+const CODEX_NO_SKILL_HOOKS = { status: 'not held', reason: "--team skill-agents and --team hybrid are not available on Codex: their rules are declared in a skill's hooks, which Codex does not have, so the hook stops a request typed with either" };
 const C = { status: 'not held', reason: 'not built yet: pull request C of feature 011' };
 export const GUARDRAILS = [
-  { rule: '`scope only <prefixes>`', claude: held('test/e2e.test.mjs: architect\'s and product-owner\'s scope hooks deny a Write outside their lanes'), codex: B, antigravity: C },
-  { rule: '`scope tests`', claude: held('test/e2e.test.mjs: test-writer may not write production code, and its report must end in RED, BLOCKED or FIXED'), codex: B, antigravity: C },
-  { rule: '`scope no-tests`', claude: held('test/e2e.test.mjs: implementer may not change tests, and its lane check catches a test written through Bash'), codex: B, antigravity: C },
-  { rule: '`scope protected`', claude: held('test/hook.test.mjs: scope protected: Spec Kit, CI and agent-team paths are denied before the write (FR-007, FR-001, US3-1)'), codex: B, antigravity: C },
-  { rule: '`patch`', claude: held('test/e2e.test.mjs: over budget, patcher\'s next tool call is denied and nothing is accepted (FR-007, US3-1)'), codex: B, antigravity: C },
-  { rule: '`ends DONE FAILED ESCALATE`', claude: held('test/e2e.test.mjs: patcher\'s report must end in DONE, FAILED or ESCALATE (FR-002, US3-2)'), codex: B, antigravity: C },
-  { rule: '`scope none`', claude: held('test/e2e.test.mjs: #209 #210: a Bash write outside the lane is denied before it runs, for a writing agent and a read-only one'), codex: B, antigravity: C },
-  { rule: 'every `scope` rule', claude: held('test/hook.test.mjs: no agent may write the guardrail state under .git/'), codex: B, antigravity: C },
-  { rule: '`scope role`', claude: held('test/e2e.test.mjs: 009 T011 FR-008 US3-6 contract 5 and 8: a role skill\'s lane holds in the session, and a resumed prompt ends the role afterwards'), codex: B, antigravity: C },
-  { rule: '`lane role`', claude: held('test/e2e.test.mjs: 009 T014 FR-008 US3-6 contract 6: a test written through Bash under the implementer skill blocks the Stop with the lane check'), codex: B, antigravity: C },
-  { rule: '`gate`', claude: held('test/e2e.test.mjs: test-writer\'s gate denies its first tool call until spec-auditor has passed'), codex: B, antigravity: C },
-  { rule: '`gate retries`', claude: held('test/e2e.test.mjs: implementer\'s RED is counted at its Stop, and the third in a row stops the next implementer'), codex: B, antigravity: C },
-  { rule: '`result`', claude: held('test/e2e.test.mjs: reports through SubagentHandback: implementer\'s is counted, spec-gatekeeper\'s must end in its word'), codex: B, antigravity: C },
-  { rule: '`gate`', claude: held('test/e2e.test.mjs: a typed /speckit-implement is stopped before any model call until spec-auditor has passed'), codex: B, antigravity: C },
-  { rule: '`verdict`', claude: held('test/e2e.test.mjs: spec-auditor\'s Stop asks once for a missing VERDICT line, then records the verdict'), codex: B, antigravity: C },
-  { rule: '`lane tests` / `lane no-tests`', claude: held('test/e2e.test.mjs: test-writer\'s Stop: the lane check catches production code written through Bash, and the report must end in RED, BLOCKED or FIXED'), codex: B, antigravity: C },
-  { rule: '`lane only <prefixes>`', claude: held('test/e2e.test.mjs: product-owner\'s and architect\'s Stop: the lane check catches a file written through Bash (#88)'), codex: B, antigravity: C },
-  { rule: '`lane none`', claude: held('test/e2e.test.mjs: #412: read-only agents\' Stop: lane none sends spec-auditor back for a node -e write and warns about spec-gatekeeper\'s'), codex: B, antigravity: C },
-  { rule: '`start`', claude: held('test/e2e.test.mjs: a Project line in test-writer\'s launch puts the project block in its first model request (007 US1, FR-003)'), codex: B, antigravity: C },
-  { rule: '`project <name> [--init]`', claude: held('test/hook.test.mjs: project: prints the block, instructions indented, knowledge files sorted with sizes, dotfiles left out (007 FR-003, FR-004)'), codex: B, antigravity: C },
-  { rule: '`check`', claude: held('test/e2e.test.mjs: #230: a personal install shadows a project one of another build, and the skill\'s check stops the run'), codex: B, antigravity: C },
-  { rule: '`decisions --recommended`', claude: held('test/hook.test.mjs: decisions --recommended records each answer, renames the section and applies the recommended Spec: lines'), codex: B, antigravity: C },
-  { rule: '`clarifications --recommended`', claude: held('test/hook.test.mjs: #427: clarifications --recommended records each recommended answer under today\'s session and drops ## Open Questions'), codex: B, antigravity: C },
-  { rule: '`phase specify [<short-name>]`, `phase plan`, `phase analyze`', claude: held('test/hook-phase.test.mjs: phase plan runs Spec Kit\'s two setup scripts and writes what they answered into the skills, in one call'), codex: B, antigravity: C },
-  { rule: '`relay`', claude: held('test/e2e.test.mjs: #231: an out-of-lane file a subagent leaves behind is named in the main session\'s next request'), codex: B, antigravity: C },
-  { rule: '`ends --record APPROVED REJECTED`', claude: held('test/e2e.test.mjs: spec-gatekeeper\'s report must end in APPROVED or REJECTED, and the word is recorded'), codex: B, antigravity: C },
-  { rule: '`ends RED BLOCKED FIXED`', claude: held('test/e2e.test.mjs: test-writer may not write production code, and its report must end in RED, BLOCKED or FIXED'), codex: B, antigravity: C },
-  { rule: '`gate scope load`', claude: held('test/e2e.test.mjs: 012 T006 FR-004: load-tester may write a load test but not production code'), codex: B, antigravity: C },
-  { rule: '`lane load`', claude: held('test/e2e.test.mjs: #421: load-tester\'s Stop: lane load sends it back for a file written outside its lane through node -e'), codex: B, antigravity: C },
-  { rule: '`ends PASS FAIL "NOT MEASURED"`', claude: held('test/e2e.test.mjs: 012 T006 FR-006: load-tester\'s report without a verdict line is sent back once, naming the three lines, and NOT MEASURED goes through'), codex: B, antigravity: C },
-  { rule: '`probe [--since <busy>,<ms>]`', claude: held('test/hook.test.mjs: 012 T014 FR-013 SC-006 contract 6: probe prints one reading line and exits 0 in any directory'), codex: B, antigravity: C },
-  { rule: '`ends "VERDICT: PASS" "VERDICT: FAIL"`', claude: held('test/e2e.test.mjs: security-reviewer\'s report must end in VERDICT: PASS or VERDICT: FAIL'), codex: B, antigravity: C },
+  { rule: '`scope only <prefixes>`', claude: held('test/e2e.test.mjs: architect\'s and product-owner\'s scope hooks deny a Write outside their lanes'), codex: CODEX_SHELL, antigravity: C },
+  { rule: '`scope tests`', claude: held('test/e2e.test.mjs: test-writer may not write production code, and its report must end in RED, BLOCKED or FIXED'), codex: CODEX_SHELL, antigravity: C },
+  { rule: '`scope no-tests`', claude: held('test/e2e.test.mjs: implementer may not change tests, and its lane check catches a test written through Bash'), codex: CODEX_SHELL, antigravity: C },
+  { rule: '`scope protected`', claude: held('test/hook.test.mjs: scope protected: Spec Kit, CI and agent-team paths are denied before the write (FR-007, FR-001, US3-1)'), codex: CODEX_SHELL, antigravity: C },
+  { rule: '`patch`', claude: held('test/e2e.test.mjs: over budget, patcher\'s next tool call is denied and nothing is accepted (FR-007, US3-1)'), codex: { status: 'weaker', reason: "the budget, the protected paths and the history commands hold; git's network transports stay on, since Codex ignores a command a hook rewrote; and a shell write is read as in the scope rows" }, antigravity: C },
+  { rule: '`ends DONE FAILED ESCALATE`', claude: held('test/e2e.test.mjs: patcher\'s report must end in DONE, FAILED or ESCALATE (FR-002, US3-2)'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`scope none`', claude: held('test/e2e.test.mjs: #209 #210: a Bash write outside the lane is denied before it runs, for a writing agent and a read-only one'), codex: CODEX_SHELL, antigravity: C },
+  { rule: 'every `scope` rule', claude: held('test/hook.test.mjs: no agent may write the guardrail state under .git/'), codex: CODEX_SHELL, antigravity: C },
+  { rule: '`scope role`', claude: held('test/e2e.test.mjs: 009 T011 FR-008 US3-6 contract 5 and 8: a role skill\'s lane holds in the session, and a resumed prompt ends the role afterwards'), codex: CODEX_NO_SKILL_HOOKS, antigravity: C },
+  { rule: '`lane role`', claude: held('test/e2e.test.mjs: 009 T014 FR-008 US3-6 contract 6: a test written through Bash under the implementer skill blocks the Stop with the lane check'), codex: CODEX_NO_SKILL_HOOKS, antigravity: C },
+  { rule: '`gate`', claude: held('test/e2e.test.mjs: test-writer\'s gate denies its first tool call until spec-auditor has passed'), codex: held('test/e2e-codex.test.mjs: 011 T022 US1-3: on Codex, every tool call of an implementer is refused until the audit has passed, and its report still comes back'), antigravity: C },
+  { rule: '`gate retries`', claude: held('test/e2e.test.mjs: implementer\'s RED is counted at its Stop, and the third in a row stops the next implementer'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`result`', claude: held('test/e2e.test.mjs: reports through SubagentHandback: implementer\'s is counted, spec-gatekeeper\'s must end in its word'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`gate`', claude: held('test/e2e.test.mjs: a typed /speckit-implement is stopped before any model call until spec-auditor has passed'), codex: { status: 'weaker', reason: 'a typed $speckit-implement is refused before the audit passed, and a launch is recorded; a model that follows the implement skill by itself makes no call a hook sees on Codex' }, antigravity: C },
+  { rule: '`verdict`', claude: held('test/e2e.test.mjs: spec-auditor\'s Stop asks once for a missing VERDICT line, then records the verdict'), codex: held('test/e2e-codex.test.mjs: 011 T022 US1-4: on Codex, spec-auditor\'s verdict is recorded at its stop, and a later change to the spec shuts the gate again'), antigravity: C },
+  { rule: '`lane tests` / `lane no-tests`', claude: held('test/e2e.test.mjs: test-writer\'s Stop: the lane check catches production code written through Bash, and the report must end in RED, BLOCKED or FIXED'), codex: held('test/e2e-codex.test.mjs: 011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell'), antigravity: C },
+  { rule: '`lane only <prefixes>`', claude: held('test/e2e.test.mjs: product-owner\'s and architect\'s Stop: the lane check catches a file written through Bash (#88)'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`lane none`', claude: held('test/e2e.test.mjs: #412: read-only agents\' Stop: lane none sends spec-auditor back for a node -e write and warns about spec-gatekeeper\'s'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`start`', claude: held('test/e2e.test.mjs: a Project line in test-writer\'s launch puts the project block in its first model request (007 US1, FR-003)'), codex: held('test/e2e-codex.test.mjs: 011 T022 FR-026: on Codex, what the start hook hands a role is in the role\'s first request'), antigravity: C },
+  { rule: '`project <name> [--init]`', claude: held('test/hook.test.mjs: project: prints the block, instructions indented, knowledge files sorted with sizes, dotfiles left out (007 FR-003, FR-004)'), codex: held(CODEX_CLI), antigravity: C },
+  { rule: '`check`', claude: held('test/e2e.test.mjs: #230: a personal install shadows a project one of another build, and the skill\'s check stops the run'), codex: held('test/install-hosts.test.mjs: 011 T018 FR-015 US2-1 SC-005: on Codex, check stops the run unless the team\'s hook saw the check\'s own call just now'), antigravity: C },
+  { rule: '`decisions --recommended`', claude: held('test/hook.test.mjs: decisions --recommended records each answer, renames the section and applies the recommended Spec: lines'), codex: held(CODEX_CLI), antigravity: C },
+  { rule: '`clarifications --recommended`', claude: held('test/hook.test.mjs: #427: clarifications --recommended records each recommended answer under today\'s session and drops ## Open Questions'), codex: held(CODEX_CLI), antigravity: C },
+  { rule: '`phase specify [<short-name>]`, `phase plan`, `phase analyze`', claude: held('test/hook-phase.test.mjs: phase plan runs Spec Kit\'s two setup scripts and writes what they answered into the skills, in one call'), codex: held(CODEX_CLI), antigravity: C },
+  { rule: '`relay`', claude: held('test/e2e.test.mjs: #231: an out-of-lane file a subagent leaves behind is named in the main session\'s next request'), codex: held('test/hosts.test.mjs: 011 T012: what the team\'s hooks said inside a role reaches the main session when its wait returns'), antigravity: C },
+  { rule: '`ends --record APPROVED REJECTED`', claude: held('test/e2e.test.mjs: spec-gatekeeper\'s report must end in APPROVED or REJECTED, and the word is recorded'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`ends RED BLOCKED FIXED`', claude: held('test/e2e.test.mjs: test-writer may not write production code, and its report must end in RED, BLOCKED or FIXED'), codex: held('test/e2e-codex.test.mjs: 011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell'), antigravity: C },
+  { rule: '`gate scope load`', claude: held('test/e2e.test.mjs: 012 T006 FR-004: load-tester may write a load test but not production code'), codex: CODEX_SHELL, antigravity: C },
+  { rule: '`lane load`', claude: held('test/e2e.test.mjs: #421: load-tester\'s Stop: lane load sends it back for a file written outside its lane through node -e'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`ends PASS FAIL "NOT MEASURED"`', claude: held('test/e2e.test.mjs: 012 T006 FR-006: load-tester\'s report without a verdict line is sent back once, naming the three lines, and NOT MEASURED goes through'), codex: held(CODEX_ROLES), antigravity: C },
+  { rule: '`probe [--since <busy>,<ms>]`', claude: held('test/hook.test.mjs: 012 T014 FR-013 SC-006 contract 6: probe prints one reading line and exits 0 in any directory'), codex: held(CODEX_CLI), antigravity: C },
+  { rule: '`ends "VERDICT: PASS" "VERDICT: FAIL"`', claude: held('test/e2e.test.mjs: security-reviewer\'s report must end in VERDICT: PASS or VERDICT: FAIL'), codex: held(CODEX_ROLES), antigravity: C },
 ];
 // A Markdown table cell: a backslash first, so the escape of a pipe cannot itself be undone by one in the text.
 const cellText = (c) => (c.status === 'held' ? `held: ${c.evidence}` : `${c.status}: ${c.reason}`).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');

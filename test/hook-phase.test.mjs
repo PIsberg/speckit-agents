@@ -248,6 +248,41 @@ test('phase specify: a mandatory hook first, or no short name, makes nothing and
   assert.match(plain.stdout, /phase specify: note: no create-new-feature script under `\.specify\/scripts\/`: make the feature directory as the skill says\.$/m);
 });
 
+// 011 FR-025: Spec Kit's Codex integration lays the same skills in .agents/skills (measured on Spec Kit 1.2.5,
+// 2026-11-29: the text differs in three frontmatter lines and the command prefix). With the host named, the phase
+// text comes from there, or from Claude Code's place in a repository set up for both or for Claude Code alone.
+test('011 FR-025: with --host codex, phase reads the skills Spec Kit laid for Codex, then Claude Code\'s, and names the Codex integration when neither is there', () => {
+  const hosted = (dir, ...a) => spawnSync(process.execPath, [HOOK, '--host', 'codex', 'phase', ...a], { cwd: dir, encoding: 'utf8', env });
+  const moved = phaseRepo();
+  fs.mkdirSync(path.join(moved.dir, '.agents'));
+  fs.renameSync(path.join(moved.dir, '.claude', 'skills'), path.join(moved.dir, '.agents', 'skills'));
+  const plain = phase(moved.dir, 'plan');
+  assert.equal(plain.status, 1, 'precondition: Claude Code does not read .agents/skills');
+  const r = hosted(moved.dir, 'plan');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^speckit-team: phase plan: speckit-plan, then speckit-tasks, as Spec Kit installed them/);
+  assert.match(r.stdout, /\*\*Setup\*\*: Done by this command/);
+  // A repository set up for Claude Code alone: the same text, from Claude Code's place.
+  const claudeOnly = phaseRepo();
+  const viaCodex = hosted(claudeOnly.dir, 'plan');
+  const twin = phaseRepo();
+  const viaClaude = phase(twin.dir, 'plan');
+  assert.equal(viaCodex.status, 0, viaCodex.stdout + viaCodex.stderr);
+  assert.equal(viaCodex.stdout.split(claudeOnly.dir.replaceAll('\\', '/')).join(''), viaClaude.stdout.split(twin.dir.replaceAll('\\', '/')).join(''));
+  // Both there: the host's own wins.
+  const both = phaseRepo();
+  both.write('.agents/skills/speckit-analyze/SKILL.md', skillText('speckit-analyze', 'analyze', ['1. From the Codex integration.']));
+  both.write('.claude/skills/speckit-analyze/SKILL.md', skillText('speckit-analyze', 'analyze', ['1. From the Claude Code integration.']));
+  assert.match(hosted(both.dir, 'analyze').stdout, /From the Codex integration/);
+  assert.match(phase(both.dir, 'analyze').stdout, /From the Claude Code integration/);
+  // Neither: the refusal names the integration this host needs.
+  const none = phaseRepo();
+  fs.rmSync(path.join(none.dir, '.claude', 'skills', 'speckit-tasks'), { recursive: true });
+  const gone = hosted(none.dir, 'plan');
+  assert.equal(gone.status, 1);
+  assert.equal(gone.stdout, 'speckit-team: phase: .agents/skills/speckit-tasks/SKILL.md is missing: the repo needs `specify init --here --integration codex`.\n');
+});
+
 test('phase refuses, exit 1, what it cannot take: a missing skill, another phase, a short name that is not one', () => {
   const { dir } = phaseRepo();
   for (const [a, why] of [[['build'], /phase: takes `specify \[<short-name>\]`, `plan` or `analyze`, not build\./], [[], /phase: takes /], [['plan', 'x'], /phase: takes /],
