@@ -579,6 +579,7 @@ test('the board mod in a headless session sets its status line and toast, and it
   for (const [arg, answer] of [
     ['status', /^speckit-board: 001-x · .+\n.*spec .*plan .*tasks .*build/],
     ['clear', /^speckit-board: cleared the pane and the band\.$/],
+    // 013 C-9 FR-009 FR-011 (T009): the unknown-argument answer names the memory's arguments too.
     ['foo', /^speckit-board: unknown argument "foo": use status, refresh, band, clear, memory, history, mark, note, unpin or forget\.$/],
   ]) {
     const r = await boardCommand(s, arg);
