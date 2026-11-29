@@ -2045,9 +2045,11 @@ need no login and cost nothing.
   so a relaunch with another prompt writes them again. A ninth pins what `omitClaudeMd: true` leaves
   out: with a marker in the project's `CLAUDE.md` and in the user's, test-writer's first request
   carries both, and spec-auditor's, spec-gatekeeper's and security-reviewer's carry neither, but
-  still their launch prompt. Without the field on those three it fails. A tenth pins what `skills:`
-  preloads: with a marker in each Spec Kit skill, product-owner's and architect's first requests carry
-  none, and spec-auditor's carries `speckit-analyze`. An eleventh pins `claudeMdExcludes` in
+  still their launch prompt. Without the field on those three it fails. A tenth pins that no agent
+  preloads a Spec Kit skill: with a marker in each one, product-owner's, architect's and
+  spec-auditor's first requests carry none, while the session lists the skills
+  ([#461](https://github.com/PIsberg/speckit-agents/issues/461),
+  [#531](https://github.com/PIsberg/speckit-agents/issues/531)). An eleventh pins `claudeMdExcludes` in
   `.claude/settings.local.json`: the main session and test-writer lose the user's `CLAUDE.md` and keep
   the project's.
 
