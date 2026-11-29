@@ -2260,18 +2260,30 @@ test('013 US2-4 FR-006 an open prompt stays listed and open across a new session
   expect(seen.writes).toEqual([])
 })
 
-test('013 C-1 M-1 M-2 P-2 FR-017 SC-005 an unusable memory: the pane shows MEMORY, the notice and close only; memory and mark answer the notice and write nothing', async ($, on) => {
-  for (const [text, notice] of [['{not json', M1], [JSON.stringify({ version: 2, history: true, next: 1, prompts: [], notes: [] }), M2]] as const) {
-    const seen = await world(on, { [MEM]: text }, NO_RECORDS)
-    await start($)
-    expect((await cmd($, 'memory')).text).toBe(notice)
-    expect((await cmd($, 'mark p1 done')).text).toBe(notice)
-    expect((await memTexts($)).map(t => t.text)).toEqual(['MEMORY', notice])
-    expect(await labelsOf($)).toEqual(['close'])
-    await quiet(seen)
-    expect(seen.writes).toEqual([])
-    expect(seen.files[MEM]).toBe(text)
-  }
+test('013 C-1 M-1 P-2 FR-017 SC-005 an unusable memory (not JSON): the pane shows MEMORY, the notice and close only; memory and mark answer the notice and write nothing', async ($, on) => {
+  const text = '{not json'
+  const seen = await world(on, { [MEM]: text }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'memory')).text).toBe(M1)
+  expect((await cmd($, 'mark p1 done')).text).toBe(M1)
+  expect((await memTexts($)).map(t => t.text)).toEqual(['MEMORY', M1])
+  expect(await labelsOf($)).toEqual(['close'])
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+  expect(seen.files[MEM]).toBe(text)
+})
+
+test('013 C-1 M-2 P-2 FR-017 SC-005 an unusable memory (unknown version): the pane shows MEMORY, the notice and close only; memory and mark answer the notice and write nothing', async ($, on) => {
+  const text = JSON.stringify({ version: 2, history: true, next: 1, prompts: [], notes: [] })
+  const seen = await world(on, { [MEM]: text }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'memory')).text).toBe(M2)
+  expect((await cmd($, 'mark p1 done')).text).toBe(M2)
+  expect((await memTexts($)).map(t => t.text)).toEqual(['MEMORY', M2])
+  expect(await labelsOf($)).toEqual(['close'])
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+  expect(seen.files[MEM]).toBe(text)
 })
 
 test('013 C-1 C-4 plan D2 in a git repository without .specify/ memory shows the prompt kept, with no progress, and mark changes it', async ($, on) => {
