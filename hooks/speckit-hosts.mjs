@@ -80,11 +80,16 @@ function fromCodex(raw) {
       if (text !== undefined) return asPatch(raw, text, 'a shell command that calls apply_patch');
     }
   }
-  // Polling or feeding a running command is the shell tool's continuation. What is typed into the command is read
-  // as a command, every string of the call, so the shell rules judge it as they judge one; an empty poll is none.
+  // write_stdin continues a command the shell tool started. A poll (no text) belongs to that tool, for a role's tools
+  // line. Text typed into the command is marked and not judged: what it does depends on the process reading it, so
+  // the hook refuses it for a team role. Anything but a string in `chars`, or text in a field this does not know, is
+  // unreadable, never a poll.
   if (event === 'PreToolUse' && name === 'write_stdin') {
-    const typed = isObject(ti) ? Object.values(ti).filter((v) => typeof v === 'string' && v.trim()) : null;
-    return typed ? { ...raw, tool_name: 'Bash', tool_input: { ...ti, command: typed.join('\n') } } : { ...raw, tool_name: 'Bash', tool_input: {}, host_unreadable: 'the input of a write_stdin call' };
+    const KNOWN = ['session_id', 'chars', 'yield_time_ms', 'max_output_tokens'];
+    const odd = !isObject(ti) || (ti.chars !== undefined && typeof ti.chars !== 'string')
+      || Object.entries(ti).some(([k, v]) => !KNOWN.includes(k) && (typeof v === 'string' ? v !== '' : v !== null && typeof v === 'object'));
+    if (odd) return { ...raw, tool_family: 'Bash', host_unreadable: 'the input of a write_stdin call' };
+    return ti.chars ? { ...raw, tool_family: 'Bash', host_typed: true } : { ...raw, tool_family: 'Bash' };
   }
   // A command typed by the user in the main session. A role's first prompt is its launch message, never one.
   if (event === 'UserPromptSubmit' && !raw.agent_type && typeof raw.prompt === 'string') {

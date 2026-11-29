@@ -568,6 +568,9 @@ if (mode === 'role' && !inputProblem) {
     deny(`speckit-team: ${acting}'s call cannot be checked: ${input.host_unreadable} could not be read, so it was not run. `
       + 'Make the change with one patch that names its files, or one file at a time.');
   }
+  if (event === 'PreToolUse' && teamAgents.includes(acting) && input.host_typed === true) {
+    deny(`speckit-team: ${acting} may not type into a running command: what the text does there cannot be checked. Run the step as one command that needs no input.`);
+  }
   // FR-010: a team role reviews or builds from its prompt alone. A launch that hands it this conversation is refused.
   if (event === 'PreToolUse' && input.tool_name === 'Agent') {
     const launching = str(input.tool_input?.subagent_type);

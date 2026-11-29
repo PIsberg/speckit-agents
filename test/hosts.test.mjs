@@ -533,16 +533,20 @@ test('011 T014 FR-009 US1-5: role refuses a team role any tool that is not on it
   assert.match(deniedBy(call(implementer, 'mcp__files__write_file', { path: 'src/x.js' })) ?? '', /implementer may not use mcp__files__write_file: its tools are Bash, Edit, Read, Write/);
   assert.equal(call(implementer, 'apply_patch', { input: PATCH('*** Add File: src/main/New.java', '+x') }), null);
   assert.equal(call(implementer, 'Bash', { command: 'npm test' }), null);
-  // Polling a running command is the shell tool's own continuation. What is typed into one is a command like any
-  // other, so the shell rules read it (security review, 2026-11-29): a read-only role may not write through it.
-  assert.equal(call(implementer, 'write_stdin', { session_id: 3, chars: '' }), null);
-  assert.equal(call(auditor, 'write_stdin', { session_id: 3, chars: '' }), null);
-  assert.equal(call(implementer, 'write_stdin', { session_id: 3, chars: 'npm test\n' }), null);
-  const typedIn = call(auditor, 'write_stdin', { session_id: 3, chars: 'echo x > src/main/App.java\n' });
-  const asCommand = call(auditor, 'Bash', { command: 'echo x > src/main/App.java\n' });
-  assert.ok(deniedBy(asCommand), 'precondition: the same text as a command is refused for a read-only role');
-  assert.deepEqual(typedIn, asCommand);
-  assert.match(deniedBy(call(implementer, 'write_stdin', { session_id: 3, chars: 'echo x > test/app.test.js\n' })) ?? '', /may not change tests/);
+  // Polling a running command is the shell tool's own continuation. Typing into one is not: what the text does
+  // depends on the process reading it, which no rule can know, so a team role may not (security review, 2026-11-29).
+  for (const who of [implementer, auditor]) {
+    assert.equal(call(who, 'write_stdin', { session_id: 3, chars: '' }), null, 'a poll');
+    assert.equal(call(who, 'write_stdin', { session_id: 'exec-3', yield_time_ms: 1000 }), null, 'a poll with a session name');
+    for (const chars of ['npm test\n', 'echo x > src/main/App.java\n', '\n', 'y']) {
+      assert.match(deniedBy(call(who, 'write_stdin', { session_id: 3, chars })) ?? '', /may not type into a running command/, JSON.stringify(chars));
+    }
+    // Input in a shape the edge does not know is never read as a poll.
+    for (const input of [{ session_id: 3, chars: 7 }, { session_id: 3, chars: ['rm'] }, { session_id: 3, text: 'rm -rf src' }, 'rm -rf src', null]) {
+      assert.match(deniedBy(call(who, 'write_stdin', input)) ?? '', /could not be read/, JSON.stringify(input));
+    }
+  }
+  assert.equal(call({ agent_type: 'explorer', agent_id: 'x1' }, 'write_stdin', { session_id: 3, chars: 'ls\n' }), null, 'an agent the team does not know is left alone');
   // Before the audit passed the tool refusal still comes first, and names the tool, not the gate.
   const b = repo();
   const early = json(raw(b.dir, ROLE, JSON.stringify(fixture('PreToolUse-Bash-sub', b.dir, { ...implementer, tool_name: 'mcp__files__write_file', tool_input: {} })), hook));

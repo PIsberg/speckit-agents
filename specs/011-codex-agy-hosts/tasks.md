@@ -216,7 +216,9 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 ## Phase 5: pull request B: Codex's docs and its real run
 
-- [ ] T026 [US1] Fill Codex's column of `GUARDRAILS` from T010 to T024's tests, and write the docs
+- [ ] T026 [US1] Fill Codex's column of `GUARDRAILS` from T010 to T024's tests (with, as weaker on every
+  platform: text a role types into a running command is not seen before it runs, since Codex sends no hook for
+  `write_stdin`, research.md R2d; the lane check at the role's stop reads what it wrote), and write the docs
   (FR-023 (No test: docs), FR-024 (No test: docs), SC-004 (No test: timed by hand, quickstart.md)):
   README.md (the first lines, Requirements, Install, Quick start, Guardrails, Known limits,
   Troubleshooting for the trust step, Test suite, CI), CLAUDE.md, `docs/hosts.md`, `docs/architecture.md`,
