@@ -25,6 +25,11 @@ fast track beside the pipeline for a change of at most 30 production lines in 2 
 the same for load (`/speckit-team --load-test`): it measures what the feature costs under load against ceilings
 or a same-run control, and ends `PASS`, `FAIL` or `NOT MEASURED`.
 
+The team is built for Claude Code. An experimental install for Codex CLI (`node install.mjs --host codex`)
+runs the same agents under the same hook script, with 21 of the 32 guardrails held as on Claude Code, 9 weaker
+and 2 not available: [docs/hosts.md](docs/hosts.md) has the table and the reasons. Everything below describes
+Claude Code unless it says otherwise.
+
 ```
 idea ─► product-owner ─► architect ─► spec-auditor ─► per round: stubs─► red ─► green ─► spec-gatekeeper ─► PR
         spec.md          plan.md      VERDICT:        implementer  test-writer  implementer  APPROVED /
@@ -112,6 +117,7 @@ idea ─► product-owner ─► architect ─► spec-auditor ─► per round:
 | Tool | Why | Check |
 |---|---|---|
 | [Claude Code](https://code.claude.com) | runs the agents. Needs subagent frontmatter `hooks:` and `skills:`, and the `UserPromptExpansion` hook event (verified on 2.1.291); for `--team skill-agents` also skill frontmatter `hooks:` and a model-invoked skill with `user-invocable: false` (verified on 2.1.310); the `omitClaudeMd` agent field for the read-only agents to start without your `CLAUDE.md` (verified on 2.1.293 and 2.1.310) | `claude --version` |
+| [Codex CLI](https://github.com/openai/codex) (instead, experimental) | runs the agents with `node install.mjs --host codex`. Needs its `hooks` and `multi_agent` features on and the team's hooks trusted ([docs/hosts.md](docs/hosts.md#codex-install-and-first-run)) | `codex --version`, `codex features list` |
 | [Node](https://nodejs.org) 22+ | every hook is a Node script, run as `node` from your `PATH`; `setup.sh`, `setup.ps1` and `install.mjs` refuse an older one by name. 22 since [#223](https://github.com/PIsberg/speckit-agents/issues/223): CI tests that version, and 18 and 20 are past end of life | `node --version` |
 | [git](https://git-scm.com) | the hooks use it to find the repo and diff an agent's work | `git --version` |
 | [Spec Kit](https://github.com/github/spec-kit) (`specify`) | per repo, provides the phase skills | `specify --version` (verified on 0.8.11, 1.1.2 and 1.2.5) |
@@ -144,6 +150,10 @@ node install.mjs                                         # anywhere Node runs
 
 > [!IMPORTANT]
 > Restart Claude Code afterwards: agents are loaded at session start.
+
+For Codex CLI (experimental), `node install.mjs --host codex` writes the team into `$CODEX_HOME` or `~/.codex`
+instead, and no guardrail holds until you have trusted its hooks with `/hooks` in Codex:
+[docs/hosts.md](docs/hosts.md#codex-install-and-first-run) has the steps and what is weaker there.
 
 The Claude config directory's path may hold spaces, but not `'`, `"`, `$` or a backtick: the hook
 command is written inside YAML quotes and run through a shell, so the installer refuses such a path
@@ -283,7 +293,7 @@ For a typo, a config value or a small bug fix, skip the pipeline:
 
 `/speckit-patch` creates the branch `patch/<slug>` and launches `patcher` once. The hooks hold it
 to 30 production lines in 2 files (tests and docs are not counted) and keep it out of protected
-paths such as `specs/`, `.specify/`, `.claude/` and `.github/`. `patcher` ends with one of three
+paths such as `specs/`, `.specify/`, `.claude/`, `.agents/`, `.codex/` and `.github/`. `patcher` ends with one of three
 words: `DONE` (the existing tests passed), `FAILED`, or `ESCALATE` (over budget or in need of a
 protected file: the work stays uncommitted and `/speckit-team` is the way on).
 
@@ -1191,8 +1201,8 @@ there takes 68 ms. Both were 14 to 15 ms slower with two git processes before (3
 alternating old and new, 2026-10-11). A `start` call takes 48 ms outside a Spec Kit repo, 73 ms inside
 without a project record, and 74 ms with one (mean of 20 runs each, p90 51 ms, 76 ms and 77 ms, 2026-10-15).
 
-Each row holds on Claude Code. Which hold on another assistant is in [docs/hosts.md](docs/hosts.md): none
-yet, since feature 011's installs for Codex and Antigravity are not built. A row added here needs an entry
+Each row holds on Claude Code. Which hold on another assistant is in [docs/hosts.md](docs/hosts.md): on Codex
+21 hold, 9 are weaker and 2 are not available; Antigravity's install is not built. A row added here needs an entry
 in `GUARDRAILS` ([`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs)), or `test/hosts.test.mjs` fails.
 
 | Mode | Wired to | What it stops |
@@ -1836,14 +1846,16 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 868 tests:
+`npm test` runs 917 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
 | [`test/hook.test.mjs`](test/hook.test.mjs) | 323 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch` |
-| [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 87 | the same for the fast track's `patch` mode |
-| [`test/hosts.test.mjs`](test/hosts.test.mjs) | 7 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
-| [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 17 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)) |
+| [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
+| [`test/hosts.test.mjs`](test/hosts.test.mjs) | 30 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, and a team mode Codex cannot hold; and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
+| [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
+| [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 13 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, and that untrusted hooks run nothing. Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; 12 of the 13 fail with `SPECKIT_E2E_NO_HOOK=1`, the thirteenth pins what Codex does without the hooks |
+| [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 169 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
@@ -1852,7 +1864,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/e2e.test.mjs`](test/e2e.test.mjs) | 76 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 23 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
-| [`test/versions.test.mjs`](test/versions.test.mjs) | 9 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
+| [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
 | [`test/live-board.test.mjs`](test/live-board.test.mjs) | 5 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), and how its width probe treats a probe that shows nothing typed, with a fake vhs (#408) |
 | [`test/eval.test.mjs`](test/eval.test.mjs) | 42 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm`, and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), each shown failing on a violating skill |
@@ -1888,7 +1900,8 @@ two were cut short ([#329](https://github.com/PIsberg/speckit-agents/issues/329)
 [`.github/workflows/test.yml`](.github/workflows/test.yml) runs `npm test` on Linux, macOS and
 Windows for every pull request and every push to main, with Claude Code 2.1.293 from npm and
 `SPECKIT_REQUIRE_CLAUDE=1`, which makes the tests that need `claude` fail instead of skip when it
-is missing. Its `live-board` job then type-checks the mod on Linux, against the types the job's
+is missing. It installs the Codex CLI the same way (`@openai/codex` at `package.json` `config.codex`, with
+`SPECKIT_REQUIRE_CODEX=1`) for `test/e2e-codex.test.mjs`. Its `live-board` job then type-checks the mod on Linux, against the types the job's
 interactive session has just laid by loading the mod from the checkout. A headless session does not
 do: on Claude Code 2.1.330, `claude -p` lays no types, not logged in or answered by a fake API
 ([#399](https://github.com/PIsberg/speckit-agents/issues/399)). To do it locally, install the pinned
@@ -1906,8 +1919,8 @@ types and newer ones ([#362](https://github.com/PIsberg/speckit-agents/issues/36
 
 [`.github/workflows/latest.yml`](.github/workflows/latest.yml) runs the same jobs on the newest Claude Code
 (`@anthropic-ai/claude-code@latest`) and the newest stable Node (`'*'`; `current` gave a v27 alpha), every Tuesday and by hand (`workflow_dispatch`), and on
-a pull request that changes it; it is never required for a pull request. It calls `test.yml` with two inputs,
-a Claude Code dist-tag and a Node channel, which a push or a pull request leaves empty, so both stay one set of
+a pull request that changes it; it is never required for a pull request. It calls `test.yml` with three inputs,
+a Claude Code dist-tag, a Codex dist-tag and a Node channel, which a push or a pull request leaves empty, so both stay one set of
 jobs. The board mod's type-check runs on its legs too, so the types of the newest Claude Code are
 checked weekly. Claude Code is installed with `--allow-scripts=@anthropic-ai/claude-code`: npm 11 and later run a global
 package's install scripts only when allowed, and its postinstall places the native binary (the first run of
@@ -1935,6 +1948,7 @@ and is never red because a second copy lags behind; `test/versions.test.mjs` hol
 | Claude Code in CI | `package.json` `config.claudeCode`, read by `test.yml` and `full-run.yml`: the oldest version the team supports; `latest.yml` passes the `latest` channel instead, which is no version | by hand, on purpose; Dependabot does not see it |
 | each GitHub Action | its `uses:` lines, a commit SHA; Dependabot bumps every copy in one pull request, and `github/codeql-action`'s steps as one group, since they must share a version (#146, #147 and #149 each failed alone) | Dependabot (github-actions) |
 | gitleaks, shellcheck, pre-commit-hooks | `.pre-commit-config.yaml` | Dependabot (pre-commit) |
+| Codex CLI in CI | `package.json` `config.codex`, read by `test.yml`: the version the Codex install was last checked on, which the installer records and `check` compares with the one on your `PATH`; `latest.yml` passes the `latest` channel instead | by hand, with a rerun of `test/e2e-codex.test.mjs`; Dependabot does not see it |
 | vhs and its two checksums | the `live-board` job's `env:` in `test.yml` | by hand: a release binary Dependabot cannot see |
 
 A clone needs `npm ci` once before a commit that touches JavaScript: pre-commit's eslint hook runs
@@ -2387,6 +2401,26 @@ folder with a `.git` beside its `.specify/` that git still cannot read gives
 silence ([#215](https://github.com/PIsberg/speckit-agents/issues/215)). An unreadable global ignore
 file only warns, on stderr, which the hooks never parse.
 
+### "the team's hooks are not in force" (Codex)
+
+The first step of `$speckit-team` and `$speckit-patch` on Codex stopped the run: the team's hook did not see
+that very command, so no guardrail would hold. Codex runs no hook you have not trusted and says nothing when
+it skips one. Start `codex`, type `/hooks`, trust the speckit-agents entries, and check that
+`codex features list` shows `hooks` and `multi_agent` as true; then type the request again.
+([docs/hosts.md](docs/hosts.md#codex-install-and-first-run)). Whether Codex asks for the trust again after an update of
+the team was not measured: if a run stops here after one, trust the entries again.
+
+### "the team's hooks did not see <role> start" (Codex)
+
+On Codex the hook judges a role from the folder it started in, which it notes at the role's start. A role that
+started while the hooks were not in force (not yet trusted, or switched off) has no note, so every tool call of
+it is refused. Launch the role again.
+
+### "--team hybrid is not available on codex"
+
+`--team skill-agents` and `--team hybrid` keep each role's rules in a skill's own hooks, which Codex does not
+have, so the hook stops a request typed with either before the model sees it. Type the request without it.
+
 ### An agent cannot report back, or a verdict is never recorded
 
 Subagents in an interactive session report through the `SubagentHandback` tool, not their last
@@ -2465,7 +2499,8 @@ do not count.
 
 ### "may not write ... it is a protected path"
 
-`patcher` tried to write `specs/`, `.specify/`, `.claude/`, `.github/`, another CI file or, in the
+`patcher` tried to write `specs/`, `.specify/`, `.claude/`, `.agents/`, `.codex/` (another assistant's agents, skills, hooks
+and settings), `.github/`, another CI file or, in the
 speckit-agents repository, the team's own sources ([The fast track](#the-fast-track)). That change
 is not for the fast track: use `/speckit-team`, or make it yourself.
 
@@ -2554,6 +2589,10 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
 ## Known limits
 
 - **Board stats.** Tokens count from the mod's load, not the session's start. The price table in `mods/speckit-board/hooks/model.ts` is dated 2026-11-01 and prices cache writes at the 5-minute rate and Haiku 5.5 at its own; a model not in it has no estimate. An agent's cost is always an estimate, and a subscription's cost is marked `est.`.
+- **Codex is experimental.** No run with a real model is recorded for it yet; what is tested is the real Codex CLI
+  against a fake API ([`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs)). 9 of the 32 guardrails are weaker there
+  and 2 are not available, each with its reason in [docs/hosts.md](docs/hosts.md#guardrails-by-host); the costs in
+  [docs/measurements.md](docs/measurements.md) are Claude Code's alone.
 - **Hooks fail open.** If Node is missing or the script cannot start, the action is allowed. The
   installer's smoke check, the [end-to-end tests](#end-to-end-tests) and the
   [live check](#live-check) above are the defences. Input the hook
@@ -2782,7 +2821,7 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 |---|---|
 | [`agents/`](agents/) | the nine subagent definitions; the installer replaces `{{HOOK}}` in them with the installed hook's absolute path |
 | [`hooks/speckit-team.mjs`](hooks/speckit-team.mjs) | every guardrail, in one script with the hook modes `scope`, `gate`, `verdict`, `result`, `ends`, `start`, `lane` and `patch`, and `project`, which the skills run from Bash |
-| [`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs) | the host edge of feature 011: another assistant's hook payloads and answers translated to and from the form the hook decides on, and `GUARDRAILS`, what holds on which host ([docs/hosts.md](docs/hosts.md)). Read only when a hook command starts with `--host`; not installed for Claude Code |
+| [`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs) | the host edge of feature 011: another assistant's hook payloads and answers translated to and from the form the hook decides on, and `GUARDRAILS`, what holds on which host ([docs/hosts.md](docs/hosts.md)). Read only when a hook command starts with `--host`; not installed for Claude Code, installed beside the hook by `--host codex` |
 | [`skills/`](skills/) | the `/speckit-team` pipeline skill, the `/speckit-patch` fast-track skill and the advisory `/speckit-triage` skill, each in `<name>/SKILL.md` |
 | [`install.mjs`](install.mjs) | the installer; [`setup.sh`](setup.sh) and [`setup.ps1`](setup.ps1) only check for Node 22 or newer and call it |
 | [`mods/speckit-board/`](mods/speckit-board/) | the experimental [board mod](#board-mod-experimental) and its own tests |

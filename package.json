@@ -11,7 +11,8 @@
     "node": ">=22"
   },
   "config": {
-    "claudeCode": "2.1.293"
+    "claudeCode": "2.1.293",
+    "codex": "0.166.0"
   },
   "devDependencies": {
     "eslint": "10.15.0",

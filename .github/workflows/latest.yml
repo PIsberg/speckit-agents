@@ -28,6 +28,7 @@ jobs:
     with:
       claude-code: latest
       node-version: '*'
+      codex: latest
 
   report:
     needs: suite

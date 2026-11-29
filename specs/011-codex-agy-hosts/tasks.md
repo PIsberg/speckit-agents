@@ -91,27 +91,30 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C1**: a role's rules from its identity (FR-007)
 
-- [ ] T009 [P] [US1] Test the roles manifest in new `test/install-hosts.test.mjs`. Covers FR-007,
+- [X] T009 [P] [US1] Test the roles manifest in new `test/install-hosts.test.mjs`, through
+  `--host codex --codex-dir <dir>` (so it is built with T017, whose flag it needs). Covers FR-007,
   data-model.md "Roles manifest". For each of the nine agents, `roles.<role>.hooks` equals the
   frontmatter's commands (event, matcher, arguments split outside double quotes) and `tools` its `tools:`
   line; `session` equals `SETTINGS_GATES` (install.mjs:78).
-- [ ] T010 [US1] Test `role` mode in `test/hosts.test.mjs`. Covers FR-007, US1-2, US1-3, the edge cases
+- [X] T010 [US1] Test `role` mode in `test/hosts.test.mjs`, on a manifest the test builds from
+  `agents/*.md` with its own reader, so it shares no mistake with the installer's. Covers FR-007, US1-2, US1-3, the edge cases
   "two roles side by side", "an agent the team does not know" and the manifest rules of data-model.md.
   With `agent_type: implementer`, a write to a test file is refused with the reason `scope no-tests`
   gives; with two agents' payloads interleaved each gets its own rule; an unknown `agent_type` and a call
   with none get no decision; an event with two commands runs both and the first refusal wins; a missing
   manifest, an unreadable one and one of another build refuse a team role's call and name the reinstall.
-- [ ] T011 [US1] Implement `rolesManifest(agentTexts: Record<string, string>): object` in `install.mjs`
-  beside `roleSkill` (:179) and write `speckit-roles.json` for a host with global hooks; in
-  `hooks/speckit-team.mjs`, mode `role`, resolved before the mode branches (ahead of `mode === 'probe'`
-  :251): one command for the event runs in the same process by replacing `mode` and `args`, several run
-  as one child each (`spawnSync(process.execPath, [hook, '--host', host, ...args], { input })`).
+- [X] T011 [US1] Implement mode `role` in `hooks/speckit-team.mjs`, resolved ahead of `noDecision` so
+  the mode it resolves to gets every later check: one command for the event runs in the same process by
+  replacing `mode` and `args`, several run as one child each on the translated payload
+  (`spawnSync(process.execPath, [hook, ...args], { input })`), the first refusal winning. The manifest
+  itself, `rolesManifest(agentTexts: Record<string, string>): object` in `install.mjs` beside `roleSkill`
+  (:179), is written with T017.
 
 **Slice C2**: Codex's payloads (FR-006, FR-008, FR-010, FR-012, FR-027)
 
-- [ ] T012 [US1] Test Codex's translation in `test/hosts.test.mjs` on recorded payloads under new
-  `test/fixtures/hosts/codex/` (record them with the fake API harness of T024; the 2026-11-03 shapes are
-  in research.md R1 to R6). Covers FR-006, FR-008, FR-010, FR-012, FR-027, US1-6, contracts/hosts.md
+- [X] T012 [US1] Test Codex's translation in `test/hosts.test.mjs` on recorded payloads under new
+  `test/fixtures/hosts/codex/` (recorded 2026-11-29 with the fake API harness that T022 grows into a test
+  file; the shapes are research.md R1 to R8). Covers FR-006, FR-008, FR-010, FR-012, FR-027, US1-6, contracts/hosts.md
   sections 2 and 3. `spawn_agent` becomes the `Agent` launch whose `Team:`, `Unbuilt:` and `Project:`
   lines the gate records (`agentLaunch`, `teamRecord`, test/hook.test.mjs:1786); a team role launched
   with `fork_context: true` or with no `agent_type` is refused; a patch adding, updating, deleting and
@@ -121,24 +124,24 @@ and every case fails with the installed hook replaced by one that does nothing.
   shape"); `SubagentStop` reaches `verdict`, `result` and `ends` with the report; a `PostToolUse` of the
   wait tool reaches `relay`; a `UserPromptSubmit` of `$speckit-implement` is stopped before an audit PASS and one of
   `$speckit-team --team test-writer,implementer x` records the typed roles (`typedTeam` :1826).
-- [ ] T013 [US1] Implement `HOSTS.codex` in `hooks/speckit-hosts.mjs`: its `fromHost` branch and
+- [X] T013 [US1] Implement `HOSTS.codex` in `hooks/speckit-hosts.mjs`: its `fromHost` branch and
   `export function patchPaths(patch: string): string[] | null` (`null` for a patch it cannot read), used
   for the tool and for a shell command that starts with `apply_patch`.
 
 **Slice C3**: tools outside the lane, and a role with no identity (FR-009)
 
-- [ ] T014 [P] [US1] Test in `test/hosts.test.mjs`. Covers FR-009, US1-5, the edge cases "a tool the team
+- [X] T014 [P] [US1] Test in `test/hosts.test.mjs`. Covers FR-009, US1-5, the edge cases "a tool the team
   has never heard of" and "a role's call with no identity". In `role` mode a read-only role's call to a
   tool-server tool and to `apply_patch` is refused before any other rule, naming the role's tools; a
   writing role's is refused for the tool-server tool only. With a running record for the session
   (data-model.md), a shell or write call that names no agent is refused with the reason, and after the
   role's `SubagentStop` it is not.
-- [ ] T015 [US1] Implement the tool check and the running record in `role` mode and in `start`
+- [X] T015 [US1] Implement the tool check and the running record in `role` mode and in `start`
   (hooks/speckit-team.mjs:2818).
 
 **Slice C4**: the installer for Codex (FR-001 to FR-005, US1-1, US3-1, US6)
 
-- [ ] T016 [US1] Test `--host codex` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002, FR-003,
+- [X] T016 [US1] Test `--host codex` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002, FR-003,
   FR-004, FR-005, US1-1, US2-4, US3-1, US6-1, US6-2, SC-006, contracts/hosts.md section 1. Into a
   throwaway `--codex-dir`: the nine `agents/<role>.toml` with the marker, `name`, `description`, the body
   as `developer_instructions` and no `model`; three skills; the hook scripts and the manifest; the
@@ -149,7 +152,7 @@ and every case fails with the installed hook replaced by one that does nothing.
   the trust step first. With no `--host`, the paths written into a `--claude-dir` and the entries
   added to its `settings.json` equal the list committed as `test/fixtures/hosts/claude-install.json`,
   taken from `main` at `3738215` (US3-1; the bytes are T020's).
-- [ ] T017 [US1] Implement in `install.mjs`: `--host`, `--codex-dir` in `FLAGS` (:114); `const
+- [X] T017 [US1] Implement in `install.mjs`: `--host`, `--codex-dir` in `FLAGS` (:114); `const
   HOST_WRITERS: Record<string, { dir(): string, files(): Array<{ rel: string, text: string }>,
   entries(): object[], next: string[] }>`; `tomlAgent(role: string, text: string): string`;
   `mergeEntries(hooksText: string, entries: object[]): string` and its inverse for uninstall, written
@@ -158,33 +161,32 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C5**: hooks in force (FR-015, FR-016, US2)
 
-- [ ] T018 [US2] Test in `test/hosts.test.mjs`. Covers FR-015, FR-016, US2-1, US2-2, US2-3, US2-5,
+- [X] T018 [US2] Test in `test/install-hosts.test.mjs` (`check` runs only from an installed copy). Covers FR-015, FR-016, US2-1, US2-2, US2-3, US2-5,
   SC-005, contracts/hosts.md section 4. `check` with `--host codex`: exit 1 naming the trust step with no
   armed record, with one older than 60 seconds, and with one of another build; exit 0 after a
   `PreToolUse` payload whose command is the hook's own `check` went through `role`; then one `weaker:`
-  line per `GUARDRAILS` entry that is weaker or not held on Codex, and none with no host; a `newer:` line
+  line per reason a `GUARDRAILS` entry is weaker or not held on Codex, naming its rules, and none with no host; a `newer:` line
   when a stand-in `codex` on `PATH` reports a version above `package.json`'s `config.codex`.
-- [ ] T019 [US2] Implement the armed record in `role` mode and its test in `check`
+- [X] T019 [US2] Implement the armed record in `role` mode and its test in `check`
   (hooks/speckit-team.mjs:1617), with the `weaker:` and `newer:` lines; `"codex"` in `package.json` `config`, held by a new case in
   `test/versions.test.mjs`.
 
 **Slice C6**: one source per prompt (FR-002, FR-025)
 
-- [ ] T020 [US1] Test host blocks in `test/install-hosts.test.mjs` and `test/skills.test.mjs`. Covers
-  FR-002, FR-025, US3-1, the edge case "a team skill on a host whose command prefix differs". The Codex
-  rendering of `speckit-team` names `spawn_agent` and `$speckit-team` and has no `run_in_background`,
-  `AskUserQuestion` or "Agent tool"; its first step is the `check` command with `--host codex`;
-  product-owner's, architect's and spec-auditor's Codex bodies keep the `phase` command and say to stop
-  and report when it cannot run; every rendering passes the authoring limits; the Claude Code rendering
-  of every skill and agent equals the source with the blocks for other hosts removed and nothing else
-  changed.
-- [ ] T021 [US1] Implement `renderFor(host: string, text: string): string` in `install.mjs` and the host
-  blocks in `skills/speckit-team/SKILL.md`, `skills/speckit-patch/SKILL.md`, `skills/speckit-triage/SKILL.md`
-  and the nine `agents/*.md`; `docs/rules.md` entries for each changed section (`test/rules.test.mjs`).
+- [X] T020 [US1] Test the Codex rendering in `test/install-hosts.test.mjs`, and that Codex loads it in
+  `test/e2e-codex.test.mjs`. Covers FR-002, FR-025, the edge case "a team skill on a host whose command prefix
+  differs". Each of the three skills is its source with the `$` prefix, `--host codex` in every hook command and
+  one `## On Codex` section, under the authoring limit; the section names `spawn_agent`, `wait_agent`,
+  `fork_context`, what is not available, and what to do when `check` exits 1; every agent's note says to stop
+  and report when a hook command cannot run; no model is named. The real Codex CLI lists the skills and a typed
+  `$speckit-team` puts the body in the request.
+- [X] T021 [US1] Implement `renderFor(host: string, text: string, hookFile: string, note: Record<string,
+  string>): string`, `hostSkillNote()` and `hostAgentNote()` in `install.mjs`. No source skill or agent changes,
+  so `docs/rules.md` needs no entry and Claude Code's install path is untouched (plan, "One source per prompt").
 
 **Slice C7**: the real Codex CLI (FR-011, FR-019, FR-026, SC-002, SC-005)
 
-- [ ] T022 [US1] Test end to end in new `test/e2e-codex.test.mjs`, the harness grown from the 2026-11-03
+- [X] T022 [US1] Test end to end in new `test/e2e-codex.test.mjs`, the harness grown from the 2026-11-03
   probe (research.md R10: a fake Responses API, `CODEX_HOME` in a temp folder, `codex exec --json`).
   Covers FR-011, FR-019, FR-026, SC-002, SC-005, US1-2, US1-3, US1-4, US1-5, US1-6, US2-1. One case per
   hook entry the installer writes, each failing with `SPECKIT_E2E_NO_HOOK=1`: test-writer's production
@@ -194,7 +196,7 @@ and every case fails with the installed hook replaced by one that does nothing.
   role is launched; a role's first request carries the project block (FR-026; R5 measured that a start
   hook's context arrives); a role's shell runs the `phase` command (FR-025). Skipped without
   `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`.
-- [ ] T023 [US1] Wire CI: `.github/workflows/ci.yml`'s `test` job installs `@openai/codex` at
+- [X] T023 [US1] Wire CI: `.github/workflows/ci.yml`'s `test` job installs `@openai/codex` at
   `package.json`'s `config.codex` on Linux, macOS and Windows and sets `SPECKIT_REQUIRE_CODEX=1`;
   `latest.yml` the same on the latest release. Fix what T022 shows, in the slice whose rule failed.
 
@@ -204,23 +206,39 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice P1** (US5, Q1)
 
-- [ ] T024 [US5] Test `patcher` through `role` in `test/hosts.test.mjs` and one case in
+- [X] T024 [US5] Test `patcher` through `role` in `test/hosts.test.mjs` and one case in
   `test/e2e-codex.test.mjs`. Covers US5-1, US5-2, US5-3. An `apply_patch` of 3 files is refused for the
   budget; `git push` is refused; a shell command goes through without the export line, `check` prints the
   network switch as `weaker:` on Codex, and `GUARDRAILS` names the reason.
-- [ ] T025 [US5] Implement: `letThrough` (hooks/speckit-team.mjs:4137) emits no `updatedInput` when
-  `HOSTS[host].rewrites` is false; the `GUARDRAILS` row.
+- [X] T025 [US5] No new code for the rewrite: `toHost` already drops `updatedInput` where
+  `HOSTS[host].rewrites` is false (T003), which T024 pins for patcher by breaking it once. Added with the
+  tests: `.agents/` and `.codex/` are protected paths of the fast track on every host.
 
 ## Phase 5: pull request B: Codex's docs and its real run
 
-- [ ] T026 [US1] Fill Codex's column of `GUARDRAILS` from T010 to T024's tests, and write the docs
+- [X] T026 [US1] Fill Codex's column of `GUARDRAILS` from T010 to T024's tests (with, as weaker on every
+  platform: text a role types into a running command is not seen before it runs, since Codex sends no hook for
+  `write_stdin`, research.md R2d; the lane check at the role's stop reads what it wrote), and write the docs
   (FR-023 (No test: docs), FR-024 (No test: docs), SC-004 (No test: timed by hand, quickstart.md)):
-  README.md (the first lines, Requirements, Install, Quick start, Guardrails, Known limits,
+  README.md (the first lines, Requirements, Install, Guardrails, Known limits,
   Troubleshooting for the trust step, Test suite, CI), CLAUDE.md, `docs/hosts.md`, `docs/architecture.md`,
-  `install.mjs --help`. Until T027's run is recorded they call Codex experimental; no figure of
-  `docs/measurements.md` is given as Codex's. Before the pull request is handed over, run quickstart.md's
-  "Codex: from a clean install to a guarded run" by hand and state what was observed in its body
-  (constitution II).
+  `install.mjs --help`. They call Codex experimental; no figure of `docs/measurements.md` is given as Codex's.
+  As built: 21 held, 9 weaker, 2 not available. Found while writing them and built here, tests first:
+  `check` prints one `weaker:` line per reason; a typed `--team skill-agents` or `--team hybrid` is stopped
+  on a host without hooks of a skill (`HOSTS[host].skillHooks`); `phase` reads the skills Spec Kit lays for
+  Codex in `.agents/skills`, then Claude Code's (`HOSTS[host].specKit`, FR-025).
+- [X] T038 [US1] From the security review of the pushed branch, tests first in `test/hosts.test.mjs`: a shell
+  command that names the patch command in any form but the one read is unreadable (Codex applies a patch after a
+  `cd` and inside a shell wrapper too); a call that names its own folder (`workdir`) is judged from it, and is
+  unreadable from outside the session's; the agent tools pass by exact name (`isAgentTool`). Then, measured
+  in `test/e2e-codex.test.mjs` (R18): Codex sends that folder as the payload's `cwd`, so `role` notes where each
+  team agent starts and judges its later calls from there; a shell command from another folder is refused.
+  A team role with no such note has every tool call refused.
+- [ ] T039 [US1] Run quickstart.md's "Codex: from a clean install to a guarded run" by hand, in an interactive
+  Codex session with `/hooks`, and record what was observed and the time (SC-004 (No test: timed by hand)).
+  Not run in pull request B: it needs a logged-in Codex at the screen; the same steps run in
+  `test/e2e-codex.test.mjs` with `--dangerously-bypass-hook-trust` in place of `/hooks`. Also see whether
+  Codex asks for the trust again after the team is updated.
 - [ ] T027 [US1] One real-model `$speckit-team` run on Codex, recorded in `docs/live-results.md`
   (FR-021 (No test: a recorded run), SC-007 (No test: a recorded run)), after the owner confirms its
   cost; then README.md calls Codex supported.

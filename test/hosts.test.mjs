@@ -10,13 +10,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HOOK, repo } from './hook-helpers.mjs';
+import { manifestFromAgents } from './hosts-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOSTS_FILE = path.join(ROOT, 'hooks', 'speckit-hosts.mjs');
 const hosts = () => import(pathToFileURL(HOSTS_FILE).href);
 
 // The hook as a child, raw text in, raw text out: an answer for another host is not always JSON the helpers parse.
-function raw(dir, args, text, hook = HOOK) {
+// A call through `--host codex role` from a copy of the hook gets, unless `seen: false`, what Codex's SubagentStart
+// leaves before an agent's first call: the note of the folder it started in. Without one the hook refuses a team
+// role's calls, which the last security case below pins.
+function raw(dir, args, text, hook = HOOK, { seen = true } = {}) {
+  if (seen && hook !== HOOK && args[0] === '--host' && args[2] === 'role') {
+    try {
+      const p = JSON.parse(text);
+      const note = path.join(path.dirname(hook), 'speckit-agents.starts', `${p.agent_id}.json`);
+      if (/^[A-Za-z0-9_-]{1,128}$/.test(p.agent_id ?? '') && p.hook_event_name !== 'SubagentStart' && !fs.existsSync(note)) {
+        fs.mkdirSync(path.dirname(note), { recursive: true });
+        fs.writeFileSync(note, JSON.stringify({ cwd: path.resolve(p.cwd ?? dir) }));
+      }
+    } catch { /* not a payload with an agent */ }
+  }
   const r = spawnSync(process.execPath, [hook, ...args], { input: text, encoding: 'utf8', cwd: dir });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
@@ -204,4 +218,575 @@ test('011 T007 FR-014 FR-018: docs/hosts.md shows the table the data renders, an
     if (heldBy.startsWith('live: ')) assert.ok(docs.includes(`\n## ${heldBy.slice(6)}\n`) || docs.includes(`\n### ${heldBy.slice(6)}\n`), `a heading "${heldBy.slice(6)}"`);
     else assertTestExists(heldBy, `measured row "${cells[1]}"`);
   }
+});
+
+// ---- 011 T010, FR-007: a role's rules by the acting agent's identity ------------------------------------
+// Where hooks are global (Codex), one entry runs `role`: the hook finds the acting role in the payload's
+// agent_type and runs the commands that role's Claude Code frontmatter has for the event, read from the
+// manifest the installer writes beside the hook (data-model.md). The manifest here is built by this test's
+// own reading of agents/*.md, so it cannot share a mistake with the installer's (T016 holds that one).
+// A team folder as the installer lays one for Codex: hooks/ with the three scripts and the manifest (null: none).
+function teamCopy(manifest = manifestFromAgents()) {
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'skrole-'));
+  fs.mkdirSync(path.join(copy, 'hooks'));
+  for (const f of ['speckit-team.mjs', 'speckit-drift.mjs', 'speckit-hosts.mjs']) fs.copyFileSync(path.join(ROOT, 'hooks', f), path.join(copy, 'hooks', f));
+  if (manifest !== null) fs.writeFileSync(path.join(copy, 'hooks', 'speckit-roles.json'), typeof manifest === 'string' ? manifest : JSON.stringify(manifest));
+  return path.join(copy, 'hooks', 'speckit-team.mjs');
+}
+const ROLE = ['--host', 'codex', 'role'];
+const json = (r) => (r.stdout ? JSON.parse(r.stdout) : null);
+const deniedBy = (out) => out?.hookSpecificOutput?.permissionDecisionReason ?? out?.reason ?? null;
+const recordPass = (dir) => raw(dir, ['verdict'], payload(dir, { hook_event_name: 'SubagentStop', last_assistant_message: 'All good.\n\nVERDICT: PASS' }));
+const as = (dir, role, id, p) => payload(dir, { agent_type: role, agent_id: id, session_id: 's1', ...p });
+const writeTo = (dir, rel) => ({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(dir, rel) } });
+const stateFiles = (dir) => { const out = []; const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name), `${rel}${e.name}/`); else out.push(rel + e.name); } }; try { walk(path.join(dir, '.git', 'speckit-team'), ''); } catch { /* none */ } return out.sort(); };
+
+test('011 T010 FR-007 US1-2: role gives an acting role the decision its own frontmatter command gives, and each of two roles its own', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  // implementer writing a test: refused with the reason its frontmatter command gives.
+  const viaRole = json(raw(dir, ROLE, as(dir, 'implementer', 'i1', writeTo(dir, 'test/app.test.js')), hook));
+  const direct = json(raw(dir, ['gate', 'retries', 'scope', 'no-tests'], as(dir, 'implementer', 'i1', writeTo(dir, 'test/app.test.js'))));
+  assert.ok(deniedBy(direct), 'precondition: the frontmatter command refuses');
+  assert.deepEqual(viaRole, direct);
+  // Interleaved with a test-writer: never one role under the other's rule.
+  assert.equal(json(raw(dir, ROLE, as(dir, 'test-writer', 't1', writeTo(dir, 'test/app.test.js')), hook)), null);
+  assert.equal(json(raw(dir, ROLE, as(dir, 'implementer', 'i1', writeTo(dir, 'src/main/New.java')), hook)), null);
+  assert.match(deniedBy(json(raw(dir, ROLE, as(dir, 'test-writer', 't1', writeTo(dir, 'src/main/New.java')), hook))), /test-writer/);
+  assert.match(deniedBy(json(raw(dir, ROLE, as(dir, 'implementer', 'i1', writeTo(dir, 'test/other.test.js')), hook))), /implementer/);
+});
+
+test('011 T010 US1-3: before the audit passed, role refuses every tool call of an audit-gated role and lets its report through', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  const read = json(raw(dir, ROLE, as(dir, 'implementer', 'i1', { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: path.join(dir, 'src/main/App.java') } }), hook));
+  assert.match(deniedBy(read), /Implementation gate/);
+  const stop = json(raw(dir, ROLE, as(dir, 'implementer', 'i1', { hook_event_name: 'SubagentStop', last_assistant_message: 'Blocked by the gate.\nRESULT: RED' }), hook));
+  assert.equal(stop?.decision, undefined, 'the report is not blocked: ' + JSON.stringify(stop));
+});
+
+test('011 T010: an agent the team does not know, and a call that names no agent, get no decision from role', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  for (const who of [{ agent_type: 'explorer', agent_id: 'x1' }, {}]) {
+    for (const rel of ['src/main/App.java', 'test/app.test.js', '.specify/memory/constitution.md']) {
+      const r = raw(dir, ROLE, payload(dir, { ...who, session_id: 's1', ...writeTo(dir, rel) }), hook);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, '', `${JSON.stringify(who)} writing ${rel}`);
+    }
+  }
+  for (const text of ['', 'not json', '[]', payload(dir, { hook_event_name: 'NoSuchEvent', agent_type: 'implementer' })]) {
+    const r = raw(dir, ROLE, text, hook);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.equal(json(r)?.hookSpecificOutput, undefined);
+  }
+});
+
+test('011 T010 FR-007: a role\'s stop runs every command its frontmatter has for it, and the first refusal wins', () => {
+  const hook = teamCopy();
+  const { dir, write } = repo();
+  recordPass(dir);
+  const stopAs = (role, id, message) => json(raw(dir, ROLE, as(dir, role, id, { hook_event_name: 'SubagentStop', last_assistant_message: message }), hook));
+  // test-writer: lane tests, then ends RED BLOCKED FIXED. A start through role lays the lane's record.
+  raw(dir, ROLE, as(dir, 'test-writer', 't1', writeTo(dir, 'test/app.test.js')), hook);
+  const noWord = stopAs('test-writer', 't1', 'I wrote the tests.');
+  assert.equal(noWord?.decision, 'block', JSON.stringify(noWord));
+  assert.match(noWord.reason, /RED, BLOCKED, FIXED/);
+  // Sent back, it works on: its next tool call lays the lane's start record again, as on Claude Code.
+  raw(dir, ROLE, as(dir, 'test-writer', 't1', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' } }), hook);
+  write('src/main/Sneaked.java', 'class Sneaked {}\n');
+  const outside = stopAs('test-writer', 't1', 'Done.\nRED');
+  assert.equal(outside?.decision, 'block', JSON.stringify(outside));
+  assert.match(outside.reason, /Lane check: test-writer changed files outside its lane: src\/main\/Sneaked\.java/);
+  fs.rmSync(path.join(dir, 'src/main/Sneaked.java'));
+  // spec-auditor: verdict records, lane none finds nothing.
+  const b = repo();
+  raw(b.dir, ROLE, as(b.dir, 'spec-auditor', 'a1', { hook_event_name: 'SubagentStart' }), hook);
+  const done = json(raw(b.dir, ROLE, as(b.dir, 'spec-auditor', 'a1', { hook_event_name: 'SubagentStop', last_assistant_message: 'No findings.\nVERDICT: PASS' }), hook));
+  assert.equal(done?.decision, undefined, JSON.stringify(done));
+  assert.ok(stateFiles(b.dir).some((f) => f.startsWith('verdicts/')), `the verdict was recorded: ${stateFiles(b.dir).join(', ')}`);
+});
+
+test('011 T010: role runs the main session\'s commands too: the gate on a launch and the start record of a team agent', () => {
+  const hook = teamCopy();
+  const launch = (dir) => payload(dir, { session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'test-writer', prompt: 'Team: test-writer, implementer\nGo.' } });
+  const a = repo(); const b = repo();
+  assert.equal(raw(a.dir, ROLE, launch(a.dir), hook).stdout, raw(b.dir, ['gate'], launch(b.dir)).stdout);
+  assert.deepEqual(stateFiles(a.dir), stateFiles(b.dir), 'the launch left the records the gate leaves');
+  assert.ok(stateFiles(a.dir).length > 0, 'the gate recorded the team');
+  const start = (dir) => payload(dir, { session_id: 's1', hook_event_name: 'SubagentStart', agent_type: 'architect', agent_id: 'ar1' });
+  const c = repo(); const d = repo();
+  raw(c.dir, ROLE, start(c.dir), hook); raw(d.dir, ['start'], start(d.dir));
+  // role also notes that a team role is running (T014), and its prune stamp lands a call earlier; the rest is start's.
+  const own = (f) => f !== '.pruned' && !f.startsWith('running/');
+  assert.deepEqual(stateFiles(c.dir).filter(own), stateFiles(d.dir).filter(own));
+  assert.ok(stateFiles(c.dir).includes('agents/ar1.json'), 'start recorded where the architect starts');
+  assert.ok(stateFiles(c.dir).includes('running/s1/ar1.json'), 'and role noted that it runs');
+});
+
+test('011 T010: with the manifest missing, unreadable or of another build, role refuses a team role\'s call and names the reinstall', () => {
+  const { dir } = repo();
+  recordPass(dir);
+  const call = as(dir, 'implementer', 'i1', writeTo(dir, 'src/main/New.java'));
+  const stamped = (hook, build) => { const t = fs.readFileSync(hook, 'utf8').replace('speckit-agents: managed by install.mjs.', `speckit-agents: managed by install.mjs (speckit-agents 0.1.0, build ${build}).`); fs.writeFileSync(hook, t); return hook; };
+  const cases = { missing: teamCopy(null), unreadable: teamCopy('{ not json'), 'not a manifest': teamCopy('[]'),
+    'another build': stamped(teamCopy({ ...manifestFromAgents(), build: 'bbbbbbbbbbbb' }), 'aaaaaaaaaaaa') };
+  for (const [name, hook] of Object.entries(cases)) {
+    const out = json(raw(dir, ROLE, call, hook));
+    assert.match(deniedBy(out) ?? '', /speckit-roles\.json/, `${name}: ${JSON.stringify(out)}`);
+    assert.match(deniedBy(out), /node install\.mjs --host codex/, name);
+    // A launch of a team role is refused as well: it would run unguarded.
+    const launch = json(raw(dir, ROLE, payload(dir, { session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'implementer', prompt: 'Go.' } }), hook));
+    assert.match(deniedBy(launch) ?? '', /speckit-roles\.json/, `${name}, a launch: ${JSON.stringify(launch)}`);
+    // Anything else is left alone.
+    assert.equal(raw(dir, ROLE, payload(dir, { session_id: 's1', agent_type: 'explorer', ...writeTo(dir, 'src/main/New.java') }), hook).stdout, '', name);
+  }
+  const same = stamped(teamCopy({ ...manifestFromAgents(), build: 'aaaaaaaaaaaa' }), 'aaaaaaaaaaaa');
+  assert.equal(raw(dir, ROLE, call, same).stdout, '', 'the same build is used');
+});
+
+// ---- 011 T012: Codex's payloads (FR-006, FR-008, FR-010, FR-012, FR-027) -------------------------------
+// test/fixtures/hosts/codex/ holds payloads Codex CLI 0.166.0 sent a hook on 2026-11-29 (its README says how). A
+// fixture is used with the work folder put in place of __REPO__, and fields a case needs written over it.
+const FIX = path.join(ROOT, 'test', 'fixtures', 'hosts', 'codex');
+const fixture = (name, dir, over = {}) => {
+  const text = fs.readFileSync(path.join(FIX, `${name}.json`), 'utf8').split('__REPO__').join(JSON.stringify(dir).slice(1, -1)).split('__HOME__').join(JSON.stringify(path.join(dir, '.codex-home')).slice(1, -1));
+  return { ...JSON.parse(text), ...over };
+};
+const PATCH = (...lines) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
+const heredoc = (patch) => `apply_patch <<'EOF'\n${patch}EOF`;
+
+test('011 T012 FR-006: fromHost turns Codex\'s recorded payloads into the shape the hook decides on', async () => {
+  const { fromHost } = await hosts();
+  const dir = '/work/repo';
+  const launch = fromHost('codex', fixture('PreToolUse-spawn_agent-main', dir));
+  assert.equal(launch.tool_name, 'Agent');
+  assert.equal(launch.tool_input.subagent_type, 'prober');
+  assert.equal(launch.tool_input.prompt, 'PROBE-SUBTASK run it');
+  assert.equal(fromHost('codex', fixture('PostToolUse-multi_agent_v1wait_agent-main', dir)).tool_name, 'Agent', 'the wait is where a launch returns');
+  assert.equal(fromHost('codex', fixture('PostToolUse-spawn_agent-main', dir)).tool_name, 'spawn_agent', 'the launch itself returns before the agent ran');
+  const patch = fromHost('codex', fixture('PreToolUse-Bash-sub', dir));
+  assert.equal(patch.tool_name, 'Edit', 'a patch sent through the shell tool is a write');
+  assert.deepEqual(patch.tool_input.file_paths, ['a1.txt']);
+  assert.equal(patch.agent_type, 'prober');
+  const stop = fixture('SubagentStop-sub', dir);
+  assert.deepEqual(fromHost('codex', stop), stop, 'a stop is already in the hook\'s shape');
+  const typed = fixture('UserPromptSubmit-main', dir);
+  assert.deepEqual(fromHost('codex', typed), typed, 'a prompt that is no team command is left as it is');
+  const impl = fromHost('codex', { ...typed, prompt: '$speckit-implement' });
+  assert.equal(impl.hook_event_name, 'UserPromptExpansion');
+  assert.equal(impl.command_name, 'speckit-implement');
+  const team = fromHost('codex', { ...typed, prompt: '$speckit-team --team test-writer,implementer add sum()' });
+  assert.equal(team.command_name, 'speckit-team');
+  assert.equal(team.command_args, '--team test-writer,implementer add sum()');
+  // A role's own first prompt is its launch message, never a typed command.
+  const sub = fixture('UserPromptSubmit-sub', dir, { prompt: '$speckit-implement' });
+  assert.equal(fromHost('codex', sub).hook_event_name, 'UserPromptSubmit');
+  for (const junk of [{}, { hook_event_name: 'PreToolUse' }, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: null }, { hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', tool_input: 'x' }]) {
+    assert.doesNotThrow(() => fromHost('codex', junk), JSON.stringify(junk));
+  }
+});
+
+test('011 T012 FR-008: patchPaths reads every file a patch adds, updates, deletes or moves, and null for what is no patch', async () => {
+  const { patchPaths } = await hosts();
+  assert.deepEqual(patchPaths(PATCH('*** Add File: src/a.js', '+x', '*** Update File: test/b.test.js', '*** Move to: test/c.test.js', '@@', '-y', '+z', '*** Delete File: docs/old.md')),
+    ['src/a.js', 'test/b.test.js', 'test/c.test.js', 'docs/old.md']);
+  assert.deepEqual(patchPaths(PATCH('*** Add File: a b/c.js', '+x').replace(/\n/g, '\r\n')), ['a b/c.js']);
+  // Never fewer files than Codex would write: a header with other spacing still counts, and a *** line this cannot
+  // read makes the whole patch unreadable. A + line that merely contains *** is content.
+  assert.deepEqual(patchPaths(PATCH('  *** Add File: src/indented.js  ', '+x', '*** Update File: a.js', '@@', '+*** Add File: not/a/header.js', '*** End of File')), ['src/indented.js', 'a.js']);
+  for (const not of ['', 'echo hi', '*** Add File: a.js\n+x', PATCH(), PATCH('+x'), null, 7, {},
+    PATCH('*** Add File: a.js', '+x', '*** Add File:nospace.js', '+y'), PATCH('*** Add File: a.js', '+x', '*** add file: lower.js', '+y'),
+    PATCH('*** Add File: a.js', '+x', '*** Rename File: b.js'), PATCH('*** Add File: ', '+x')]) assert.equal(patchPaths(not), null, JSON.stringify(not));
+});
+
+test('011 T012 FR-008 US1-2: a Codex patch is checked path by path, as the apply_patch tool and through the shell tool', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  const call = (role, id, tool_name, tool_input) => json(raw(dir, ROLE, JSON.stringify(fixture('PreToolUse-Bash-sub', dir, { agent_type: role, agent_id: id, tool_name, tool_input })), hook));
+  const mixed = PATCH('*** Add File: test/a.test.js', '+x', '*** Add File: src/main/New.java', '+x', '*** Update File: test/b.test.js', '@@', '+y');
+  const tests = PATCH('*** Add File: test/a.test.js', '+x', '*** Update File: test/b.test.js', '@@', '+y');
+  // Through the shell tool, as recorded.
+  assert.match(deniedBy(call('test-writer', 't1', 'Bash', { command: heredoc(mixed) })) ?? '', /src\/main\/New\.java/);
+  assert.equal(call('test-writer', 't1', 'Bash', { command: heredoc(tests) }), null);
+  assert.match(deniedBy(call('implementer', 'i1', 'Bash', { command: heredoc(tests) })) ?? '', /may not change tests/);
+  // As the tool, whichever field carries the patch.
+  for (const input of [mixed, { input: mixed }, { patch: mixed }, { command: mixed }]) {
+    assert.match(deniedBy(call('test-writer', 't1', 'apply_patch', input)) ?? '', /src\/main\/New\.java/, JSON.stringify(input).slice(0, 40));
+  }
+  assert.equal(call('test-writer', 't1', 'apply_patch', { input: tests }), null);
+});
+
+test('011 T012: a patch or a write payload Codex sends in a shape the edge cannot read is refused for a team role, never passed', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  const call = (who, tool_name, tool_input) => json(raw(dir, ROLE, JSON.stringify(fixture('PreToolUse-Bash-sub', dir, { ...who, tool_name, tool_input })), hook));
+  const writer = { agent_type: 'test-writer', agent_id: 't1' };
+  const trailing = `${heredoc(PATCH('*** Add File: test/a.test.js', '+x'))}\nrm -rf src`;
+  const ok = PATCH('*** Add File: test/a.test.js', '+x');
+  // A shell would run more than the patch in each of these, so none is read as one (security review, 2026-11-29).
+  const shellCases = [
+    ['an unquoted here-document, whose body the shell expands', `apply_patch <<EOF\n${PATCH('*** Add File: test/a.test.js', '+$(rm -rf src)')}EOF`],
+    ['a here-document that strips tabs', `apply_patch <<-'EOF'\n${ok}EOF`],
+    ['a delimiter line before the end, with a command after it', `apply_patch <<'EOF'\n${ok}EOF\nrm -rf src\nEOF`],
+    ['a double-quoted argument, which the shell expands', `apply_patch "${PATCH('*** Add File: test/a.test.js', '+$(rm -rf src)')}"`],
+    ['two arguments', `apply_patch '${ok}' 'more'`],
+    ['a patch with a *** line the edge cannot read', heredoc(PATCH('*** Add File: test/a.test.js', '+x', '*** Add File:src/main/Hidden.java', '+y'))],
+  ];
+  for (const [name, command] of shellCases) {
+    const out = call(writer, 'Bash', { command });
+    assert.match(deniedBy(out) ?? '', /could not be read/, `${name}: ${JSON.stringify(out)}`);
+  }
+  // One single-quoted argument is literal in every shell: read, and held to the lane like any patch.
+  assert.equal(call(writer, 'Bash', { command: `apply_patch '${ok}'` }), null);
+  assert.match(deniedBy(call(writer, 'Bash', { command: `apply_patch '${PATCH('*** Add File: src/main/New.java', '+x')}'` })) ?? '', /src\/main\/New\.java/);
+  for (const [name, tool, input] of [['a patch with a command after it', 'Bash', { command: trailing }], ['an apply_patch call with no patch in it', 'Bash', { command: 'apply_patch --help' }],
+    ['a tool call that is no patch', 'apply_patch', { input: 'not a patch' }], ['a tool call with no input', 'apply_patch', {}], ['a tool call whose input is a number', 'apply_patch', 7]]) {
+    const out = call(writer, tool, input);
+    assert.match(deniedBy(out) ?? '', /could not be read/, `${name}: ${JSON.stringify(out)}`);
+    assert.match(deniedBy(out), /test-writer/);
+    assert.equal(call({ agent_type: 'explorer', agent_id: 'x1' }, tool, input), null, `${name}: an agent the team does not know is left alone`);
+  }
+});
+
+test('011 T012 FR-010 FR-027 US1-6: a Codex launch is the Agent launch the gate reads, and a team role is never started from a forked conversation', () => {
+  const hook = teamCopy();
+  const spawn = (dir, tool_input, over = {}) => JSON.stringify(fixture('PreToolUse-spawn_agent-main', dir, { tool_input, ...over }));
+  const a = repo(); const b = repo();
+  const prompt = 'Team: test-writer, implementer\nUnbuilt: T003\nGo.';
+  const viaCodex = raw(a.dir, ROLE, spawn(a.dir, { agent_type: 'test-writer', message: prompt, task_name: 'tw' }), hook);
+  const viaClaude = raw(b.dir, ['gate'], JSON.stringify({ ...fixture('PreToolUse-spawn_agent-main', b.dir), tool_name: 'Agent', tool_input: { subagent_type: 'test-writer', prompt } }));
+  assert.equal(viaCodex.stdout, viaClaude.stdout);
+  assert.deepEqual(stateFiles(a.dir), stateFiles(b.dir));
+  const team = (dir) => JSON.parse(fs.readFileSync(path.join(dir, '.git', 'speckit-team', 'team', fs.readdirSync(path.join(dir, '.git', 'speckit-team', 'team'))[0]), 'utf8'));
+  assert.deepEqual(team(a.dir).roles, team(b.dir).roles, 'the Team line was read from the message');
+  const { dir } = repo();
+  const forked = json(raw(dir, ROLE, spawn(dir, { agent_type: 'implementer', message: 'Go.', fork_context: true }), hook));
+  assert.match(deniedBy(forked) ?? '', /starts from its prompt, not from this conversation/);
+  assert.equal(raw(dir, ROLE, spawn(dir, { agent_type: 'explorer', message: 'Look.', fork_context: true }), hook).stdout, '', 'another agent may fork');
+  const untyped = json(raw(dir, ROLE, spawn(dir, { message: 'Carry on.' }, { agent_type: 'implementer', agent_id: 'i1' }), hook));
+  assert.match(deniedBy(untyped) ?? '', /starts from its prompt, not from this conversation/, 'a team role may not clone itself with its history');
+});
+
+test('011 T012 FR-012 FR-027: a typed $speckit-implement is stopped before the audit passed, and a typed $speckit-team records its roles', () => {
+  const hook = teamCopy();
+  const typed = (dir, prompt) => JSON.stringify(fixture('UserPromptSubmit-main', dir, { prompt }));
+  const claude = (dir, command_name, command_args) => JSON.stringify({ ...fixture('UserPromptSubmit-main', dir), hook_event_name: 'UserPromptExpansion', command_name, command_args, prompt: `/${command_name} ${command_args}` });
+  const a = repo(); const b = repo();
+  const stopped = raw(a.dir, ROLE, typed(a.dir, '$speckit-implement'), hook);
+  assert.equal(json(stopped)?.decision, 'block', stopped.stdout);
+  assert.equal(stopped.stdout, raw(b.dir, ['gate'], claude(b.dir, 'speckit-implement', '')).stdout);
+  recordPass(a.dir);
+  assert.equal(raw(a.dir, ROLE, typed(a.dir, '$speckit-implement'), hook).stdout, '', 'after the audit passed it goes through');
+  const c = repo(); const d = repo();
+  raw(c.dir, ROLE, typed(c.dir, '$speckit-team --team test-writer,implementer add sum()'), hook);
+  raw(d.dir, ['gate'], claude(d.dir, 'speckit-team', '--team test-writer,implementer add sum()'));
+  const choice = (dir) => { const f = path.join(dir, '.git', 'speckit-team', 'choice'); return JSON.parse(fs.readFileSync(path.join(f, fs.readdirSync(f)[0]), 'utf8')).typed; };
+  assert.deepEqual(choice(c.dir), ['test-writer', 'implementer']);
+  assert.deepEqual(choice(c.dir), choice(d.dir));
+});
+
+test('011 T012: what the team\'s hooks said inside a role reaches the main session when its wait returns', () => {
+  const hook = teamCopy();
+  const notice = (dir, session) => { const f = path.join(dir, '.git', 'speckit-team', 'notices', `${session}.jsonl`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `${JSON.stringify({ agent: 'implementer', at: 'now', text: 'Lane check: left x.js behind' })}\n`); };
+  const a = repo(); const b = repo();
+  const wait = fixture('PostToolUse-multi_agent_v1wait_agent-main', a.dir);
+  notice(a.dir, wait.session_id); notice(b.dir, wait.session_id);
+  const viaCodex = json(raw(a.dir, ROLE, JSON.stringify(wait), hook));
+  const viaClaude = json(raw(b.dir, ['relay'], JSON.stringify({ ...fixture('PostToolUse-multi_agent_v1wait_agent-main', b.dir), tool_name: 'Agent' })));
+  assert.match(viaCodex?.hookSpecificOutput?.additionalContext ?? '', /Lane check: left x\.js behind/);
+  assert.deepEqual(viaCodex, viaClaude);
+});
+
+// ---- 011 T014, FR-009: tools outside a role's lane, and a call with no identity while a role runs --------
+test('011 T014 FR-009 US1-5: role refuses a team role any tool that is not on its tools line, before any other rule', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  const call = (who, tool_name, tool_input = {}) => json(raw(dir, ROLE, JSON.stringify(fixture('PreToolUse-Bash-sub', dir, { ...who, tool_name, tool_input })), hook));
+  const auditor = { agent_type: 'spec-auditor', agent_id: 'a1' };
+  const implementer = { agent_type: 'implementer', agent_id: 'i1' };
+  const tests = PATCH('*** Add File: test/a.test.js', '+x');
+  // A read-only role: no tool server, no patch, no launch; its shell stays.
+  for (const [tool, input] of [['mcp__files__write_file', { path: 'x' }], ['apply_patch', { input: tests }], ['spawn_agent', { agent_type: 'explorer', message: 'look' }], ['web_search', { query: 'x' }]]) {
+    const out = call(auditor, tool, input);
+    assert.match(deniedBy(out) ?? '', /spec-auditor may not (use|patch files)/, `${tool}: ${JSON.stringify(out)}`);
+    assert.match(deniedBy(out), /its tools are Bash, Read/);
+  }
+  assert.equal(call(auditor, 'Bash', { command: 'git status --short' }), null);
+  // A writing role: the tool server only.
+  assert.match(deniedBy(call(implementer, 'mcp__files__write_file', { path: 'src/x.js' })) ?? '', /implementer may not use mcp__files__write_file: its tools are Bash, Edit, Read, Write/);
+  assert.equal(call(implementer, 'apply_patch', { input: PATCH('*** Add File: src/main/New.java', '+x') }), null);
+  assert.equal(call(implementer, 'Bash', { command: 'npm test' }), null);
+  // Polling a running command is the shell tool's own continuation. Typing into one is not: what the text does
+  // depends on the process reading it, which no rule can know, so a team role may not (security review, 2026-11-29).
+  for (const who of [implementer, auditor]) {
+    assert.equal(call(who, 'write_stdin', { session_id: 3, chars: '' }), null, 'a poll');
+    assert.equal(call(who, 'write_stdin', { session_id: 'exec-3', yield_time_ms: 1000 }), null, 'a poll with a session name');
+    for (const chars of ['npm test\n', 'echo x > src/main/App.java\n', '\n', 'y']) {
+      assert.match(deniedBy(call(who, 'write_stdin', { session_id: 3, chars })) ?? '', /may not type into a running command/, JSON.stringify(chars));
+    }
+    // Input in a shape the edge does not know is never read as a poll.
+    for (const input of [{ session_id: 3, chars: 7 }, { session_id: 3, chars: ['rm'] }, { session_id: 3, text: 'rm -rf src' }, 'rm -rf src', null]) {
+      assert.match(deniedBy(call(who, 'write_stdin', input)) ?? '', /could not be read/, JSON.stringify(input));
+    }
+  }
+  assert.equal(call({ agent_type: 'explorer', agent_id: 'x1' }, 'write_stdin', { session_id: 3, chars: 'ls\n' }), null, 'an agent the team does not know is left alone');
+  // Before the audit passed the tool refusal still comes first, and names the tool, not the gate.
+  const b = repo();
+  const early = json(raw(b.dir, ROLE, JSON.stringify(fixture('PreToolUse-Bash-sub', b.dir, { ...implementer, tool_name: 'mcp__files__write_file', tool_input: {} })), hook));
+  assert.match(deniedBy(early) ?? '', /may not use mcp__files__write_file/);
+  // An agent the team does not know keeps every tool.
+  assert.equal(call({ agent_type: 'explorer', agent_id: 'x1' }, 'mcp__files__write_file', { path: 'x' }), null);
+});
+
+test('011 T014: while a team role runs, a shell or write call that names no agent is refused, and after its stop it is not', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  const main = (tool_name, tool_input) => { const p = fixture('PreToolUse-Bash-sub', dir, { tool_name, tool_input }); delete p.agent_type; delete p.agent_id; return json(raw(dir, ROLE, JSON.stringify(p), hook)); };
+  const sub = (name, over = {}) => raw(dir, ROLE, JSON.stringify(fixture(name, dir, { agent_type: 'implementer', ...over })), hook);
+  assert.equal(main('Bash', { command: 'git status' }), null, 'nothing runs yet');
+  sub('SubagentStart-sub');
+  // Everything that could act is refused, not only the shell and the patch (security review, 2026-11-29).
+  for (const [tool, input] of [['Bash', { command: 'git status' }], ['apply_patch', { input: PATCH('*** Add File: notes.md', '+x') }],
+    ['mcp__files__write_file', { path: 'x' }], ['write_stdin', { session_id: 3, chars: 'rm -rf src\n' }], ['web_search', { query: 'x' }], ['some_new_tool', {}]]) {
+    assert.match(deniedBy(main(tool, input)) ?? '', /implementer is running.*names no agent/s, tool);
+  }
+  // Talking to the role, looking at it and launching another are not its work.
+  for (const tool of ['multi_agent_v1send_input', 'multi_agent_v1close_agent', 'multi_agent_v1resume_agent']) assert.equal(main(tool, { target: 'x' }), null, tool);
+  // The role's own calls, which do name it, are judged by its rules as before.
+  assert.equal(json(sub('PreToolUse-Bash-sub', { tool_name: 'Bash', tool_input: { command: 'npm test' } })), null);
+  // Waiting for it is not work.
+  assert.equal(main('multi_agent_v1wait_agent', { targets: ['x'], timeout_ms: 1000 }), null);
+  sub('SubagentStop-sub', { last_assistant_message: 'Done.\nRESULT: GREEN' });
+  assert.equal(main('Bash', { command: 'git status' }), null, 'after the stop the main session works again');
+  // A record whose stop never came is dropped when the wait for that agent returns it as finished, and only then:
+  // a wait that timed out, one that names another agent, and one a role itself made leave it (security review).
+  sub('SubagentStart-sub');
+  const id = fixture('SubagentStart-sub', dir).agent_id;
+  const waited = (response, over = {}) => raw(dir, ROLE, JSON.stringify(fixture('PostToolUse-multi_agent_v1wait_agent-main', dir, { tool_input: { targets: [id], timeout_ms: 1000 }, tool_response: JSON.stringify(response), ...over })), hook);
+  const blocked = () => /is running/.test(deniedBy(main('Bash', { command: 'git status' })) ?? '');
+  waited({ status: {}, timed_out: true });
+  assert.ok(blocked(), 'a wait that timed out');
+  waited({ status: { someone_else: { completed: 'x' } }, timed_out: false });
+  assert.ok(blocked(), 'a wait that another agent finished');
+  waited({ status: { [id]: { completed: 'Done.' } }, timed_out: false }, { agent_type: 'implementer', agent_id: 'other' });
+  assert.ok(blocked(), 'a wait a team role made');
+  raw(dir, ROLE, JSON.stringify(fixture('PostToolUse-multi_agent_v1wait_agent-main', dir, { tool_input: { targets: [id] }, tool_response: 'not json' })), hook);
+  assert.ok(blocked(), 'a wait whose answer cannot be read');
+  waited({ status: { [id]: { completed: 'Done.\nRESULT: GREEN' } }, timed_out: false });
+  assert.equal(main('Bash', { command: 'git status' }), null, 'the wait returned that agent as finished');
+});
+
+// ---- 011 T024, US5: the fast track on Codex -----------------------------------------------------------------
+test('011 T024 US5-1 US5-2 US5-3: patcher on Codex is held to the budget and the history commands, and its shell command runs as written', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  const as = (tool_name, tool_input) => fixture('PreToolUse-Bash-sub', dir, { agent_type: 'patcher', agent_id: 'p1', permission_mode: 'bypassPermissions', tool_name, tool_input });
+  const call = (tool_name, tool_input) => json(raw(dir, ROLE, JSON.stringify(as(tool_name, tool_input)), hook));
+  assert.equal(call('Bash', { command: 'git status --short' }), null, 'the first call starts the run');
+  const three = PATCH('*** Add File: src/a.js', '+x', '*** Add File: src/b.js', '+x', '*** Add File: src/c.js', '+x');
+  assert.match(deniedBy(call('apply_patch', { input: three })) ?? '', /Fast-track budget exceeded: this call names 3 production files/);
+  assert.match(deniedBy(call('Bash', { command: `apply_patch <<'EOF'\n${three}EOF` })) ?? '', /this call names 3 production files/, 'the same patch through the shell tool');
+  assert.equal(call('apply_patch', { input: PATCH('*** Add File: src/a.js', '+x', '*** Add File: test/a.test.js', '+x') }), null);
+  assert.match(deniedBy(call('Bash', { command: 'git push origin main' })) ?? '', /patcher may not run git push/);
+  assert.match(deniedBy(call('apply_patch', { input: PATCH('*** Update File: .specify/memory/constitution.md', '@@', '+x') })) ?? '', /protected path/);
+  // Q1: on Claude Code the command is rewritten to switch git's network transports off; Codex ignores a rewrite, so
+  // none is sent and the command runs as written. GUARDRAILS lists the switch as weaker there.
+  const claude = json(raw(dir, ['patch'], JSON.stringify(as('Bash', { command: 'npm test' }))));
+  assert.match(claude?.hookSpecificOutput?.updatedInput?.command ?? '', /^export GIT_CONFIG_COUNT=/, 'precondition: Claude Code gets the rewrite');
+  assert.equal(raw(dir, ROLE, JSON.stringify(as('Bash', { command: 'npm test' })), hook).stdout, '');
+});
+
+// ---- 011 T026, FR-011, FR-014: the evidence behind Codex's column of GUARDRAILS -------------------------------
+// Every role, every command of its frontmatter: through `role` on a Codex payload it decides as the command itself
+// decides on Claude Code's payload, in a twin repo with the same history. A patch stands for the write tools, a
+// redirection for a shell write; a role with no write tool is refused the patch by its tools line (T014).
+test('011 T026 FR-011: on Codex each role\'s own commands decide as they do on Claude Code, for a patch, a shell write and a stop', () => {
+  const hook = teamCopy();
+  const m = manifestFromAgents();
+  const paths = ['src/main/New.java', 'test/new.test.js', 'specs/001-demo/plan.md', 'README.md', '.specify/memory/constitution.md'];
+  const words = { 'test-writer': 'RED', implementer: 'RESULT: GREEN', 'spec-auditor': 'VERDICT: PASS', 'spec-gatekeeper': 'APPROVED', 'security-reviewer': 'VERDICT: PASS', 'load-tester': 'PASS', patcher: 'DONE' };
+  for (const [role, def] of Object.entries(m.roles)) {
+    const a = repo(); const b = repo();
+    recordPass(a.dir); recordPass(b.dir);
+    const who = { agent_type: role, agent_id: `${role}-1`, session_id: 's1', permission_mode: 'default' };
+    const pre = def.hooks.PreToolUse.filter((e) => e.matcher !== 'SubagentHandback');
+    const direct = (dir, entries, p) => { for (const e of entries) { const out = json(raw(dir, e.args, payload(dir, { ...who, ...p }))); if (deniedBy(out)) return deniedBy(out); } return null; };
+    const through = (dir, p) => deniedBy(json(raw(dir, ROLE, payload(dir, { ...who, ...p }), hook)));
+    const matching = (tool) => pre.filter((e) => new RegExp(`^(?:${e.matcher})$`).test(tool));
+    for (const rel of paths) {
+      if (def.tools.includes('Edit')) {
+        const viaCodex = through(a.dir, { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', tool_input: { input: PATCH(`*** Add File: ${rel}`, '+x') } });
+        const viaClaude = direct(b.dir, matching('Edit'), { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(b.dir, rel) } });
+        assert.equal(viaCodex?.split(a.dir).join('') ?? null, viaClaude?.split(b.dir).join('') ?? null, `${role} patching ${rel}`);
+      }
+      const command = `echo x > ${rel}`;
+      const viaCodex = through(a.dir, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+      const viaClaude = direct(b.dir, matching('Bash'), { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+      assert.equal(viaCodex, viaClaude, `${role} running ${command}`);
+    }
+    // The stop: a report without the role's word, then one with it.
+    for (const message of ['Finished.', `Finished.\n${words[role] ?? 'READY FOR PLAN'}`]) {
+      const stop = { hook_event_name: 'SubagentStop', last_assistant_message: message };
+      const viaCodex = json(raw(a.dir, ROLE, payload(a.dir, { ...who, ...stop }), hook));
+      let viaClaude = null;
+      for (const e of def.hooks.Stop) { const out = json(raw(b.dir, e.args, payload(b.dir, { ...who, ...stop }))); if (out?.decision === 'block') { viaClaude = out; break; } }
+      assert.equal(viaCodex?.decision ?? null, viaClaude?.decision ?? null, `${role} stopping on "${message.split('\n').at(-1)}"`);
+      assert.equal(viaCodex?.reason?.split(a.dir).join('') ?? null, viaClaude?.reason?.split(b.dir).join('') ?? null, `${role}: the same reason`);
+    }
+  }
+});
+// The commands a skill or a role runs from its shell answer on stdout and read no payload: naming the host changes
+// nothing they print.
+test('011 T026: the hook\'s shell commands print the same with the host named', () => {
+  const hook = teamCopy();
+  const { dir, write } = repo();
+  write('.specify/projects/demo/instructions.md', 'Use tabs.\n');
+  // Spec Kit's skill in Claude Code's place, which `phase` reads on Codex too when Codex's own place has none.
+  write('.claude/skills/speckit-analyze/SKILL.md', '---\nname: speckit-analyze\n---\n\n## Outline\n\n1. Analyze.\n');
+  const cli = (args) => { const r = spawnSync(process.execPath, [hook, ...args], { cwd: dir, encoding: 'utf8' }); return `${r.status}\n${r.stdout}\n${r.stderr}`; };
+  for (const args of [['project', 'demo'], ['project'], ['project', 'nosuch'], ['decisions', '--recommended'], ['clarifications', '--recommended'], ['phase', 'analyze'], ['phase', 'nosuch'], ['audit']]) {
+    assert.equal(cli(['--host', 'codex', ...args]), cli(args), args.join(' '));
+  }
+  const probe = (args) => spawnSync(process.execPath, [hook, ...args], { cwd: dir, encoding: 'utf8' });
+  const [named, plain] = [probe(['--host', 'codex', 'probe']), probe(['probe'])];
+  assert.equal(named.status, plain.status);
+  assert.equal(named.stdout.replace(/[\d.]+/g, 'N'), plain.stdout.replace(/[\d.]+/g, 'N'), 'probe prints its reading in the same form');
+});
+
+// ---- 011 T026, constitution II: a team mode whose rules Codex cannot hold is refused, not run unguarded ---------
+test('011 T026: on Codex a typed --team skill-agents or --team hybrid is stopped with the reason, and the other teams go through', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  const typed = (prompt) => raw(dir, ROLE, JSON.stringify(fixture('UserPromptSubmit-main', dir, { prompt })), hook);
+  for (const mode of ['skill-agents', 'hybrid']) {
+    const out = json(typed(`$speckit-team --team ${mode} add a sum function`));
+    assert.equal(out?.decision, 'block', mode);
+    assert.match(out.reason, new RegExp(`--team ${mode} is not available on codex`), mode);
+    assert.doesNotMatch(out.reason, /node install\.mjs/, 'not the missing role skills message: nothing the user can install helps');
+  }
+  for (const prompt of ['$speckit-team add a sum function', '$speckit-team --team build add a sum function', '$speckit-team --team noagents add a sum function']) {
+    assert.notEqual(json(typed(prompt))?.decision, 'block', prompt);
+  }
+});
+
+// ---- Security review of the pushed branch, 2026-11-29: three ways past the reader -----------------------------
+// 1. Codex applies a patch from more shell forms than the one this reads (another name, after a cd, inside a shell
+//    wrapper). Anything that mentions the patch command and is not exactly the form read is unreadable, never a
+//    plain command for the shell judge, which does not know the command writes files.
+test('011 security: a shell command that mentions apply_patch in any form but the one read is refused for a role, never judged as a plain command', async () => {
+  const { fromHost } = await hosts();
+  const dir = '/work/repo';
+  const bash = (command) => fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_input: { command } }));
+  const patch = PATCH('*** Add File: src/main/New.java', '+x');
+  assert.deepEqual(bash(`applypatch <<'EOF'\n${patch}EOF`).tool_input, { file_paths: ['src/main/New.java'] }, 'the other name Codex accepts, in the form read');
+  for (const command of [`cd src && apply_patch <<'EOF'\n${patch}EOF`, `bash -lc "apply_patch <<'EOF'\n${patch}EOF"`, `cd src && applypatch <<'EOF'\n${patch}EOF`,
+    `true; apply_patch '${patch}'`, `env X=1 apply_patch <<'EOF'\n${patch}EOF`,
+    // The name hidden from a reader of the text by quotes or a backslash, which the shell takes out before it runs it.
+    `ap"ply"_patch <<'EOF'\n${patch}EOF`, `'apply'_patch <<'EOF'\n${patch}EOF`, `apply\\_patch <<'EOF'\n${patch}EOF`, `"applypatch" <<'EOF'\n${patch}EOF`]) {
+    assert.equal(typeof bash(command).host_unreadable, 'string', command.split('\n')[0]);
+  }
+  assert.equal(bash('git status --short').host_unreadable, undefined, 'a command that names no patch stays the shell judge\'s');
+  // Through the hook: test-writer cannot reach production code by putting a cd ahead of the patch.
+  const hook = teamCopy();
+  const r = repo();
+  recordPass(r.dir);
+  const out = json(raw(r.dir, ROLE, JSON.stringify(fixture('PreToolUse-Bash-sub', r.dir, { agent_type: 'test-writer', agent_id: 't1', tool_input: { command: `cd src && apply_patch <<'EOF'\n${patch}EOF` } })), hook));
+  assert.match(deniedBy(out) ?? '', /cannot be checked/);
+});
+// 2. A shell or patch call may name the folder it runs in. A patch's paths are relative to it, so they are resolved
+//    against it; a command run from inside the session's folder is judged from there; from anywhere else it is
+//    unreadable, since the hook finds its repository from the folder.
+test('011 security: a call that names its own working folder is judged from that folder, and refused for a role when the folder is outside the session\'s', async () => {
+  const { fromHost } = await hosts();
+  const r = repo();
+  const dir = r.dir;
+  const inside = fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: a.test.js', '+x'), workdir: 'src' } }));
+  assert.deepEqual(inside.tool_input.file_paths, [path.resolve(dir, 'src', 'a.test.js')]);
+  // A shell command from another folder, even one inside the session's, is unreadable: its folder never becomes the
+  // folder the hook finds its repository from, where a nested repository would be judged with no record at all.
+  const cmd = fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_input: { command: 'echo x > New.java', workdir: path.join(dir, 'src', 'main') } }));
+  assert.equal(cmd.cwd, dir, 'the session folder stays the folder the hook reads');
+  assert.equal(typeof cmd.host_unreadable, 'string');
+  const same = fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_input: { command: 'ls', workdir: dir } }));
+  assert.equal(same.cwd, dir);
+  for (const workdir of [os.tmpdir(), '..', path.join(dir, '..')]) {
+    assert.equal(typeof fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_input: { command: 'echo x > f', workdir } })).host_unreadable, 'string', workdir);
+    assert.equal(typeof fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: specs/x.md', '+x'), workdir } })).host_unreadable, 'string', workdir);
+  }
+  assert.equal(typeof fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_input: { command: 'ls', workdir: 7 } })).host_unreadable, 'string', 'a folder that is not text');
+  // Through the hook: a patch into specs/ by name, run from another folder, is not product-owner's lane; and a
+  // production file written from src/main by a test-writer is refused as from the root.
+  const hook = teamCopy();
+  recordPass(dir);
+  const as = (role, over) => JSON.stringify(fixture('PreToolUse-Bash-sub', dir, { agent_type: role, agent_id: `${role}-1`, ...over }));
+  assert.match(deniedBy(json(raw(dir, ROLE, as('product-owner', { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: specs/x.md', '+x'), workdir: os.tmpdir() } }), hook))) ?? '', /cannot be checked/);
+  assert.match(deniedBy(json(raw(dir, ROLE, as('test-writer', { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: New.java', '+x'), workdir: 'src/main' } }), hook))) ?? '', /test-writer/);
+  assert.equal(json(raw(dir, ROLE, as('test-writer', { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: new.test.js', '+x'), workdir: 'test' } }), hook)), null);
+  // A repository nested in the session's has no audit record and no Spec Kit folder: a command run from it is refused
+  // all the same, since the hook still reads the session's.
+  fs.mkdirSync(path.join(dir, 'nested'));
+  spawnSync('git', ['init', '-q', path.join(dir, 'nested')]);
+  assert.match(deniedBy(json(raw(dir, ROLE, as('test-writer', { tool_input: { command: 'echo x > ../src/main/New.java', workdir: 'nested' } }), hook))) ?? '', /cannot be checked/);
+});
+// 3. While a role runs, a call with no agent passes only for the tools that launch, wait for and message an agent,
+//    by their exact names: another tool whose name merely ends like one is refused with the rest.
+test('011 security: while a role runs, only the agent tools by their exact names pass without an agent, not a tool whose name ends like one', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  raw(dir, ROLE, payload(dir, { session_id: 's1', hook_event_name: 'SubagentStart', agent_type: 'architect', agent_id: 'ar1' }), hook);
+  const main = (tool_name) => json(raw(dir, ROLE, payload(dir, { session_id: 's1', hook_event_name: 'PreToolUse', tool_name, tool_input: {} }), hook));
+  for (const name of ['mcp__other__send_message', 'x.wait', 'my-spawn_agent', 'evil_wait_agent', 'multi_agent_v2__close_agent']) assert.match(deniedBy(main(name)) ?? '', /is running/, name);
+  for (const name of ['multi_agent_v1wait_agent', 'wait_agent', 'spawn_agent', 'multi_agent_v1spawn_agent', 'send_input', 'close_agent']) assert.doesNotMatch(deniedBy(main(name)) ?? '', /is running/, name);
+});
+
+// 4. Measured on Codex 0.166.0 (test/e2e-codex.test.mjs, 011 T038): the folder a shell call names for itself arrives
+//    as the payload's cwd, and the hook finds its repository from cwd. A role could so pick the repository it is
+//    judged in: a nested one with no audit record and no lane, or a folder that is no repository at all.
+test('011 security: on Codex a role is judged in the folder it started in, whatever folder a later call says it runs in', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  const who = { agent_type: 'test-writer', agent_id: 'tw-pin-1' };
+  const from = (cwd, over) => JSON.stringify({ ...fixture('PreToolUse-Bash-sub', dir, { ...who, ...over }), cwd });
+  const target = path.join(dir, 'src', 'main', 'New.java').replaceAll('\\', '/');
+  fs.mkdirSync(path.join(dir, 'nested'));
+  spawnSync('git', ['init', '-q', path.join(dir, 'nested')]);
+  // A team role the hook did not see start has only the payload's folder to go by, which the role chooses: every
+  // call of it is refused, from the nested repository, from the session's own folder, with a note that cannot be
+  // read. An agent the team does not know is left alone, as everywhere.
+  const unseen = (text) => json(raw(dir, ROLE, text, hook, { seen: false }));
+  for (const cwd of [path.join(dir, 'nested'), dir]) {
+    assert.match(deniedBy(unseen(from(cwd, { tool_input: { command: `echo x > ${target}` } }))) ?? '', /cannot be checked: the team's hooks did not see test-writer start/, cwd);
+  }
+  const note = path.join(path.dirname(hook), 'speckit-agents.starts', 'tw-pin-1.json');
+  fs.mkdirSync(path.dirname(note), { recursive: true });
+  for (const bad of ['{ not json', '[]', '{"cwd":7}', '{}']) {
+    fs.writeFileSync(note, bad);
+    assert.match(deniedBy(unseen(from(dir, { tool_input: { command: 'git status --short' } }))) ?? '', /did not see test-writer start/, bad);
+  }
+  fs.rmSync(note);
+  assert.equal(raw(dir, ROLE, from(path.join(dir, 'nested'), { agent_type: 'explorer', agent_id: 'x-9', tool_input: { command: 'ls' } }), hook, { seen: false }).stdout, '');
+  // Its report still comes back: a stop is not a tool call.
+  assert.equal(deniedBy(unseen(JSON.stringify({ ...fixture('SubagentStop-sub', dir, who), last_assistant_message: 'Blocked.\nBLOCKED' }))), null);
+  raw(dir, ROLE, JSON.stringify(fixture('SubagentStart-sub', dir, who)), hook);
+  for (const cwd of [path.join(dir, 'nested'), os.tmpdir(), path.join(dir, 'src', 'main')]) {
+    const out = json(raw(dir, ROLE, from(cwd, { tool_input: { command: `echo x > ${target}` } }), hook));
+    assert.match(deniedBy(out) ?? '', /cannot be checked: a shell command run from another folder/, cwd);
+  }
+  // A patch names its files, so it is read: its paths start from the folder the call named, and are judged in the
+  // repository the role started in.
+  const patchFrom = (cwd, file) => from(cwd, { tool_name: 'apply_patch', tool_input: { input: PATCH(`*** Add File: ${file}`, '+x') } });
+  assert.match(deniedBy(json(raw(dir, ROLE, patchFrom(path.join(dir, 'src', 'main'), 'New.java'), hook))) ?? '', /test-writer writes only test files/);
+  assert.match(deniedBy(json(raw(dir, ROLE, patchFrom(path.join(dir, 'nested'), '../src/main/New.java'), hook))) ?? '', /test-writer writes only test files/);
+  assert.equal(json(raw(dir, ROLE, patchFrom(path.join(dir, 'test'), 'new.test.js'), hook)), null);
+  // From the folder it started in, nothing changes.
+  assert.equal(json(raw(dir, ROLE, from(dir, { tool_input: { command: 'git status --short' } }), hook)), null);
+  assert.match(deniedBy(json(raw(dir, ROLE, from(dir, { tool_input: { command: 'echo x > src/main/New.java' } }), hook))) ?? '', /test-writer writes only test files/);
 });

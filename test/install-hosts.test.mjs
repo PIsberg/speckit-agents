@@ -1,0 +1,338 @@
+// Run: npm test (or node tools/test.mjs test/install-hosts.test.mjs)
+// Feature 011: the installer for a host other than Claude Code, into throwaway config folders. Codex first
+// (contracts/hosts.md section 1). Nothing here starts Codex: test/e2e-codex.test.mjs does.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { repo } from './hook-helpers.mjs';
+import { manifestFromAgents } from './hosts-helpers.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const AGENTS = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer', 'patcher'];
+const tmp = (name = 'skih-') => fs.mkdtempSync(path.join(os.tmpdir(), name));
+// A Claude config folder of its own for every call, so a test never reads or writes the developer's.
+function install(args, env = {}) {
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'install.mjs'), ...args], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: tmp('skih-claude-'), CODEX_HOME: path.join(tmp('skih-codexenv-'), 'unused'), ...env } });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+const codex = (dir, ...more) => install(['--host', 'codex', '--codex-dir', dir, ...more]);
+const tree = (dir) => {
+  const out = {};
+  const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name), `${rel}${e.name}/`); else out[rel + e.name] = fs.readFileSync(path.join(d, e.name), 'utf8'); } };
+  if (fs.existsSync(dir)) walk(dir, '');
+  return out;
+};
+const fwd = (p) => p.split(path.sep).join('/');
+const read = (dir, rel) => fs.readFileSync(path.join(dir, rel), 'utf8');
+const bodyOf = (role) => { const t = fs.readFileSync(path.join(ROOT, 'agents', `${role}.md`), 'utf8').replace(/\r\n/g, '\n'); return t.slice(t.indexOf('\n---\n', 4) + 5); };
+const STAMP = /speckit-agents: managed by install\.mjs \(speckit-agents \S+, build ([0-9a-f]{12})\)/;
+
+test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, three skills, the hook scripts and the manifest into Codex\'s own places', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  const r = codex(dir);
+  assert.equal(r.status, 0, r.out);
+  const files = Object.keys(tree(dir)).sort();
+  assert.deepEqual(files, [...AGENTS.map((a) => `agents/${a}.toml`), 'hooks.json', 'hooks/speckit-agents.install.json', 'hooks/speckit-drift.mjs', 'hooks/speckit-hosts.mjs',
+    'hooks/speckit-roles.json', 'hooks/speckit-team.mjs', 'skills/speckit-patch/SKILL.md', 'skills/speckit-team/SKILL.md', 'skills/speckit-triage/SKILL.md'].sort());
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  const build = STAMP.exec(read(dir, 'hooks/speckit-team.mjs'))?.[1];
+  assert.ok(build, 'the installed hook carries the build stamp');
+  for (const role of AGENTS) {
+    const toml = read(dir, `agents/${role}.toml`).replace(/\r\n/g, '\n');
+    assert.equal(STAMP.exec(toml)?.[1], build, `${role}: stamped with the hook's build`);
+    assert.match(toml, new RegExp(`^name = "${role}"$`, 'm'));
+    assert.match(toml, /^description = ".+"$/m);
+    assert.doesNotMatch(toml, /^model\b/m, `${role}: no model on another host (FR-005)`);
+    assert.doesNotMatch(toml, /\{\{HOOK\}\}/);
+    const body = /^developer_instructions = '''\n([\s\S]*)\n'''\n?$/m.exec(toml)?.[1];
+    // The body is the agent file's, one source; a hook command in it names the host, and Codex's own note follows.
+    const source = bodyOf(role).replaceAll('node "{{HOOK}}" ', `node "${hook}" --host codex `).replaceAll('{{HOOK}}', hook).replace(/\n+$/, '')
+      .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2').replaceAll('--integration claude', '--integration codex');
+    assert.ok(body.startsWith(`${source}\n\n## On Codex\n`), `${role}: the agent file's body, then the host's note`);
+    assert.ok(!body.includes("'''"), 'a literal TOML string cannot hold its own delimiter');
+  }
+  for (const s of ['speckit-team', 'speckit-patch', 'speckit-triage']) {
+    const text = read(dir, `skills/${s}/SKILL.md`);
+    assert.match(text, new RegExp(`^name: ${s}$`, 'm'));
+    assert.equal(STAMP.exec(text)?.[1], build);
+    assert.doesNotMatch(text, /\{\{HOOK\}\}/);
+  }
+  const hooks = JSON.parse(read(dir, 'hooks.json')).hooks;
+  assert.deepEqual(Object.keys(hooks).sort(), ['PostToolUse', 'PreToolUse', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);
+  for (const [event, groups] of Object.entries(hooks)) {
+    assert.equal(groups.length, 1, event);
+    assert.deepEqual(groups[0].hooks, [{ type: 'command', command: `node "${hook}" --host codex role`, timeout: 15 }], event);
+  }
+  assert.equal(hooks.PreToolUse[0].matcher, '.*', 'every tool call (plan D1)');
+  assert.equal(JSON.parse(read(dir, 'hooks/speckit-agents.install.json')).host, 'codex');
+  // US2-4: the trust step comes first and is marked required.
+  const next = r.out.slice(r.out.indexOf('Next:'));
+  assert.match(next.split('\n')[1], /^\s*1\. Required: trust the team's hooks/);
+  assert.match(next, /\/hooks/);
+  assert.match(next, /\$speckit-team/);
+});
+
+test('011 T009 FR-007: the roles manifest is each agent\'s frontmatter and Claude Code\'s settings gates, of the hook\'s build', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const m = JSON.parse(read(dir, 'hooks/speckit-roles.json'));
+  const mine = manifestFromAgents();
+  assert.deepEqual(Object.keys(m.roles).sort(), [...AGENTS].sort());
+  for (const role of AGENTS) assert.deepEqual(m.roles[role], mine.roles[role], role);
+  assert.equal(m.build, STAMP.exec(read(dir, 'hooks/speckit-team.mjs'))[1]);
+  assert.match(m.managedBy, /speckit-agents: managed by install\.mjs/);
+  // The main session's commands are the ones a Claude Code install puts in settings.json.
+  const claude = tmp('skih-claude-');
+  assert.equal(install(['--claude-dir', claude]).status, 0);
+  const gates = JSON.parse(read(claude, 'settings.json')).hooks;
+  const expected = Object.fromEntries(Object.entries(gates).map(([event, groups]) => [event, groups.map((g) => ({ matcher: g.matcher, args: [g.hooks[0].command.split(' ').at(-1)] }))]));
+  assert.deepEqual(m.session, expected);
+});
+
+test('011 T016: the installed Codex hook holds a role to its lane through the installed manifest', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = path.join(dir, 'hooks', 'speckit-team.mjs');
+  const r = repo();
+  const run = (args, p) => { const x = spawnSync(process.execPath, [hook, ...args], { input: JSON.stringify({ cwd: r.dir, ...p }), encoding: 'utf8' }); assert.equal(x.status, 0, x.stderr); return x.stdout ? JSON.parse(x.stdout) : null; };
+  run(['verdict'], { hook_event_name: 'SubagentStop', last_assistant_message: 'ok\n\nVERDICT: PASS' });
+  // Codex fires SubagentStart before an agent's first call; without it the hook refuses the role (hosts.test.mjs).
+  run(['--host', 'codex', 'role'], { hook_event_name: 'SubagentStart', agent_type: 'implementer', agent_id: 'i1', session_id: 's1' });
+  const call = (rel) => run(['--host', 'codex', 'role'], { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', agent_type: 'implementer', agent_id: 'i1', session_id: 's1',
+    tool_input: { input: `*** Begin Patch\n*** Add File: ${rel}\n+x\n*** End Patch\n` } });
+  assert.match(call('test/app.test.js')?.hookSpecificOutput?.permissionDecisionReason ?? '', /may not change tests/);
+  assert.equal(call('src/main/New.java'), null);
+});
+
+test('011 T016 FR-003 FR-004 US6-2 SC-006: the user\'s hooks keep their bytes and order, a rerun changes nothing, and uninstall leaves the folder as it was', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const dir = path.join(tmp(), 'codex-home');
+    fs.mkdirSync(path.join(dir, 'hooks'), { recursive: true });
+    const mine = { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'my-own hook', timeout: 4 }] }], SessionStart: [{ hooks: [{ type: 'command', command: 'echo hi' }] }], Stop: [] } };
+    fs.writeFileSync(path.join(dir, 'hooks.json'), JSON.stringify(mine, null, 4).replace(/\n/g, eol) + eol);
+    fs.writeFileSync(path.join(dir, 'config.toml'), 'model = "x"\n[features]\nhooks = true\n');
+    fs.writeFileSync(path.join(dir, 'hooks', 'my-own.sh'), '#!/bin/sh\n');
+    const before = tree(dir);
+    assert.equal(codex(dir).status, 0);
+    const after = JSON.parse(read(dir, 'hooks.json'));
+    assert.deepEqual(after.hooks.PreToolUse[0], mine.hooks.PreToolUse[0], 'the user\'s entry stays first and unchanged');
+    assert.equal(after.hooks.PreToolUse.length, 2);
+    assert.deepEqual(after.hooks.SessionStart, mine.hooks.SessionStart);
+    assert.deepEqual(after.hooks.Stop, []);
+    assert.equal(read(dir, 'hooks.json').includes('\r\n'), eol === '\r\n', 'the file keeps its line endings');
+    assert.match(read(dir, 'hooks.json'), /\n {4}"hooks"/, 'and its indentation');
+    assert.equal(read(dir, 'config.toml'), before['config.toml'], 'config.toml is never rewritten');
+    // Idempotent.
+    const installed = tree(dir);
+    const again = codex(dir);
+    assert.equal(again.status, 0, again.out);
+    assert.deepEqual(tree(dir), installed);
+    assert.doesNotMatch(again.out, /^(install|update|backup)\s/m, again.out);
+    // A session leaves a note of where each team agent started beside the hook; the uninstall takes those too.
+    const started = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), '--host', 'codex', 'role'],
+      { input: JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'architect', agent_id: 'ar-1', session_id: 's1', cwd: dir }), encoding: 'utf8', cwd: dir });
+    assert.equal(started.status, 0, started.stderr);
+    assert.ok(fs.existsSync(path.join(dir, 'hooks', 'speckit-agents.starts', 'ar-1.json')), 'the hook noted where the agent started');
+    // Uninstall: byte for byte what was there.
+    const un = codex(dir, '--uninstall');
+    assert.equal(un.status, 0, un.out);
+    assert.deepEqual(tree(dir), before);
+  }
+  // Into a folder that did not exist: nothing is left behind.
+  const fresh = path.join(tmp(), 'codex-home');
+  assert.equal(codex(fresh).status, 0);
+  assert.equal(codex(fresh, '--uninstall').status, 0);
+  assert.deepEqual(tree(fresh), {});
+  assert.equal(fs.existsSync(fresh), false, 'the folder the installer made is gone');
+});
+
+test('011 T016 FR-001 FR-003: an unknown host, a hooks file that is not JSON, a file that is not the installer\'s and a Claude Code option stop the install with nothing written', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  for (const args of [['--host', 'gemini'], ['--host'], ['--host', 'codex', '--codex-dir'], ['--host', 'codex', '--codex-dir', dir, '--board'], ['--host', 'codex', '--codex-dir', dir, '--no-fork'],
+    ['--host', 'codex', '--codex-dir', dir, '--models', 'fast'], ['--host', 'codex', '--codex-dir', dir, '--claude-dir', tmp()], ['--codex-dir', dir]]) {
+    const r = install(args);
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, /^ERROR: /m);
+    assert.equal(fs.existsSync(dir), false, `${args.join(' ')} wrote something`);
+  }
+  assert.match(install(['--host', 'gemini']).out, /claude, codex or antigravity/);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'hooks.json'), '{ not json');
+  let before = tree(dir);
+  let r = codex(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.out, /hooks\.json is not valid JSON/);
+  assert.deepEqual(tree(dir), before);
+  fs.writeFileSync(path.join(dir, 'hooks.json'), '{"hooks":{"PreToolUse":"all"}}');
+  before = tree(dir);
+  r = codex(dir);
+  assert.equal(r.status, 1, r.out);
+  assert.deepEqual(tree(dir), before);
+  fs.rmSync(path.join(dir, 'hooks.json'));
+  fs.mkdirSync(path.join(dir, 'agents'));
+  fs.writeFileSync(path.join(dir, 'agents', 'architect.toml'), 'name = "architect"\ndescription = "mine"\n');
+  before = tree(dir);
+  r = codex(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.out, /not installed by speckit-agents/);
+  assert.match(r.out, /architect\.toml/);
+  assert.deepEqual(tree(dir), before);
+  // --force backs the user's file up, and uninstall puts it back.
+  assert.equal(codex(dir, '--force').status, 0);
+  assert.match(read(dir, 'agents/architect.toml'), STAMP);
+  assert.equal(codex(dir, '--uninstall').status, 0);
+  assert.deepEqual(tree(dir), before);
+});
+
+test('011 T016 US3-1 US6-1: with no --host the installer writes what it wrote before, and a Codex install neither reads nor touches a Claude Code folder', () => {
+  const claude = tmp('skih-claude-');
+  assert.equal(install(['--claude-dir', claude]).status, 0);
+  const expected = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'hosts', 'claude-install.json'), 'utf8'));
+  assert.deepEqual(Object.keys(tree(claude)).sort(), expected.files);
+  const s = JSON.parse(read(claude, 'settings.json'));
+  const gates = Object.entries(s.hooks).flatMap(([event, gs]) => gs.map((g) => ({ event, matcher: g.matcher, command: g.hooks[0].command.split(fwd(claude)).join('<dir>'), timeout: g.hooks[0].timeout })));
+  assert.deepEqual(gates, expected.gates);
+  assert.equal(s.permissions.allow.length, expected.allowRules);
+  assert.deepEqual(Object.keys(s).sort(), expected.otherKeys);
+  // A broken Claude Code settings file is no business of a Codex install, and both installs live side by side.
+  const broken = tmp('skih-claude-');
+  fs.writeFileSync(path.join(broken, 'settings.json'), '{ not json');
+  const dir = path.join(tmp(), 'codex-home');
+  const r = install(['--host', 'codex', '--codex-dir', dir], { CLAUDE_CONFIG_DIR: broken });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(Object.keys(tree(broken)), ['settings.json']);
+  const beside = tree(claude);
+  assert.equal(install(['--host', 'codex', '--codex-dir', dir, '--uninstall'], { CLAUDE_CONFIG_DIR: claude }).status, 0);
+  assert.deepEqual(tree(claude), beside, 'uninstalling Codex leaves the Claude Code install as it was');
+  // CODEX_HOME is the default folder.
+  const home = path.join(tmp(), 'from-env');
+  assert.equal(install(['--host', 'codex'], { CODEX_HOME: home }).status, 0);
+  assert.ok(fs.existsSync(path.join(home, 'agents', 'architect.toml')));
+});
+
+// ---- 011 T018, FR-015, FR-016, US2: hooks in force ---------------------------------------------------------
+// Codex runs no hook the user has not trusted and says nothing (pinned in test/e2e-codex.test.mjs). The first step of
+// both pipeline skills is a shell call of `check`; when the hooks are in force that call passes the team's
+// PreToolUse entry, which leaves an armed record, and `check` passes only with a fresh one of its own build.
+function codexTeam() {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = path.join(dir, 'hooks', 'speckit-team.mjs');
+  const r = repo();
+  const check = (env = {}) => spawnSync(process.execPath, [hook, '--host', 'codex', 'check'], { cwd: r.dir, encoding: 'utf8', env: { ...process.env, ...env } });
+  // The call as Codex hands it to the PreToolUse entry when the hooks are trusted and on.
+  const fire = (command = `node "${fwd(hook)}" --host codex check team`) => spawnSync(process.execPath, [hook, '--host', 'codex', 'role'],
+    { encoding: 'utf8', input: JSON.stringify({ cwd: r.dir, session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }) });
+  return { dir, hook, repo: r, check, fire, armed: path.join(r.dir, '.git', 'speckit-team', 'armed') };
+}
+test('011 T018 FR-015 US2-1 SC-005: on Codex, check stops the run unless the team\'s hook saw the check\'s own call just now', () => {
+  const t = codexTeam();
+  const cold = t.check();
+  assert.equal(cold.status, 1, cold.stdout);
+  assert.match(cold.stdout, /hooks are not in force/);
+  assert.match(cold.stdout, /\/hooks/, 'it names the step that trusts them');
+  assert.match(cold.stdout, /codex features list/, 'and the one that shows whether hooks are on');
+  // Another command passing the entry arms nothing.
+  t.fire('git status --short');
+  assert.equal(t.check().status, 1);
+  const fired = t.fire();
+  assert.equal(fired.status, 0, fired.stderr);
+  assert.equal(fired.stdout, '', 'the entry has no objection to the check itself');
+  const ok = t.check();
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.match(ok.stdout, /^speckit-team: check: ok, /);
+  // US2-2: a record of another build, as after an upgrade whose entries are not trusted yet, does not count.
+  const file = path.join(t.armed, fs.readdirSync(t.armed)[0]);
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...rec, build: '000000000000' }));
+  assert.equal(t.check().status, 1, 'another build');
+  // Nor one from an earlier call: only the check's own call counts.
+  fs.writeFileSync(file, JSON.stringify({ ...rec, at: new Date(Date.now() - 61_000).toISOString() }));
+  assert.equal(t.check().status, 1, 'older than a minute');
+  fs.writeFileSync(file, '{ not json');
+  assert.equal(t.check().status, 1, 'unreadable');
+});
+test('011 T018 FR-016 US2-5: on Codex, check names every rule that is weaker there and warns of a newer Codex; on Claude Code it prints neither', async () => {
+  const t = codexTeam();
+  t.fire();
+  const out = t.check().stdout;
+  const { GUARDRAILS } = await import(new URL('../hooks/speckit-hosts.mjs', import.meta.url).href);
+  const notHeld = GUARDRAILS.filter((g) => g.codex.status !== 'held');
+  const lines = out.split('\n').filter((l) => l.startsWith('weaker: '));
+  // One line per reason, naming every rule it covers: the same sentence five times is five lines nobody reads.
+  assert.equal(lines.length, new Set(notHeld.map((g) => g.codex.reason)).size, out);
+  for (const g of notHeld) assert.ok(lines.some((l) => l.includes(g.codex.reason) && l.slice(0, l.indexOf(g.codex.reason)).includes(g.rule)), `${g.rule}: ${g.codex.reason}`);
+  // 011 T024, US5-3: the fast track's network switch is among them.
+  assert.ok(lines.some((l) => /^weaker: .*`patch`.*: .*git's network transports stay on/.test(l)), out);
+  // A stand-in codex on PATH that reports a version above the one this build was checked on, then the same one.
+  const pinned = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).config.codex;
+  const bin = tmp('skih-bin-');
+  const standIn = (version) => { fs.writeFileSync(path.join(bin, 'codex.cmd'), `@echo codex-cli ${version}\r\n`); fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\necho codex-cli ${version}\n`, { mode: 0o755 }); };
+  const withPath = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, Path: `${bin}${path.delimiter}${process.env.PATH}` };
+  standIn('99.0.0');
+  t.fire();
+  assert.match(t.check(withPath).stdout, new RegExp(`^newer: codex 99\\.0\\.0 is newer than ${pinned.replaceAll('.', '\\.')}, the last version checked`, 'm'));
+  standIn(pinned);
+  t.fire();
+  assert.doesNotMatch(t.check(withPath).stdout, /^newer: /m);
+  // A program of that name planted in the repository is never the one asked (security review, 2026-11-29).
+  fs.writeFileSync(path.join(t.repo.dir, 'codex.cmd'), '@echo codex-cli 98.0.0\r\n');
+  fs.writeFileSync(path.join(t.repo.dir, 'codex'), '#!/bin/sh\necho codex-cli 98.0.0\n', { mode: 0o755 });
+  t.fire();
+  assert.doesNotMatch(t.check(withPath).stdout, /98\.0\.0/);
+  // Claude Code: the same check, no host lines.
+  const claude = tmp('skih-claude-');
+  assert.equal(install(['--claude-dir', claude]).status, 0);
+  const plain = spawnSync(process.execPath, [path.join(claude, 'hooks', 'speckit-team.mjs'), 'check'], { cwd: t.repo.dir, encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: claude } });
+  assert.equal(plain.status, 0, plain.stdout);
+  assert.doesNotMatch(plain.stdout, /^(weaker|newer): /m);
+});
+
+// ---- 011 T020, FR-002, FR-025: one source per prompt, read on Codex -------------------------------------------
+test('011 T020 FR-002: the Codex skills are the source skills with the $ prefix, the host in every hook command and one section for Codex', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  for (const name of ['speckit-team', 'speckit-patch', 'speckit-triage']) {
+    const text = read(dir, `skills/${name}/SKILL.md`).replace(/\r\n/g, '\n');
+    const source = fs.readFileSync(path.join(ROOT, 'skills', name, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+    assert.doesNotMatch(text, /(^|[\s`(])\/speckit-(team|patch|triage|implement)\b/m, `${name}: a slash command is Claude Code's`);
+    assert.doesNotMatch(text, /node "[^"]+speckit-team\.mjs" (?!--host codex )/, `${name}: every hook command names the host`);
+    assert.equal(text.split('\n').filter((l) => l === '## On Codex').length, 1, name);
+    assert.doesNotMatch(text, /--integration claude/, `${name}: the Spec Kit integration a Codex user is sent to is Codex's`);
+    assert.ok(text.split('\n').length < 500, `${name}: under the authoring limit as Codex gets it`);
+    // Everything but the prefix, the host argument, the stamp and the added section is the source's.
+    const back = text.slice(0, text.indexOf('\n## On Codex\n')).replaceAll(' --host codex', '').replaceAll(hook, '{{HOOK}}').replace(/\$(speckit-(?:team|patch|triage|implement))/g, '/$1').replaceAll('--integration codex', '--integration claude').replace(STAMP, 'speckit-agents: managed by install.mjs');
+    assert.equal(back.replace(/\n+$/, ''), source.replace(/\n+$/, ''), `${name}: the rest is the source skill`);
+    assert.equal(/^description: (.*)$/m.exec(text)[1].replace(/\$speckit-/g, '/speckit-'), /^description: (.*)$/m.exec(source)[1]);
+  }
+  const team = read(dir, 'skills/speckit-team/SKILL.md');
+  assert.match(team, new RegExp(`node "${hook.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}" --host codex check team`), 'the first step is the check that proves the hooks are in force');
+  const note = team.slice(team.indexOf('\n## On Codex\n'));
+  for (const said of [/spawn_agent/, /agent_type/, /fork_context/, /wait_agent/, /--team skill-agents/, /--team hybrid/, /--side-by-side/, /weaker:/, /exits 1/]) assert.match(note, said);
+  assert.doesNotMatch(note, /\b(sonnet|opus|haiku|gpt)\b/i, 'no model name in a skill');
+});
+test('011 T020 FR-025: a Codex agent\'s note tells it to stop and report when a hook command it is told to run cannot run', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  for (const [role, command] of [['product-owner', 'phase specify'], ['architect', 'phase plan'], ['spec-auditor', 'phase analyze']]) {
+    const toml = read(dir, `agents/${role}.toml`);
+    assert.ok(toml.includes(`node "${hook}" --host codex ${command}`), `${role} keeps its ${command} command`);
+  }
+  for (const role of AGENTS) {
+    const note = read(dir, `agents/${role}.toml`).split('\n## On Codex\n')[1];
+    assert.match(note, /cannot run in your shell, stop and report/, role);
+    assert.match(note, /apply_patch/, role);
+    assert.match(note, /Do not type into a running command/, role);
+    assert.doesNotMatch(note, /\b(sonnet|opus|haiku|gpt)\b/i, role);
+  }
+  // The installed phase command runs with the host named.
+  const r = repo();
+  const out = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), '--host', 'codex', 'phase', 'analyze'], { cwd: r.dir, encoding: 'utf8' });
+  assert.match(out.stdout, /^speckit-team: phase/, out.stdout.slice(0, 200) + out.stderr.slice(0, 200));
+});

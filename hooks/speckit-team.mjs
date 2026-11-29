@@ -95,6 +95,7 @@ const PROTECTED = [
   [/^\.specify\//i, "Spec Kit's config and the constitution"],
   [/^specs\//i, 'feature specs, plans and tasks, which belong to /speckit-team'],
   [/^\.claude\//i, "the project's Claude Code agents, skills, hooks and settings"],
+  [/^\.(agents|codex)\//i, "the project's agents, skills, hooks and settings for another assistant"],
   [/^\.github\//i, 'CI workflows and repository settings'],
   [/^(\.gitlab-ci\.yml|\.circleci\/|azure-pipelines\.yml|Jenkinsfile|\.pre-commit-config\.yaml)/i, 'CI and commit-hook configuration'],
 ];
@@ -128,7 +129,8 @@ const starterText = (name) => `# ${name}: project instructions\n\n`
 // hooks/speckit-hosts.mjs, which translates that host's payloads and answers, is not read.
 const ARGV = process.argv.slice(2);
 const HOST = ARGV[0] === '--host' ? String(ARGV[1] ?? '') : 'claude';
-const [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
+// `role` (below) replaces both with the command the acting role's frontmatter has for the event.
+let [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
 // `project` and `check` are run by the skills from Bash, not by Claude Code: they answer on stdout with
 // exit 0 or 1, written synchronously, since a pipe on Windows drops what is still queued at process.exit.
 const CLI = mode === 'project' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
@@ -151,6 +153,8 @@ try {
 // message and no decision, never a throw. `hostAnswered` is for a host that reads an empty answer as a refusal.
 let hostEdge = null;
 let hostAnswered = false;
+// The tool name as the host sent it, for a message that names the tool.
+let sentTool = null;
 if (HOST !== 'claude') {
   let hostProblem = null;
   try {
@@ -165,6 +169,7 @@ if (HOST !== 'claude') {
     process.exit(0);
   }
   if (!inputProblem) {
+    sentTool = typeof input.tool_name === 'string' ? input.tool_name : null;
     try {
       const translated = hostEdge.fromHost(HOST, input);
       if (translated && typeof translated === 'object' && !Array.isArray(translated)) input = translated;
@@ -172,6 +177,56 @@ if (HOST !== 'claude') {
       input = {};
       inputProblem = `the ${HOST} payload could not be read (${e?.message ?? e})`;
     }
+  }
+}
+// The team of a /speckit-team run, recorded at the main session's Agent launch (contracts/team-choice.md, 7).
+const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
+const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
+const SESSION_ID = /^[\w-]{1,128}$/;
+// 011, security review 2026-11-29: Codex puts the folder a call names for itself (its workdir) in the payload's
+// `cwd` (measured on 0.166.0, test/e2e-codex.test.mjs), and the hook finds its repository from `cwd`. A role could so
+// pick the repository it is judged in: a nested one with no audit record and no lane, or a folder that is none. So
+// `role` notes the folder a team agent starts in, beside the hook and outside every repository, and judges each
+// later call of that agent from it. A patch's relative paths are resolved against the folder the call named first; a
+// shell command from another folder is marked unreadable, since its relative paths are the shell's to resolve. A
+// team role with no note that can be read (the hooks were not in force when it started, or the note is gone) has
+// every tool call refused: `startUnknown`, answered below once the answer can be written. The note is as safe as
+// this script, which sits in the same folder: a role that can write there needs no other way round.
+let startUnknown = null;
+if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].includes(input.agent_type) && SESSION_ID.test(String(input.agent_id ?? ''))) {
+  try {
+    const starts = path.join(path.dirname(fileURLToPath(import.meta.url)), 'speckit-agents.starts');
+    const mine = path.join(starts, `${input.agent_id}.json`);
+    const sent = typeof input.cwd === 'string' && input.cwd ? path.resolve(input.cwd) : null;
+    if (input.hook_event_name === 'SubagentStart') {
+      if (sent) {
+        fs.mkdirSync(starts, { recursive: true });
+        fs.writeFileSync(mine, JSON.stringify({ cwd: sent, at: new Date().toISOString() }));
+        // Notes no call has touched for two days belong to sessions long over.
+        for (const f of fs.readdirSync(starts)) {
+          const old = path.join(starts, f);
+          try { if (Date.now() - fs.statSync(old).mtimeMs > 2 * 86_400_000) fs.rmSync(old, { force: true }); } catch { /* gone already */ }
+        }
+      }
+    } else {
+      let home = null;
+      try { home = JSON.parse(fs.readFileSync(mine, 'utf8'))?.cwd; } catch { /* no note, or not one */ }
+      if (typeof home !== 'string' || !home) startUnknown = `the team's hooks did not see ${input.agent_type} start, so the folder it runs in cannot be told`;
+      else {
+        try { const now = new Date(); fs.utimesSync(mine, now, now); } catch { /* the note still reads */ }
+        if (sent && path.relative(home, sent) !== '') {
+          const ti = input.tool_input;
+          if (input.tool_name === 'Edit' && Array.isArray(ti?.file_paths)) {
+            input = { ...input, tool_input: { ...ti, file_paths: ti.file_paths.map((p) => (typeof p === 'string' ? path.resolve(sent, p) : p)) } };
+          } else if ((input.tool_name === 'Bash' || input.tool_family === 'Bash') && !input.host_unreadable) {
+            input = { ...input, host_unreadable: "a shell command run from another folder than the session's (run it from the repository's folder)" };
+          }
+        }
+        if (sent) input = { ...input, cwd: home };
+      }
+    }
+  } catch (e) {
+    startUnknown = `where ${input.agent_type} started could not be read (${e?.message ?? e})`;
   }
 }
 const event = input.hook_event_name;
@@ -183,6 +238,15 @@ if (hostEdge?.HOSTS[HOST].explicitAllow && !CLI) {
     if (hostAnswered || code !== 0) return;
     try { fs.writeSync(1, hostEdge.toHost(HOST, event, null)); } catch { /* nothing left to answer with */ }
   });
+}
+// A team role's tool call from a folder that cannot be checked against where the role started: refused here, before
+// the hook looks for a repository in a folder the role chose. Its report (a stop) is not a tool call and goes on.
+if (startUnknown && event === 'PreToolUse') {
+  const text = answerText({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+    permissionDecisionReason: `speckit-team: ${input.agent_type}'s call cannot be checked: ${startUnknown}, so it was not run. Launch the role again.` } });
+  hostAnswered = true;
+  try { fs.writeSync(1, text); } catch { /* nothing left to answer with */ }
+  process.exit(0);
 }
 // Fields used as paths must be strings; any other type is treated as absent.
 const str = (v) => (typeof v === 'string' && v ? v : null);
@@ -540,6 +604,134 @@ function readState(f) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
+
+// 011 FR-007: `role`, the one command of a host whose hooks are global to every session and cannot be tied to an
+// agent (Codex). It finds the acting role in the payload's agent_type and runs the commands that role's Claude Code
+// frontmatter has for the event, and for every caller the commands Claude Code's settings.json gets; both come from
+// speckit-roles.json, which the installer writes beside the hook from agents/*.md and SETTINGS_GATES (data-model.md of
+// feature 011). One command goes on in this process as if it had been the command line; several run one child each, in
+// order, and the first refusal wins. An agent the team does not know matches no role command and is left alone.
+if (mode === 'role' && !inputProblem) {
+  const selfFile = fileURLToPath(import.meta.url);
+  const manifestFile = path.join(path.dirname(selfFile), 'speckit-roles.json');
+  const selfBuild = /managed by install\.mjs \(speckit-agents \S+, build ([0-9a-f]{12})\)/.exec(readOr(selfFile, ''))?.[1] ?? null;
+  const manifest = readState(manifestFile);
+  const plain = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  const usable = plain(manifest) && plain(manifest.roles) && (!selfBuild || manifest.build === selfBuild);
+  const acting = str(input.agent_type);
+  const teamAgents = [...TEAM_ROLES, 'patcher'];
+  if (event === 'PreToolUse' && teamAgents.includes(acting) && str(input.host_unreadable)) {
+    deny(`speckit-team: ${acting}'s call cannot be checked: ${input.host_unreadable} could not be read, so it was not run. `
+      + 'Make the change with one patch that names its files, or one file at a time.');
+  }
+  if (event === 'PreToolUse' && teamAgents.includes(acting) && input.host_typed === true) {
+    deny(`speckit-team: ${acting} may not type into a running command: what the text does there cannot be checked. Run the step as one command that needs no input.`);
+  }
+  // FR-010: a team role reviews or builds from its prompt alone. A launch that hands it this conversation is refused.
+  if (event === 'PreToolUse' && input.tool_name === 'Agent') {
+    const launching = str(input.tool_input?.subagent_type);
+    if ((teamAgents.includes(launching) && input.tool_input?.fork_context === true) || (!launching && teamAgents.includes(acting))) {
+      deny(`speckit-team: ${launching ?? acting} starts from its prompt, not from this conversation: launch it with its agent type and without fork_context.`);
+    }
+  }
+  // FR-015: the first step of both pipeline skills is a shell call of this hook's `check`. When the host's hooks are
+  // in force that call passes here first, and this notes it; `check` then passes only with a fresh note of its own
+  // build. A host that skipped the hooks leaves none, whatever its reason and however silently.
+  if (event === 'PreToolUse' && !acting && input.tool_name === 'Bash' && /speckit-team\.mjs["']?\s+--host\s+\S+\s+check(\s|$)/.test(str(input.tool_input?.command) ?? '')) {
+    try {
+      const armedDir = path.join(commonDir, 'speckit-team', 'armed');
+      const sid = str(input.session_id);
+      fs.mkdirSync(armedDir, { recursive: true });
+      fs.writeFileSync(path.join(armedDir, `${sid && SESSION_ID.test(sid) ? sid : 'session'}.json`), JSON.stringify({ build: selfBuild, host: HOST, at: new Date().toISOString() }));
+    } catch { /* check then says the hooks are not in force, which is the safe reading */ }
+  }
+  // While a team role runs, a shell or write call that names no agent cannot be told from the role's own with its
+  // identity dropped (spec 011, Edge Cases), so it is refused. The record is laid at the role's start, and goes at
+  // its stop or when the wait for it returns.
+  const runSession = str(input.session_id);
+  const runningDir = runSession && SESSION_ID.test(runSession) ? path.join(commonDir, 'speckit-team', 'running', runSession) : null;
+  const runningFile = (id) => path.join(runningDir, `${keyOf(id)}.json`);
+  if (runningDir) {
+    try {
+      if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
+        fs.mkdirSync(runningDir, { recursive: true });
+        fs.writeFileSync(runningFile(agentId), JSON.stringify({ role: acting, at: new Date().toISOString() }));
+      }
+      if (event === 'SubagentStop' && agentId) fs.rmSync(runningFile(agentId), { force: true });
+      // Only the main session's wait, and only for a target its answer gives as completed: a timeout, another
+      // agent's result or an answer that cannot be read leaves the record, which then goes at the role's stop.
+      if (event === 'PostToolUse' && !acting && input.tool_name === 'Agent' && Array.isArray(input.tool_input?.targets)) {
+        let status = null;
+        try { const res = typeof input.tool_response === 'string' ? JSON.parse(input.tool_response) : input.tool_response; status = plain(res) && plain(res.status) ? res.status : null; } catch { /* unreadable: nothing is dropped */ }
+        for (const id of input.tool_input.targets) {
+          if (str(id) && status && plain(status[id]) && Object.hasOwn(status[id], 'completed')) fs.rmSync(runningFile(id), { force: true });
+        }
+      }
+    } catch { /* the record is a second line of defence, never a reason to stop */ }
+    // Refused by default: only launching, waiting for, messaging and closing an agent pass, by the name the host sent.
+    // The names are exact (`isAgentTool`): a tool whose name only ends like one is refused with the rest.
+    if (event === 'PreToolUse' && !acting && !hostEdge?.isAgentTool?.(sentTool)) {
+      let live = [];
+      try { live = fs.readdirSync(runningDir).map((f) => readState(path.join(runningDir, f))?.role).filter((r) => teamAgents.includes(r)); } catch { /* none */ }
+      if (live.length) {
+        deny(`speckit-team: ${[...new Set(live)].join(', ')} is running, and this call names no agent, so it cannot be told from that role's own. `
+          + 'Wait for the role to report, then run it again.');
+      }
+    }
+  }
+  if (!usable) {
+    // Without the manifest a team role would run with no rule at all: its calls and its launch are refused.
+    const launched = input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
+    const named = teamAgents.includes(acting) ? acting : teamAgents.includes(launched) ? launched : null;
+    if (named && event === 'PreToolUse') {
+      deny(`speckit-team: ${manifestFile.split(path.sep).join('/')} is missing, unreadable or of another build than the hook, so ${named}'s rules cannot be applied. `
+        + `Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
+    }
+    process.exit(0);
+  }
+  // FR-009: a host with no per-agent tool list gives a role every tool, so the role's own tools line is applied here.
+  const roleTools = acting && Object.hasOwn(manifest.roles, acting) && plain(manifest.roles[acting]) && Array.isArray(manifest.roles[acting].tools) ? manifest.roles[acting].tools : null;
+  if (roleTools && event === 'PreToolUse') {
+    const family = str(input.tool_family) ?? str(input.tool_name);
+    const writes = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
+    if (!roleTools.includes(family) && !(writes.includes(family) && roleTools.some((t) => writes.includes(t)))) {
+      const what = writes.includes(family) && sentTool !== family ? 'patch files' : `use ${sentTool ?? family}`;
+      deny(`speckit-team: ${acting} may not ${what}: its tools are ${roleTools.join(', ')}. Do the step with those, or report that it needs another role.`);
+    }
+  }
+  const eventKey = event === 'SubagentStop' ? 'Stop' : event;
+  const subject = event === 'SubagentStart' ? acting : event === 'UserPromptExpansion' ? str(input.command_name) : str(input.tool_name);
+  const matches = (e) => {
+    if (e.matcher === undefined || e.matcher === null) return true;
+    try { return new RegExp(`^(?:${e.matcher})$`).test(subject ?? ''); } catch { return false; }
+  };
+  const commands = (set) => (plain(set) && Array.isArray(set[eventKey]) ? set[eventKey] : [])
+    .filter((e) => plain(e) && Array.isArray(e.args) && e.args.length && e.args.every((a) => typeof a === 'string' && a) && matches(e));
+  const roleSet = acting && Object.hasOwn(manifest.roles, acting) && plain(manifest.roles[acting]) ? manifest.roles[acting].hooks : null;
+  const entries = [...commands(manifest.session), ...commands(roleSet)];
+  if (!entries.length) process.exit(0);
+  if (entries.length === 1) [mode, ...args] = entries[0].args;
+  else {
+    const said = []; const context = []; let updated = null;
+    for (const e of entries) {
+      const r = spawnSync(process.execPath, [selfFile, ...e.args], { input: JSON.stringify(input), encoding: 'utf8' });
+      const parsed = (() => { try { return { ok: true, out: r.stdout ? JSON.parse(r.stdout) : null }; } catch { return { ok: false }; } })();
+      const out = parsed.out;
+      if (r.status !== 0 || !parsed.ok) { said.push(`speckit-team: role could not run "${e.args.join(' ')}" for ${acting ?? 'the main session'}; that check made no decision.`); continue; }
+      if (!out) continue;
+      if (out.hookSpecificOutput?.permissionDecision === 'deny' || out.decision === 'block') emit(out);
+      if (typeof out.systemMessage === 'string' && out.systemMessage) said.push(out.systemMessage);
+      if (typeof out.hookSpecificOutput?.additionalContext === 'string' && out.hookSpecificOutput.additionalContext) context.push(out.hookSpecificOutput.additionalContext);
+      if (plain(out.hookSpecificOutput?.updatedInput)) updated = out.hookSpecificOutput.updatedInput;
+    }
+    const all = {};
+    if (said.length) all.systemMessage = said.join('\n');
+    if (context.length || updated) all.hookSpecificOutput = { hookEventName: event, ...(context.length ? { additionalContext: context.join('\n\n') } : {}), ...(updated ? { updatedInput: updated } : {}) };
+    if (Object.keys(all).length) emit(all);
+    process.exit(0);
+  }
+}
+
 // Unusable input makes no decision, so the action proceeds exactly as it did when the hook crashed,
 // but the user is told instead of nothing happening silently.
 const noDecision = (why) => emit({ systemMessage: `speckit-team: ${mode} got unusable input (${why}); no decision made.` });
@@ -735,11 +927,6 @@ const auditRecord = (feat) => { const a = readState(auditFile(feat)); return a &
 // REDs count only against the plan and tasks they were made on: a revision starts from zero.
 const redCount = (r, feat) => (r && r.fingerprint === fingerprint(feat) && Array.isArray(r.red) ? r.red.length : 0);
 const writeJson = (f, obj) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(obj, null, 1)); };
-
-// The team of a /speckit-team run, recorded at the main session's Agent launch (contracts/team-choice.md, 7).
-const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
-const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
-const SESSION_ID = /^[\w-]{1,128}$/;
 
 // #231: a hook's systemMessage in a subagent lands in that subagent's transcript only, and under claude -p
 // nobody sees it: an out-of-lane file left behind, a lane check that could not run, an APPROVED recorded
@@ -1595,7 +1782,7 @@ function buildOf(dir) {
 // The files of an install folder that carry the marker, each with its build (null: no stamp).
 function installAt(dir) {
   const ls = (d) => { try { return fs.readdirSync(path.join(dir, d)); } catch { return []; } };
-  const rels = [...ls('agents').filter((n) => n.endsWith('.md')).map((n) => `agents/${n}`),
+  const rels = [...ls('agents').filter((n) => n.endsWith('.md') || n.endsWith('.toml')).map((n) => `agents/${n}`),
     ...ls('skills').map((n) => `skills/${n}/SKILL.md`), ...ls('hooks').filter((n) => n.endsWith('.mjs')).map((n) => `hooks/${n}`)];
   return rels.flatMap((rel) => {
     const text = readOr(path.join(dir, rel), '');
@@ -1670,11 +1857,12 @@ if (mode === 'check') {
   const other = installAt(TEAM_DIR).filter((f) => f.build !== build);
   if (other.length) {
     problems.push(`${here} mixes builds: its hook is build ${build}, but ${other.map((f) => `${f.rel} is ${f.build ? `build ${f.build}` : 'unstamped'}`).join(', ')}. `
-      + `Reinstall from one checkout: node install.mjs --claude-dir "${here}".`);
+      + `Reinstall from one checkout: node install.mjs ${HOST === 'claude' ? '--claude-dir' : `--host ${HOST} --${HOST}-dir`} "${here}".`);
   }
+  // A second install in Claude Code's personal or project folder, and that folder's trust, are Claude Code's own.
   const personal = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const project = path.join(root, '.claude');
-  for (const dir of [personal, project].filter((d) => canonical(d) !== canonical(TEAM_DIR))) {
+  for (const dir of HOST !== 'claude' ? [] : [personal, project].filter((d) => canonical(d) !== canonical(TEAM_DIR))) {
     const files = installAt(dir);
     if (!files.length) continue;
     const builds = [...new Set(files.map((f) => f.build ?? 'unstamped'))];
@@ -1685,7 +1873,7 @@ if (mode === 'check') {
         + `from one and its agents from the other. Remove one (node install.mjs --claude-dir "${fwdPath(dir)}" --uninstall), or install the same checkout into both.`);
     }
   }
-  if (canonical(project) === canonical(TEAM_DIR)) {
+  if (HOST === 'claude' && canonical(project) === canonical(TEAM_DIR)) {
     const t = trusted(root);
     if (t.ok === false) {
       problems.push(`the team is installed in ${here}, and Claude Code has not trusted ${fwdPath(root)} (${fwdPath(t.conf)}; a trusted folder above it does not count): `
@@ -1698,10 +1886,50 @@ if (mode === 'check') {
     const mine = buildOf(root);
     if (mine !== build) notes.push(`note: the installed team is build ${build}, not this checkout's (build ${mine}): run node install.mjs to run what is checked out.`);
   }
+  // 011 FR-015, FR-016: on another host, whether its hooks are in force, which rules are weaker there, and whether
+  // the host is newer than the version this build was checked on (contracts/hosts.md section 4).
+  const hostLines = [];
+  if (hostEdge) {
+    if (HOST === 'codex') {
+      const armedDir = path.join(stateDir, 'armed');
+      const fresh = (f) => {
+        const r = readState(path.join(armedDir, f));
+        const age = r && typeof r === 'object' && typeof r.at === 'string' ? Date.now() - Date.parse(r.at) : NaN;
+        return r?.build === build && age < 60_000 && age > -5_000;
+      };
+      let armed = false;
+      try { armed = fs.readdirSync(armedDir).some(fresh); } catch { /* no record */ }
+      if (!armed) {
+        problems.push("the team's hooks are not in force: Codex did not run them for this call, so no guardrail would hold. "
+          + 'Start codex, type /hooks and trust the speckit-agents entries: Codex runs no hook you have not trusted, and says nothing when it skips one. '
+          + 'If they are trusted, see that codex features list shows hooks as true. Then run this again.');
+      }
+    }
+    // One line per reason, with every rule it covers.
+    const weaker = new Map();
+    for (const g of hostEdge.GUARDRAILS ?? []) {
+      const cell = g[HOST];
+      if (!cell || cell.status === 'held') continue;
+      const why = `${cell.status === 'weaker' ? '' : 'not held: '}${cell.reason}`;
+      weaker.set(why, [...(weaker.get(why) ?? []), g.rule]);
+    }
+    for (const [why, rules] of weaker) hostLines.push(`weaker: ${rules.join(', ')}: ${why}`);
+    const pinned = str(readState(path.join(TEAM_DIR, 'hooks', 'speckit-agents.install.json'))?.checkedOn);
+    const parts = (v) => /(\d+)\.(\d+)\.(\d+)/.exec(v ?? '')?.slice(1).map(Number);
+    let installed = null;
+    // Run from the temp folder with the current folder taken out of Windows' search: a repository must not be able
+    // to supply the program this runs by holding a file of its name.
+    try {
+      installed = /\d+\.\d+\.\d+/.exec(spawnSync(`${HOST === 'codex' ? 'codex' : 'agy'} --version`, { shell: true, encoding: 'utf8', timeout: 8000, cwd: os.tmpdir(),
+        env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } }).stdout ?? '')?.[0] ?? null;
+    } catch { /* not on PATH */ }
+    const [a, b] = [parts(installed), parts(pinned)];
+    if (a && b && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
+  }
   if (problems.length) projectSay(problems.map((p) => `speckit-team: check: ${p}`).join('\n'), 1);
   const shown = rest.length ? renderProject(rest[1]) : null;
   if (shown?.refused) projectRefuse(shown.refused);
-  projectSay([`speckit-team: check: ok, speckit-agents ${version} build ${build} in ${here}`, ...notes, ...(team ? repoState() : []),
+  projectSay([`speckit-team: check: ok, speckit-agents ${version} build ${build} in ${here}`, ...notes, ...hostLines, ...(team ? repoState() : []),
     ...(shown ? [shown.block] : [])].join('\n'), 0);
 }
 
@@ -1802,6 +2030,9 @@ if (mode === 'gate') {
       : roles[0] === 'hybrid' && nextWord !== 'noagents' && nextWord !== 'skill-agents') ? roles[0] : null;
     if (typedMode) {
       const hybrid = typedMode === 'hybrid';
+      // 011: these two modes keep each role's rules in a skill's own hooks. On a host without them the request is
+      // stopped here, since run there it would hold nothing and say nothing about it.
+      if (hostEdge && !hostEdge.HOSTS[HOST].skillHooks) block(`speckit-team: --team ${typedMode} is not available on ${HOST}: its rules are declared in a skill's hooks, which ${HOST} does not have. Type the request without it; the roles then run as agents, each held by the team's hooks.`);
       const missing = missingRoleSkills(hybrid ? HYBRID_WRITERS : TEAM_ROLES);
       if (missing.length) block(`speckit-team: --team ${typedMode} needs the role skills ${missing.map((r) => `speckit-role-${r}`).join(', ')}, which are not installed. Run node install.mjs and type the request again.`);
       writeJson(teamFile(id), { session_id: id, roles: TEAM_ROLES, skillAgents: true, ...(hybrid ? { hybrid: true } : {}), ...(afterTeam.includes('--security') ? { security: true } : {}), at: new Date().toISOString() });
@@ -2313,10 +2544,17 @@ function answered(r, name, st) {
   });
   return `${pairs.join(', ')}.${r.said ? ` It said: ${r.said}.` : ''}`;
 }
+// 011, FR-025: where Spec Kit laid its own skills in this repository. The host's integration first, then Claude
+// Code's, whose text is the same but for the command prefix; with no host named, Claude Code's alone, as before.
+function specKitSkill(name) {
+  const own = hostEdge?.HOSTS[HOST].specKit?.skills;
+  const files = [...(own ? [`${own}/${name}/SKILL.md`] : []), `.claude/skills/${name}/SKILL.md`];
+  return files.find((f) => (readOr(path.join(root, f), '') ?? '').trim()) ?? files[0];
+}
 // A mandatory hook's own skill, printed once after the phase skills so that running it takes no read of its file.
 function instructionsOf(slash, st) {
   if (!st.blocks.has(slash)) {
-    const rel = `.claude/skills/${slash.slice(1)}/SKILL.md`;
+    const rel = specKitSkill(slash.slice(1));
     const text = readOr(path.join(root, rel), undefined);
     st.blocks.set(slash, text === undefined ? null : { title: `${slash} (${rel})`, text: unfronted(text).trim(), instead: `${TOO_LONG} Read \`${rel}\`.` });
   }
@@ -2399,10 +2637,10 @@ if (mode === 'phase') {
   if (!names || args.length > (args[0] === 'specify' ? 2 : 1)) projectRefuse(`takes \`specify [<short-name>]\`, \`plan\` or \`analyze\`, not ${args.join(' ') || 'nothing'}.`);
   const short = args[1];
   if (short !== undefined && !SHORT_NAME.test(short)) projectRefuse(`the short name is 2 to 4 words of letters and digits joined by hyphens (user-auth), not ${JSON.stringify(short)}.`);
-  const files = names.map((n) => `.claude/skills/${n}/SKILL.md`);
+  const files = names.map(specKitSkill);
   const texts = files.map((f) => readOr(path.join(root, f), ''));
   const gone = files.filter((f, i) => !texts[i].trim());
-  if (gone.length) projectRefuse(`${gone.join(' and ')} ${gone.length === 1 ? 'is' : 'are'} missing: the repo needs \`specify init --here --integration claude\`.`);
+  if (gone.length) projectRefuse(`${gone.join(' and ')} ${gone.length === 1 ? 'is' : 'are'} missing: the repo needs \`specify init --here --integration ${hostEdge?.HOSTS[HOST].specKit?.integration ?? 'claude'}\`.`);
   const one = names.length === 1;
   let out;
   try {
