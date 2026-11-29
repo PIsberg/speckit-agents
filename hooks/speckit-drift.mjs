@@ -103,6 +103,12 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
     const text = taskText.get(dir);
     if (text === null) continue;
     features++;
+    // #543: a task line whose ID has anything after its digits (T026b) is no task to TASK, here or in the hook's
+    // readers: it would be read as more text of the task before it, and its "No test:" would excuse that task's IDs.
+    for (const line of text.split(/\r?\n/)) {
+      const odd = /^\s*[-*]\s+\[[ xX]\]\s+(T\d+[A-Za-z_]\w*)/.exec(line)?.[1];
+      if (odd) problems.push(`${file} ${odd}: a task ID is T and digits only; this line is read as part of the task before it, by every check. Give it a number of its own.`);
+    }
     // #299: an ID any task of the feature excuses is owed by no test task of it, as at spec level.
     const all = tasksOf(text);
     const excused = new Set(all.flatMap((t) => [...excusedBy(t.text)]));
