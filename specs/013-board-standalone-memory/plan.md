@@ -176,7 +176,7 @@ Answer (2026-11-29): A, as recommended
   once; it shows nothing and writes nothing until the user runs a memory command there, since the file
   does not exist before one. Then the resume row and the history work as in a Spec Kit repository, with
   no poll and no feature progress (`no feature`). Every other command still answers N-1. Reads "cost
-  nothing" as its stated "no blocking and no output". T004 and T006 carry it.
+  nothing" as its stated "no blocking and no output". T004 and T006 to T010 carry it.
 - **B: memory only with `.specify/`.** No new process; the memory commands answer N-1 outside
   Spec Kit, as every command does today.
   Spec: Edge Cases: "- A repository with no Spec Kit: the history, tips and notes still work; the feature progress part shows `no feature`." becomes "- A repository with no Spec Kit: the board keeps no memory there, and its commands answer as they do today."

@@ -66,11 +66,16 @@ Shared references:
   budget, constitution III: with 200 prompts kept and `fs.read` and `fs.write` held unanswered, the
   hook returns `next(e)`'s answer, `e` unchanged, in under 50 ms. Existing read counts (`#95` :1273)
   stay as they are.
-- [ ] T005 [US1] Test in `test/e2e.test.mjs`, beside the #19 test :561 and reusing `boardCommand`'s
-  fake API (a prompt argument instead of `/speckit-board <arg>`): FR-001, FR-016, US1-6. A headless
-  `claude -p hello` with a memory file of `history: true` written into the setup repository's
-  `.git/speckit-team/` leaves `hello` as an `open` prompt there; `/speckit-board status` leaves none.
-  Constitution II: it fails with the mod's `prompt.submit` hook removed.
+- [ ] T005 [US1] Test in `test/e2e.test.mjs`, beside the #19 test :561, through `boardCommand` :530
+  given a third argument `{ prompt?: string, holdUntil?: () => boolean }`: `prompt` is passed to `-p`
+  instead of `/speckit-board <arg>`; with `holdUntil`, the fake API's first `/v1/messages` POST is
+  answered and the child killed only once `holdUntil()` holds or `scaled(5_000)` has passed, checked
+  every 50 ms, so the unawaited record (plan Performance Goals) lands before the kill while
+  `prompt.submit` still awaits nothing. The #19 test's calls pass no third argument and keep today's
+  kill. FR-001, FR-016, US1-6: a headless `claude -p hello` with a memory file of `history: true`
+  written into the setup repository's `.git/speckit-team/`, held until that file holds `hello`, leaves
+  `hello` as an `open` prompt there; `/speckit-board status` leaves none. Constitution II: it fails
+  with the mod's `prompt.submit` hook removed (the hold runs out and the file holds no prompt).
 - [ ] T006 [US1] Implement in `hooks/register.tsx`: at `session.start`, before the `!repo` return, the
   memory file (`${repo.stateDir}/board-memory.json`, or in a folder without `.specify/` one `git
   rev-parse --path-format=absolute --git-common-dir` as `findRepo` runs git; none outside git) and its
@@ -95,9 +100,12 @@ Shared references:
   FR-006, FR-014, FR-015 (the `speckit-board` pane draws the same rows with and without a memory),
   FR-017 (M-2 in the pane), US1-2, US1-3, US2-1 to US2-4 as plan D1 rewords them, SC-001 (3 prompts),
   SC-002, SC-005, and the edge case of a narrow terminal (more rows than the body pages, no row wider
-  than `bodyColumns`).
+  than `bodyColumns`). Plan D2 in T004's `GIT_ONLY`: after `history on` and a prompt, `memory` opens
+  the pane with that prompt and no progress, and `mark` changes it; in `/plain` (`.specify/`, no git)
+  `memory` and `mark` answer M-6 and write nothing.
 - [ ] T008 [US1] Implement in `hooks/register.tsx`: `memory` in `command.run` (C-1: re-read, open, answer
-  text); `mark` (C-4) through `changeMemory` and `setStatus`; the `speckit-memory` pane's `ui.render`
+  text); `mark` (C-4) through `changeMemory` and `setStatus`; both beside T006's `history on|off`,
+  ahead of the N-1 return (D2), and answering M-6 where T006 found no memory file; the `speckit-memory` pane's `ui.render`
   and `ui.scroll` as the board pane's :559 and :568 do, paging through `taskWindow` and the
   `memoryOffset` atom as `pageTasks` does, and `openMemoryPane($)` asking `$.ui.open` for its rows as
   `openPane` does; per-feature progress on `poll` (each feature folder the kept prompts name, its
@@ -110,9 +118,11 @@ Shared references:
 - [ ] T009 [US4] Tests in `tests/board.test.tsx`: contracts C-5 to C-9, P-3, FR-009, FR-011, US4-1,
   US4-2, SC-001 (1 note), SC-004 (after `forget`, the file's text holds none of 3 prompts' and 1
   note's text), the edge case "`/speckit-board clear` does not erase the memory", and `mark` on a note.
-  Update the unknown-argument test :659 and `test/e2e.test.mjs`'s `foo` answer :568 to C-9.
-- [ ] T010 [US4] Implement in `hooks/register.tsx`: `note`, `unpin` and `forget` in `command.run`
-  through `changeMemory` with `pinNote`, `removeNote` and `forgetAll` (C-8 writes over M-1 only); the
+  Update the unknown-argument test :659 and `test/e2e.test.mjs`'s `foo` answer :568 to C-9. Plan D2
+  in T004's `GIT_ONLY`: `note`, `unpin` and `forget` work, and after `forget` the file there holds no
+  prompt's or note's text (FR-011); in `/plain` all three answer M-6 and write nothing.
+- [ ] T010 [US4] Implement in `hooks/register.tsx`: `note`, `unpin` and `forget` in `command.run`,
+  beside T008's `memory` and `mark` ahead of the N-1 return (D2) and answering M-6 as they do, through `changeMemory` with `pinNote`, `removeNote` and `forgetAll` (C-8 writes over M-1 only); the
   pane's note rows and their buttons (P-3); C-9's text and the `argumentHint`. Depends on T008.
 
 ## Round 3: the resume line, and docs
