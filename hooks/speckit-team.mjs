@@ -128,7 +128,8 @@ const starterText = (name) => `# ${name}: project instructions\n\n`
 // hooks/speckit-hosts.mjs, which translates that host's payloads and answers, is not read.
 const ARGV = process.argv.slice(2);
 const HOST = ARGV[0] === '--host' ? String(ARGV[1] ?? '') : 'claude';
-const [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
+// `role` (below) replaces both with the command the acting role's frontmatter has for the event.
+let [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
 // `project` and `check` are run by the skills from Bash, not by Claude Code: they answer on stdout with
 // exit 0 or 1, written synchronously, since a pipe on Windows drops what is still queued at process.exit.
 const CLI = mode === 'project' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
@@ -540,6 +541,68 @@ function readState(f) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
+// The team of a /speckit-team run, recorded at the main session's Agent launch (contracts/team-choice.md, 7).
+const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
+const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
+
+// 011 FR-007: `role`, the one command of a host whose hooks are global to every session and cannot be tied to an
+// agent (Codex). It finds the acting role in the payload's agent_type and runs the commands that role's Claude Code
+// frontmatter has for the event, and for every caller the commands Claude Code's settings.json gets; both come from
+// speckit-roles.json, which the installer writes beside the hook from agents/*.md and SETTINGS_GATES (data-model.md of
+// feature 011). One command goes on in this process as if it had been the command line; several run one child each, in
+// order, and the first refusal wins. An agent the team does not know matches no role command and is left alone.
+if (mode === 'role' && !inputProblem) {
+  const selfFile = fileURLToPath(import.meta.url);
+  const manifestFile = path.join(path.dirname(selfFile), 'speckit-roles.json');
+  const selfBuild = /managed by install\.mjs \(speckit-agents \S+, build ([0-9a-f]{12})\)/.exec(readOr(selfFile, ''))?.[1] ?? null;
+  const manifest = readState(manifestFile);
+  const plain = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  const usable = plain(manifest) && plain(manifest.roles) && (!selfBuild || manifest.build === selfBuild);
+  const acting = str(input.agent_type);
+  const teamAgents = [...TEAM_ROLES, 'patcher'];
+  if (!usable) {
+    // Without the manifest a team role would run with no rule at all: its calls and its launch are refused.
+    const launched = input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
+    const named = teamAgents.includes(acting) ? acting : teamAgents.includes(launched) ? launched : null;
+    if (named && event === 'PreToolUse') {
+      deny(`speckit-team: ${manifestFile.split(path.sep).join('/')} is missing, unreadable or of another build than the hook, so ${named}'s rules cannot be applied. `
+        + `Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
+    }
+    process.exit(0);
+  }
+  const eventKey = event === 'SubagentStop' ? 'Stop' : event;
+  const subject = event === 'SubagentStart' ? acting : event === 'UserPromptExpansion' ? str(input.command_name) : str(input.tool_name);
+  const matches = (e) => {
+    if (e.matcher === undefined || e.matcher === null) return true;
+    try { return new RegExp(`^(?:${e.matcher})$`).test(subject ?? ''); } catch { return false; }
+  };
+  const commands = (set) => (plain(set) && Array.isArray(set[eventKey]) ? set[eventKey] : [])
+    .filter((e) => plain(e) && Array.isArray(e.args) && e.args.length && e.args.every((a) => typeof a === 'string' && a) && matches(e));
+  const roleSet = acting && Object.hasOwn(manifest.roles, acting) && plain(manifest.roles[acting]) ? manifest.roles[acting].hooks : null;
+  const entries = [...commands(manifest.session), ...commands(roleSet)];
+  if (!entries.length) process.exit(0);
+  if (entries.length === 1) [mode, ...args] = entries[0].args;
+  else {
+    const said = []; const context = []; let updated = null;
+    for (const e of entries) {
+      const r = spawnSync(process.execPath, [selfFile, ...e.args], { input: JSON.stringify(input), encoding: 'utf8' });
+      const parsed = (() => { try { return { ok: true, out: r.stdout ? JSON.parse(r.stdout) : null }; } catch { return { ok: false }; } })();
+      const out = parsed.out;
+      if (r.status !== 0 || !parsed.ok) { said.push(`speckit-team: role could not run "${e.args.join(' ')}" for ${acting ?? 'the main session'}; that check made no decision.`); continue; }
+      if (!out) continue;
+      if (out.hookSpecificOutput?.permissionDecision === 'deny' || out.decision === 'block') emit(out);
+      if (typeof out.systemMessage === 'string' && out.systemMessage) said.push(out.systemMessage);
+      if (typeof out.hookSpecificOutput?.additionalContext === 'string' && out.hookSpecificOutput.additionalContext) context.push(out.hookSpecificOutput.additionalContext);
+      if (plain(out.hookSpecificOutput?.updatedInput)) updated = out.hookSpecificOutput.updatedInput;
+    }
+    const all = {};
+    if (said.length) all.systemMessage = said.join('\n');
+    if (context.length || updated) all.hookSpecificOutput = { hookEventName: event, ...(context.length ? { additionalContext: context.join('\n\n') } : {}), ...(updated ? { updatedInput: updated } : {}) };
+    if (Object.keys(all).length) emit(all);
+    process.exit(0);
+  }
+}
+
 // Unusable input makes no decision, so the action proceeds exactly as it did when the hook crashed,
 // but the user is told instead of nothing happening silently.
 const noDecision = (why) => emit({ systemMessage: `speckit-team: ${mode} got unusable input (${why}); no decision made.` });
@@ -736,9 +799,6 @@ const auditRecord = (feat) => { const a = readState(auditFile(feat)); return a &
 const redCount = (r, feat) => (r && r.fingerprint === fingerprint(feat) && Array.isArray(r.red) ? r.red.length : 0);
 const writeJson = (f, obj) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(obj, null, 1)); };
 
-// The team of a /speckit-team run, recorded at the main session's Agent launch (contracts/team-choice.md, 7).
-const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
-const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
 const SESSION_ID = /^[\w-]{1,128}$/;
 
 // #231: a hook's systemMessage in a subagent lands in that subagent's transcript only, and under claude -p

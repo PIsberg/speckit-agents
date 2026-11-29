@@ -91,21 +91,24 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C1**: a role's rules from its identity (FR-007)
 
-- [ ] T009 [P] [US1] Test the roles manifest in new `test/install-hosts.test.mjs`. Covers FR-007,
+- [ ] T009 [P] [US1] Test the roles manifest in new `test/install-hosts.test.mjs`, through
+  `--host codex --codex-dir <dir>` (so it is built with T017, whose flag it needs). Covers FR-007,
   data-model.md "Roles manifest". For each of the nine agents, `roles.<role>.hooks` equals the
   frontmatter's commands (event, matcher, arguments split outside double quotes) and `tools` its `tools:`
   line; `session` equals `SETTINGS_GATES` (install.mjs:78).
-- [ ] T010 [US1] Test `role` mode in `test/hosts.test.mjs`. Covers FR-007, US1-2, US1-3, the edge cases
+- [X] T010 [US1] Test `role` mode in `test/hosts.test.mjs`, on a manifest the test builds from
+  `agents/*.md` with its own reader, so it shares no mistake with the installer's. Covers FR-007, US1-2, US1-3, the edge cases
   "two roles side by side", "an agent the team does not know" and the manifest rules of data-model.md.
   With `agent_type: implementer`, a write to a test file is refused with the reason `scope no-tests`
   gives; with two agents' payloads interleaved each gets its own rule; an unknown `agent_type` and a call
   with none get no decision; an event with two commands runs both and the first refusal wins; a missing
   manifest, an unreadable one and one of another build refuse a team role's call and name the reinstall.
-- [ ] T011 [US1] Implement `rolesManifest(agentTexts: Record<string, string>): object` in `install.mjs`
-  beside `roleSkill` (:179) and write `speckit-roles.json` for a host with global hooks; in
-  `hooks/speckit-team.mjs`, mode `role`, resolved before the mode branches (ahead of `mode === 'probe'`
-  :251): one command for the event runs in the same process by replacing `mode` and `args`, several run
-  as one child each (`spawnSync(process.execPath, [hook, '--host', host, ...args], { input })`).
+- [X] T011 [US1] Implement mode `role` in `hooks/speckit-team.mjs`, resolved ahead of `noDecision` so
+  the mode it resolves to gets every later check: one command for the event runs in the same process by
+  replacing `mode` and `args`, several run as one child each on the translated payload
+  (`spawnSync(process.execPath, [hook, ...args], { input })`), the first refusal winning. The manifest
+  itself, `rolesManifest(agentTexts: Record<string, string>): object` in `install.mjs` beside `roleSkill`
+  (:179), is written with T017.
 
 **Slice C2**: Codex's payloads (FR-006, FR-008, FR-010, FR-012, FR-027)
 
