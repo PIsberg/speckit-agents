@@ -2645,14 +2645,18 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   fails, and nothing is saved. `test/hook-phase.test.mjs` runs the command on the Spec Kit files this
   repository has installed, so an update here that loses the saving turns it red. Extension hooks are
   read, never run: a mandatory one is handed to the agent with its own skill's text, and an optional
-  one is named in a line as the user's to run. No run with a model has used the command yet
-  ([#461](https://github.com/PIsberg/speckit-agents/issues/461)).
+  one is named in a line as the user's to run. One pair of full runs has used the command
+  (2026-11-29: architect's input 49% lower, product-owner's 24%, [docs/measurements.md](docs/measurements.md#spec-kits-phases-from-the-hooks-phase-command-461);
+  [#461](https://github.com/PIsberg/speckit-agents/issues/461)).
 - **spec-auditor has its instructions only if it runs `phase analyze`.** Until
   [#531](https://github.com/PIsberg/speckit-agents/issues/531) Claude Code preloaded `speckit-analyze`
   ahead of every audit; now the auditor's first call prints it, 3,977 characters shorter. Its body
   still carries the verdict rules, but an auditor that skips the call audits without Spec Kit's
-  detection passes, and no hook checks that it made the call. The paid audit cases of `tools/eval.mjs`
-  have not been run on this.
+  detection passes, and no hook checks that it made the call. In the paid audit cases of `tools/eval.mjs`
+  (2026-11-29) it made the call first in 18 of 18 launches and gave the right verdict in 18 of 18, as the
+  preload arm did; the change saved nothing, since the call takes a response of its own
+  ([docs/measurements.md](docs/measurements.md#spec-auditor-the-preload-against-phase-analyze-531),
+  [#536](https://github.com/PIsberg/speckit-agents/issues/536)).
 - **The team never merges.** It stops at the PR.
 - **The fast track guards against mistakes and drift, not evasion.** Its threat model is an agent
   that overreaches by accident. It does not cover one that evades the hooks on purpose through the

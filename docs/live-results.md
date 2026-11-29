@@ -95,6 +95,23 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 ## The team and the fast track
 
 <details>
+<summary><b>2026-11-29</b>: Claude Code 2.1.332, Windows 11, 49 scored runs on the owner's subscription after #532 to #534 (#461, #510, #531, #456)</summary>
+
+Setup: `tools/eval.mjs` and `tools/full-run.mjs` with `--login`, from worktrees of main (3738215) and of the two
+commits before #532 and #534, the personal team reinstalled from each first (#175). About $19.40.
+
+| Check | Result |
+|---|---|
+| spec-auditor's first call (#531) | `phase analyze` in 18 of 18 launches, and the right verdict in 18 of 18 on the three scored audit cases; the preload arm also 18 of 18. |
+| architect and product-owner on `phase` (#461) | One default full run, passed: both ran their command in their second response, after a look at the repository. product-owner then ran the git extension's mandatory hook and `create-new-feature` itself, as the command told it to. |
+| The writer role's word on a hybrid gate's prompt (#510) | Three `--hybrid` runs, passed, no gate launch refused; spec-gatekeeper's prompt began with `RESULT: GREEN` in each. The reportless launch the change was written for did not occur. |
+| load-tester on the fix of #456 | `load-quadratic` `FAIL` 5 of 5 and `load-linear` `PASS` 3 of 3. Not seen: the four broken-instrument and noisy cases, and the role skill. Their 22 runs ended on the plan's 5-hour limit. |
+
+Costs and counts are in [docs/measurements.md](measurements.md#the-paid-runs-of-2026-11-29).
+
+</details>
+
+<details>
 <summary><b>2026-11-23</b>, later: Claude Code 2.1.331, Windows 11, six full runs on the owner's subscription, one per team shape and model tier (#428, #429, #445, #431)</summary>
 
 Setup: `node tools/full-run.mjs --login`, the clean case, from a worktree of PR #458's head (`6d5680b`), the personal team reinstalled from it first (#175). $5.49 in all.

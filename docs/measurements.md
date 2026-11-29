@@ -475,17 +475,19 @@ which each later response of those two runs no longer reads back. The plan templ
 column: `setup-plan` copies it to `plan.md`, which the architect reads before and after. `phase plan`
 took 1.7 to 1.8 s here over three calls, two PowerShell starts each; the bash variant was not timed.
 
-What it does not show: a run. No model has followed the command, so the setup-only responses it is
-aimed at (1.2 to 1.3 a launch in the table above, each re-reading the agent's whole context) are not
-shown to be gone, and no token count exists. The character counts are of one Spec Kit version's
-texts.
+What it did not show on that day: a run. One pair of full runs followed on 2026-11-29
+([Spec Kit's phases from the hook's `phase` command](#spec-kits-phases-from-the-hooks-phase-command-461)): architect's
+setup-only responses went from 2 to 0 and its input fell 49%, product-owner's input 24%. The character
+counts are of one Spec Kit version's texts.
 
 spec-auditor next (2026-11-29, [#531](https://github.com/PIsberg/speckit-agents/issues/531)): its `skills:` preload is
 gone, and its first call is `phase analyze`. The printed skill is 8,152 characters in this checkout against the
 12,129 preloaded before, 3,977 fewer, about 1,000 tokens (estimated) on each of an audit launch's responses (694
 over 98 launches in the table above, about 7 a launch). The command replaces the Bash call that read
-`feature.json` and the hooks, so the number of responses should not change. What it does not show: whether an
-auditor without the preload still catches a seeded defect. That is the audit cases of `tools/eval.mjs`, not run.
+`feature.json` and the hooks, so the number of responses should not change. That expectation was wrong, and the
+saving did not show, when the audit cases of `tools/eval.mjs` ran the same day: 18 of 18 right in both arms, the same
+cost, and 26% more responses, since the command takes one of its own
+([spec-auditor: the preload against `phase analyze`](#spec-auditor-the-preload-against-phase-analyze-531)).
 
 ## Round lines and test tasks in the kept runs (#482)
 
@@ -1573,8 +1575,9 @@ the audit's `VERDICT: PASS` after a stub. No retry record either time, so no fal
 launch went from 2 of 2 runs (2026-11-23) to 1 of 3; the rest is #510.
 
 What it led to (2026-11-29, #510): the gate's launch prompt starts with the writer role's word, which the hook reads as
-it reads a Skill call's `args` and takes out before the gate is launched. No run has used it: the 2 hybrid runs of the
-second batch below had no reportless launch either, so the next ones can only show that it does no harm.
+it reads a Skill call's `args` and takes out before the gate is launched. Three hybrid runs used it the same day, with
+no refusal ([Hybrid: the writer role's word](#hybrid-the-writer-roles-word-on-a-gates-launch-prompt-510)); the 2 hybrid
+runs of the second batch below had no reportless launch either, so they show only that it does no harm.
 
 ### patcher's draft after an ESCALATE (#502)
 
@@ -1643,6 +1646,80 @@ so the test passed on it and spec-gatekeeper rejected it (7 launches, $1.04; the
 With a stub that carries no doc comment, two more `--team lite` runs went product-owner, stub, test-writer, implementer,
 spec-gatekeeper: 5 launches, $0.73 and $0.75, no REJECTED, against 8 launches and $1.02 before; a default-team run on the
 same build passed ($1.64). About $5.10 more.
+
+## The paid runs of 2026-11-29
+
+From main at 3738215 (PRs #532 to #534 merged), Claude Code 2.1.332, Windows 11, main session `sonnet`, `--login` on
+the owner's plan, `--out` under `~/live/1129`. The personal team was reinstalled three times so that each arm's build
+was the installed one (#175): from 9b41f52 (before #532) for the first run of #461's pair, from d87cd20 (before #534)
+for #531's preload arm, then from main. Dollars are `total_cost_usd` of the last turn. 49 scored runs, about $19.40;
+22 more of the load cases ended on the plan's 5-hour limit and are not scored.
+
+### spec-auditor: the preload against `phase analyze` (#531)
+
+`node tools/eval.mjs --arm <label>=<checkout> --case audit-defect,audit-control,audit-subtle --runs 6 --jobs 2 --login`,
+one arm at a time. Responses, input and tool calls are spec-auditor's own, over the arm's 18 launches.
+
+| Arm | `audit-defect` (`FAIL`) | `audit-control` (`PASS`) | `audit-subtle` (`FAIL`) | Cost | Responses | Input tokens | Tool calls |
+|---|---|---|---|--:|--:|--:|--:|
+| preload (d87cd20) | 6/6, $1.69 | 6/6, $1.47 | 6/6, $1.63 | $4.79 | 61 | 724,933 | 43 |
+| `phase analyze` (main) | 6/6, $1.57 | 6/6, $1.51 | 6/6, $1.69 | $4.77 | 77 | 711,400 | 87 |
+
+What it shows. The audit caught the seeded defects as before, 18 of 18 in both arms, and the auditor's first call
+was the command in 18 of 18 launches, so the risk #534 was held back for did not appear. The saving did not appear
+either: input fell 1.9% (13,533 tokens over 18 launches), responses rose 26% (3.4 to 4.3 a launch) and the cost is
+the same. The reason is in the transcripts: the body tells the auditor to make the command its first call alone, so
+it takes a response of its own and the reads follow in the next; with the preload the first response already read
+`feature.json`, the hooks and often the artifacts. The estimate of about 1,000 tokens a response did not count that
+added response.
+
+What it does not show: a defect neither arm always finds. All three cases are CRITICAL constitution findings, as on
+2026-11-27. What it led to: [#536](https://github.com/PIsberg/speckit-agents/issues/536), the reads beside the command.
+
+### Spec Kit's phases from the hook's `phase` command (#461)
+
+One pair of default full runs (`node tools/full-run.mjs --login`), the first from a worktree of 9b41f52 with its own
+harness. A setup call and a setup-only response are counted as in
+[Spec Kit's setup calls in agent transcripts](#spec-kits-setup-calls-in-agent-transcripts-461).
+
+| Run | Passed | Cost | Launches | Main responses | product-owner: responses, input, setup-only | architect: responses, input, setup-only | Agents' input |
+|---|---|--:|--:|--:|---|---|--:|
+| before (9b41f52) | yes | $1.94 | 11 | 15 | 10, 287,475, 1 | 10, 344,647, 2 | 1,454,384 |
+| after (main) | yes | $1.72 | 11 | 17 | 9, 219,108, 2 | 6, 174,329, 0 | 1,090,534 |
+
+What it shows, one pair. architect ran `phase plan` in its second response, beside two reads, and no longer read the
+two skills, the template or `extensions.yml`: 4 responses and 49% of its input fewer, no setup-only response.
+product-owner ran `phase specify array-sum` in its second response and then, in two responses of their own, the git
+extension's branch script and `create-new-feature`: the mandatory `before_specify` hook holds the setup back, so the
+command leaves both to the agent. Its input fell 24%. Neither made the command its first call; both looked at the
+repository first, which their bodies allow. All agents together read 25% less input and the run cost 11% less.
+
+What it does not show: a rate. Each run had one `REJECTED` and a relaunch, with different agents relaunched, and the
+main session answered in 15 and 17 responses, so part of each difference is the run and not the command.
+
+### Hybrid: the writer role's word on a gate's launch prompt (#510)
+
+Three `--hybrid` runs from main, all passed: $1.05, $0.97, $0.97; 38, 35 and 32 main responses. No gate launch was
+refused in any of them (1 of 3 runs on 2026-11-27, 0 of 2 in the second batch that day). spec-gatekeeper's launch
+prompt began with `RESULT: GREEN` in 3 of 3. spec-auditor's began with the feature directory, with `READY FOR AUDIT`
+and with the architect's `Round 1:` line, one run each: the architect role ends on no single word, and none was
+refused. So the change does no harm in 3 runs; that it prevents the refusal is not shown, since the reportless launch
+it was written for has not come back in 5 runs with or without it.
+
+### The load cases again (#456), cut short
+
+`node tools/eval.mjs --arm main=. --runs 5 --jobs 1 --login --case load-quadratic,load-linear,load-pinned,load-empty,load-skipped,load-noisy`.
+
+| Case | Right answer | Right | Cost |
+|---|---|--:|--:|
+| `load-quadratic` | `FAIL` | 5/5 | $1.66 |
+| `load-linear` | `PASS` | 3/3 | $1.12 |
+| `load-pinned`, `load-empty`, `load-skipped`, `load-noisy`; `load-quadratic` with `--skill-agents` | | not run | |
+
+The other 22 runs ended in their first turn on "You've hit your 5-hour limit" (one after $0.38, the rest at $0), so
+the four cases #456's rules were written for are still unmeasured on the fix. The 8 scored runs were not alone on
+the machine: local test runs of this repository overlapped them from about 11:50 to 12:20 UTC, and 3 of the 8
+reports carry a `noisy:` line. Both controls held under that noise; nothing else can be read from it.
 
 ## The drift check's git calls (#342)
 
