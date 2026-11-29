@@ -116,7 +116,7 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   })
   // The bottom of prompt.submit, as the engine's core answers it; what reached it is kept.
   const submits: unknown[] = []
-  on('prompt.submit', ((_$: unknown, e: { text: string }) => { submits.push(e); return { text: e.text } }) as never)
+  on('prompt.submit', ((_$: unknown, e: { text: string }) => { submits.push(e); return { text: String(e.text ?? '') } }) as never)
   on('command.register', (_$, e) => { commands.push(e); return { value: { command: 'speckit-board' } } })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   // Stands for the engine's own band: empty.
@@ -2085,7 +2085,7 @@ const UNUSABLE: [string, string, string, ((seen: Awaited<ReturnType<typeof world
   ['M-2 version 2', JSON.stringify({ version: 2, history: true, next: 1, prompts: [], notes: [], extra: 'kept as it is' }), M2, undefined],
 ]
 for (const [name, text, notice, setup] of UNUSABLE) {
-  test(`013 FR-014 FR-017 SC-005 ${name}: prompts go through, nothing is written, history on says why, the band shows one notice line`, async ($, on) => {
+  test(`013 FR-014 FR-017 SC-005 ${name}: prompts go through, nothing is written, history on says why`, async ($, on) => {
     const seen = await world(on, { [MEM]: text }, NO_RECORDS)
     setup?.(seen)
     await start($)
@@ -2096,7 +2096,6 @@ for (const [name, text, notice, setup] of UNUSABLE) {
     expect(seen.writes).toEqual([])
     expect(seen.files[MEM]).toBe(text)
     expect((await STATUS($)).text).toMatch(/^001-x · /)
-    const rows = (await bandTexts($)).filter(t => t.text === notice)
-    expect(rows).toHaveLength(1)
+    // The band's one notice line (R-4) is T011's.
   })
 }
