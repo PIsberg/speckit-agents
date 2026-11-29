@@ -15,27 +15,43 @@ export const HOSTS = {
 };
 
 // The files a Codex patch names: every `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:`
-// line. Null for text that is no patch or names no file, which the caller never reads as nothing to check.
-const PATCH_FILE = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$/;
+// line. Lines are trimmed first, so a header Codex would accept with other spacing is not missed, and any other line
+// that starts with `***` makes the whole patch unreadable: this must never read fewer files than Codex writes. Null
+// for text that is no patch, names no file, or has such a line; the caller never reads null as nothing to check.
+const PATCH_MARK = /^\*\*\* (?:Begin Patch|End Patch|End of File)$/;
+const PATCH_FILE = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
 export function patchPaths(patch) {
-  if (typeof patch !== 'string' || !/^\*\*\* Begin Patch\s*$/m.test(patch)) return null;
+  if (typeof patch !== 'string') return null;
   const out = [];
-  for (const line of patch.split(/\r?\n/)) {
-    const m = PATCH_FILE.exec(line);
-    if (m && !out.includes(m[1])) out.push(m[1]);
+  let begun = false;
+  for (const whole of patch.split(/\r?\n/)) {
+    const line = whole.trim();
+    if (!line.startsWith('***')) continue;
+    if (line === '*** Begin Patch') { begun = true; continue; }
+    if (PATCH_MARK.test(line)) continue;
+    const file = PATCH_FILE.exec(line)?.[1].trim();
+    if (!file) return null;
+    if (!out.includes(file)) out.push(file);
   }
-  return out.length ? out : null;
+  return begun && out.length ? out : null;
 }
 // The patch text of a shell command that is one apply_patch call (research.md R2c: Codex applies it and the hook
-// sees a Bash command). Undefined for any other command, which stays the shell judge's; null for an apply_patch
-// call this cannot read as one patch and nothing after it.
+// sees a Bash command). Undefined for any other command, which stays the shell judge's. Null for an apply_patch
+// call that is not provably one patch and nothing else, since a shell could run the rest: only a here-document with
+// a quoted delimiter is read (its body is copied as written, with no expansion), whose delimiter is the command's
+// last line and no line before it; or one single-quoted argument.
 function shellPatch(command) {
   if (typeof command !== 'string' || !/^\s*apply_patch(\s|<|$)/.test(command)) return undefined;
-  const here = /^\s*apply_patch\s*<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\r?\n([\s\S]*?)\r?\n\2[ \t]*\s*$/.exec(command);
-  if (here) return here[3];
-  const quoted = /^\s*apply_patch\s+(['"])([\s\S]*)\1\s*$/.exec(command);
-  if (quoted && !quoted[2].includes(quoted[1])) return quoted[2];
-  return null;
+  const here = /^\s*apply_patch\s*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\r?\n([\s\S]*)$/.exec(command);
+  if (here) {
+    const lines = here[3].split(/\r?\n/);
+    while (lines.length && lines.at(-1) === '') lines.pop();
+    const body = lines.slice(0, -1);
+    if (lines.at(-1) !== here[2] || body.includes(here[2])) return null;
+    return body.join('\n');
+  }
+  const quoted = /^\s*apply_patch\s+'([^']*)'\s*$/.exec(command);
+  return quoted ? quoted[1] : null;
 }
 const isObject = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
 // A patch as a write of the files it names. `host_unreadable` says what could not be read: the hook refuses that
@@ -64,6 +80,8 @@ function fromCodex(raw) {
       if (text !== undefined) return asPatch(raw, text, 'a shell command that calls apply_patch');
     }
   }
+  // Polling or feeding a running command belongs to the shell tool, for a role's tools line (FR-009).
+  if (event === 'PreToolUse' && name === 'write_stdin') return { ...raw, tool_family: 'Bash' };
   // A command typed by the user in the main session. A role's first prompt is its launch message, never one.
   if (event === 'UserPromptSubmit' && !raw.agent_type && typeof raw.prompt === 'string') {
     const m = /^\s*[$/](speckit[-.](?:implement|team))(?=\s|$)[ \t]*([\s\S]*)$/.exec(raw.prompt);

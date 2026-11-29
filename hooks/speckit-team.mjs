@@ -152,6 +152,8 @@ try {
 // message and no decision, never a throw. `hostAnswered` is for a host that reads an empty answer as a refusal.
 let hostEdge = null;
 let hostAnswered = false;
+// The tool name as the host sent it, for a message that names the tool.
+let sentTool = null;
 if (HOST !== 'claude') {
   let hostProblem = null;
   try {
@@ -166,6 +168,7 @@ if (HOST !== 'claude') {
     process.exit(0);
   }
   if (!inputProblem) {
+    sentTool = typeof input.tool_name === 'string' ? input.tool_name : null;
     try {
       const translated = hostEdge.fromHost(HOST, input);
       if (translated && typeof translated === 'object' && !Array.isArray(translated)) input = translated;
@@ -544,6 +547,7 @@ function readState(f) {
 // The team of a /speckit-team run, recorded at the main session's Agent launch (contracts/team-choice.md, 7).
 const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
 const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
+const SESSION_ID = /^[\w-]{1,128}$/;
 
 // 011 FR-007: `role`, the one command of a host whose hooks are global to every session and cannot be tied to an
 // agent (Codex). It finds the acting role in the payload's agent_type and runs the commands that role's Claude Code
@@ -571,6 +575,32 @@ if (mode === 'role' && !inputProblem) {
       deny(`speckit-team: ${launching ?? acting} starts from its prompt, not from this conversation: launch it with its agent type and without fork_context.`);
     }
   }
+  // While a team role runs, a shell or write call that names no agent cannot be told from the role's own with its
+  // identity dropped (spec 011, Edge Cases), so it is refused. The record is laid at the role's start, and goes at
+  // its stop or when the wait for it returns.
+  const runSession = str(input.session_id);
+  const runningDir = runSession && SESSION_ID.test(runSession) ? path.join(commonDir, 'speckit-team', 'running', runSession) : null;
+  const runningFile = (id) => path.join(runningDir, `${keyOf(id)}.json`);
+  if (runningDir) {
+    try {
+      if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
+        fs.mkdirSync(runningDir, { recursive: true });
+        fs.writeFileSync(runningFile(agentId), JSON.stringify({ role: acting, at: new Date().toISOString() }));
+      }
+      if (event === 'SubagentStop' && agentId) fs.rmSync(runningFile(agentId), { force: true });
+      if (event === 'PostToolUse' && input.tool_name === 'Agent' && Array.isArray(input.tool_input?.targets)) {
+        for (const id of input.tool_input.targets) if (str(id)) fs.rmSync(runningFile(id), { force: true });
+      }
+    } catch { /* the record is a second line of defence, never a reason to stop */ }
+    if (event === 'PreToolUse' && !acting && ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(input.tool_name)) {
+      let live = [];
+      try { live = fs.readdirSync(runningDir).map((f) => readState(path.join(runningDir, f))?.role).filter((r) => teamAgents.includes(r)); } catch { /* none */ }
+      if (live.length) {
+        deny(`speckit-team: ${[...new Set(live)].join(', ')} is running, and this call names no agent, so it cannot be told from that role's own. `
+          + 'Wait for the role to report, then run it again.');
+      }
+    }
+  }
   if (!usable) {
     // Without the manifest a team role would run with no rule at all: its calls and its launch are refused.
     const launched = input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
@@ -580,6 +610,15 @@ if (mode === 'role' && !inputProblem) {
         + `Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
     }
     process.exit(0);
+  }
+  // FR-009: a host with no per-agent tool list gives a role every tool, so the role's own tools line is applied here.
+  const roleTools = acting && Object.hasOwn(manifest.roles, acting) && plain(manifest.roles[acting]) && Array.isArray(manifest.roles[acting].tools) ? manifest.roles[acting].tools : null;
+  if (roleTools && event === 'PreToolUse') {
+    const family = str(input.tool_family) ?? str(input.tool_name);
+    const writes = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
+    if (!roleTools.includes(family) && !(writes.includes(family) && roleTools.some((t) => writes.includes(t)))) {
+      deny(`speckit-team: ${acting} may not use ${sentTool ?? family}: its tools are ${roleTools.join(', ')}. Do the step with those, or report that it needs another role.`);
+    }
   }
   const eventKey = event === 'SubagentStop' ? 'Stop' : event;
   const subject = event === 'SubagentStart' ? acting : event === 'UserPromptExpansion' ? str(input.command_name) : str(input.tool_name);
@@ -809,8 +848,6 @@ const auditRecord = (feat) => { const a = readState(auditFile(feat)); return a &
 // REDs count only against the plan and tasks they were made on: a revision starts from zero.
 const redCount = (r, feat) => (r && r.fingerprint === fingerprint(feat) && Array.isArray(r.red) ? r.red.length : 0);
 const writeJson = (f, obj) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(obj, null, 1)); };
-
-const SESSION_ID = /^[\w-]{1,128}$/;
 
 // #231: a hook's systemMessage in a subagent lands in that subagent's transcript only, and under claude -p
 // nobody sees it: an out-of-lane file left behind, a lane check that could not run, an APPROVED recorded

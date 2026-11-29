@@ -130,13 +130,13 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C3**: tools outside the lane, and a role with no identity (FR-009)
 
-- [ ] T014 [P] [US1] Test in `test/hosts.test.mjs`. Covers FR-009, US1-5, the edge cases "a tool the team
+- [X] T014 [P] [US1] Test in `test/hosts.test.mjs`. Covers FR-009, US1-5, the edge cases "a tool the team
   has never heard of" and "a role's call with no identity". In `role` mode a read-only role's call to a
   tool-server tool and to `apply_patch` is refused before any other rule, naming the role's tools; a
   writing role's is refused for the tool-server tool only. With a running record for the session
   (data-model.md), a shell or write call that names no agent is refused with the reason, and after the
   role's `SubagentStop` it is not.
-- [ ] T015 [US1] Implement the tool check and the running record in `role` mode and in `start`
+- [X] T015 [US1] Implement the tool check and the running record in `role` mode and in `start`
   (hooks/speckit-team.mjs:2818).
 
 **Slice C4**: the installer for Codex (FR-001 to FR-005, US1-1, US3-1, US6)
