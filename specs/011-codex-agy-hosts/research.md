@@ -42,6 +42,7 @@ Antigravity CLI 1.5.19.
 | R17 | Codex 0.166.0 stops a typed prompt on a `decision: "block"` answer to `UserPromptSubmit`: no request reaches the model | measured 2026-11-29, fake API (`test/e2e-codex.test.mjs`) |
 | R18 | Codex 0.166.0 puts the folder a shell call names for itself (`workdir`) in the hook payload's `cwd`: a command sent with `workdir: <repo>/src` was judged from `src` | measured 2026-11-29, fake API (`test/e2e-codex.test.mjs`, 011 T038) |
 | R19 | `codex exec --json` prints no reason for a prompt a `UserPromptSubmit` hook stopped: the turn completes with 0 tokens. Whether the TUI shows the reason is not measured | measured 2026-11-29, fake API |
+| R20 | Codex 0.166.0 returns from a shell command after 10 s by default while it still runs ("Process running with session ID N", no output); an empty `write_stdin` for that session waits for it and returns the output | measured 2026-11-29, fake API (a 14 s command, probed twice) |
 
 To measure on 1.5.19 before pull request C relies on them (D3, T028): R13's rows, R14's two open points,
 an explicit `deny`, `overwrite`, a refused stop, `injectSteps` at a role's start, and what a failed

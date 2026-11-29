@@ -83,7 +83,12 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
       let lastOutput = '';
       try { lastOutput = String((b.input ?? []).at(-1)?.output ?? ''); } catch { /* not a tool result */ }
       const again = who === MAIN && waiting && /"timed_out":\s*true/.test(lastOutput);
+      // The same for a shell command still running when Codex returned from it (after 10 s by default, measured
+      // 2026-11-29: "Process running with session ID N" and no output): it is polled with empty input until it
+      // ends, as a role is told to, so the next step of the script sees its output.
+      const stillRunning = who && who !== MAIN ? /Process running with session ID (\d+)/.exec(lastOutput)?.[1] : null;
       if (again) step = { wait: true, target: waiting };
+      else if (stillRunning) step = { name: 'write_stdin', input: { session_id: Number(stillRunning), chars: '', yield_time_ms: 30000 } };
       else if (who && requests[who]) step = script[who][requests[who].push(b) - 1] ?? step;
       const id = () => `e2e_${++n}`;
       const fn = (name, args, ns) => ({ type: 'function_call', id: id(), call_id: `call_${id()}`, name, arguments: JSON.stringify(args), ...(ns ? { namespace: 'multi_agent_v1' } : {}) });
@@ -258,7 +263,7 @@ test('011 T026: on Codex, a typed $speckit-team --team hybrid is stopped at the 
 test('011 T022 FR-025: on Codex, a role\'s shell runs the hook\'s phase command and gets Spec Kit\'s skill from .agents/skills', { skip: noCodex, timeout: 180_000 }, async () => {
   const s = setup();
   fs.mkdirSync(path.join(s.repo, '.agents', 'skills', 'speckit-analyze'), { recursive: true });
-  fs.writeFileSync(path.join(s.repo, '.agents', 'skills', 'speckit-analyze', 'SKILL.md'), ['---', 'name: "speckit-analyze"', '---', '', '## Outline', '', '1. E2E-ANALYZE-STEP: read the three artifacts.', ''].join('\n'));
+  fs.writeFileSync(path.join(s.repo, '.agents', 'skills', 'speckit-analyze', 'SKILL.md'), ['---', 'name: "speckit-analyze"', 'description: "A stand-in for Spec Kit\'s analyze skill."', '---', '', '## Outline', '', '1. E2E-ANALYZE-STEP: read the three artifacts.', ''].join('\n'));
   const hook = path.join(s.home, 'hooks', 'speckit-team.mjs').replaceAll('\\', '/');
   const r = await session(s, {
     [MAIN]: [launch('spec-auditor', 'e2e auditor'), waitFor(), say('Main done.')],
