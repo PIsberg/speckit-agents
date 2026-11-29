@@ -6,13 +6,18 @@
 // config dir and the mod loaded with --plugin-dir from this checkout. vhs writes its frames as text,
 // no GIF, and the checks are read off them.
 //
-// Usage: node tools/live-board.mjs [band|pane] [work dir]
+// Usage: node tools/live-board.mjs [band|pane|memory] [work dir]
 //   band (the default): L4 presses the band's [ clear ]: ctrl+x tab gives the band the keyboard, Tab
 //     twice moves its ring to [ clear ], Enter presses it.
 //   pane: L4 presses the pane's [ clear ] by its hotkey c. ctrl+x tab gives an open pane the keyboard
 //     only while the band has no buttons, so the band is hidden first (ctrl+x ctrl+a). Claude Code
 //     ignores that chord while the cleared band draws nothing, so the band stays hidden and L5 is
 //     not checked.
+//   memory (013, M1 and M2): the memory pane. setup keeps `.git/speckit-team/board-memory.json` with the history
+//     on and more done prompts than the pane's body fits; the tape types a prompt, opens
+//     `/speckit-board memory`, hides the band, gives the pane the keyboard (ctrl+x tab, as the pane variant does) and presses PageDown and Down. M1: the pane
+//     lists the typed prompt as an open row; M2: the scroll key moved the list. The resume row is drawn before
+//     the first prompt only and is not seen live (plan D6).
 // Needs vhs (with ttyd), git and claude on PATH; vhs runs pwsh on Windows. Exits 1 if a check fails.
 // Written against Claude Code 2.1.296 and vhs 0.11.0; CI's live-board job runs it with 2.1.293 on
 // Linux and macOS (.github/workflows/test.yml).
@@ -47,9 +52,38 @@ export const probeColumns = (text) => {
   return typed.length ? widest(typed.join('\n')) : null;
 };
 
+// What the memory variant types, so the pane has an open prompt to list.
+const TYPED = 'remember the milk';
+const SEEDED = 60;
+// Only the pane's rows count: its edge is the │ before them, and the command's answer in the transcript lists the same prompts.
+const MEMORY_ID = /│\s*[○✓–]\s+(p\d+)\b/g;
+const idsOf = (screen) => new Set([...screen.matchAll(MEMORY_ID)].map((m) => m[1]));
+
+// M1: after the typed prompt, a MEMORY pane lists it as an open row. M2: the last MEMORY pane shows a prompt id the first did not.
+function memoryVerdicts(all) {
+  const typed = all.findIndex((s) => s.includes(`❯ ${TYPED}`));
+  const panes = all.map((s, i) => [s, i]).filter(([s, i]) => typed >= 0 && i > typed && /│\s*MEMORY/.test(s));
+  const open = new RegExp(`│\\s*○\\s+p\\d+\\b.*${TYPED}`);
+  const first = panes[0]?.[0];
+  const last = panes.at(-1)?.[0];
+  return [
+    {
+      id: 'M1', name: 'the memory pane lists the prompt typed in the session as an open row',
+      ok: typed >= 0 && panes.length > 0 && panes.some(([s]) => open.test(s)),
+      note: typed < 0 ? 'the typed prompt never showed' : `${panes.length} pane screens`,
+    },
+    {
+      id: 'M2', name: 'a scroll key moves the pane: its last screen shows a prompt the first did not',
+      ok: panes.length > 1 && [...idsOf(last)].some((id) => !idsOf(first).has(id)),
+      note: panes.length < 2 ? 'no pane after the scroll key' : '',
+    },
+  ];
+}
+
 // The checks, read off the screens and the two hash files L6 writes from Claude Code's own shell.
 export function verdicts(text, { before, after, variant = 'band' }) {
   const all = screens(text);
+  if (variant === 'memory') return memoryVerdicts(all);
   const width = widest(text);
   const opened = all.findIndex((s) => /pane opened/.test(s));
   const cleared = all.findIndex((s) => TOAST.test(s));
@@ -103,6 +137,11 @@ function setup(work) {
   write('specs/001-greet/tasks.md', '# Tasks: greet\n\n## Phase 1: Setup\n\n- [X] T001 Create src/greet.js\n\n## Phase 2: User Story 1\n\n- [ ] T002 [US1] Test greet in test/greet.test.js\n- [ ] T003 [US1] Implement greet in src/greet.js\n');
   git('add', '-A');
   git('commit', '-qm', 'spec, plan and tasks');
+  // 013: the memory the pane reads, with the history on and every seeded prompt done, so only the typed one is open.
+  const now = Date.now();
+  const prompts = Array.from({ length: SEEDED }, (_, i) => ({ id: `p${i + 1}`, at: now - (SEEDED - i + 1) * 60000, text: `seeded prompt ${i + 1}`, status: 'done' }));
+  fs.mkdirSync(path.join(repo, '.git', 'speckit-team'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.git', 'speckit-team', 'board-memory.json'), JSON.stringify({ version: 1, history: true, next: SEEDED + 1, prompts, notes: [] }));
   execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--claude-dir', cfg], { stdio: 'ignore' });
   return { repo, cfg };
 }
@@ -205,6 +244,19 @@ export async function widthFor(work, env, start = 1692, run = vhs) {
 
 // The keys. L6 hashes the same files before and after the clear from Claude Code's own `!` shell.
 function tape({ work, repo, variant, width }) {
+  if (variant === 'memory') {
+    return [
+      `Output "${path.join(work, 'frames.txt')}"`, `Set Shell ${SHELL}`,
+      'Set FontSize 16', `Set Width ${width}`, 'Set Height 900', 'Set TypingSpeed 10ms',
+      `Type "cd '${repo}'; claude --plugin-dir '${path.join(ROOT, 'mods', 'speckit-board')}' --permission-mode default"`,
+      'Enter', 'Sleep 12s',
+      `Type "${TYPED}"`, 'Sleep 300ms', 'Enter', 'Sleep 4s',
+      'Type "/speckit-board memory"', 'Sleep 500ms', 'Enter', 'Sleep 4s',
+      // As in the pane variant: with the band's buttons drawn ctrl+x tab goes to the band, so hide it first.
+      'Ctrl+X', 'Sleep 400ms', 'Ctrl+A', 'Sleep 1500ms', 'Ctrl+X', 'Sleep 400ms', 'Tab', 'Sleep 1s',
+      'PageDown', 'Sleep 1500ms', 'Down', 'Sleep 1s', 'Down', 'Sleep 1s',
+    ].join('\n');
+  }
   const hashes = (file) => `!git hash-object .git/speckit-team/*/*.json specs/*/spec.md specs/*/plan.md specs/*/tasks.md .specify/feature.json > '${path.join(work, file).replaceAll('\\', '/')}'`;
   const press = variant === 'band'
     ? ['Ctrl+X', 'Sleep 400ms', 'Tab', 'Sleep 800ms', 'Tab', 'Sleep 800ms', 'Enter', 'Sleep 3s', 'Escape', 'Sleep 1s']
@@ -229,7 +281,7 @@ function tape({ work, repo, variant, width }) {
 
 async function main() {
   const variant = process.argv[2] ?? 'band';
-  if (!['band', 'pane'].includes(variant)) { console.error('usage: node tools/live-board.mjs [band|pane] [work dir]'); process.exit(2); }
+  if (!['band', 'pane', 'memory'].includes(variant)) { console.error('usage: node tools/live-board.mjs [band|pane|memory] [work dir]'); process.exit(2); }
   const work = process.argv[3] ? path.resolve(process.argv[3]) : fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-live-board-'));
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });

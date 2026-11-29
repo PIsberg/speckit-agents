@@ -1675,6 +1675,14 @@ claude --plugin-dir <path to this checkout>/mods/speckit-board
   pane it shows `[ board ] [ clear ] [ hide ]` and no context bar, which the pane shows anyway.
   The pane has two rows after the phases, `context` and `cost`, and each ended team agent's row ends
   with its own estimated cost and tokens (`n/a` without usage). The figures are read, never stored.
+- **A memory pane and a resume row** (feature 013). `/speckit-board memory` opens a pane with the board's
+  memory: the notes you pinned, then the prompts kept with `/speckit-board history on`, newest first, each with
+  its age, first line, the progress of its feature's tasks now, and `[ done ]` `[ drop ]` or `[ reopen ]`
+  buttons; a long list pages with `↑ n more` and `↓ n more`. From session start to the first prompt the band
+  also draws one row above its own: `resume · 2 open · "newest open prompt" · 001-x next T002 Test greet ·
+  /speckit-board memory`, cut at the band's width. With the history off it has only the feature and its next
+  step; with nothing open and no feature it is not drawn; with an unreadable memory it is that notice. Without a
+  Spec Kit board it is the band's only row.
 - **With Spec Kit alone** (no team agent has run in the repo), the view has four phases, `spec`,
   `plan`, `tasks` and `build`, read from the feature's files: `spec.md` (draft or approved), `plan.md`,
   `tasks.md` and how many of its tasks are ticked. There is no audit or verify phase, no `RED n/3`,
@@ -1730,6 +1738,12 @@ claude --plugin-dir <path to this checkout>/mods/speckit-board
 | `/speckit-board refresh` | re-reads the files; after a clear it brings the board and the band back, as the pane's `refresh` button does |
 | `/speckit-board band` | hides or shows the band |
 | `/speckit-board clear` | removes the finished agents' rows, as the `clear` button does. With no team agent running it also empties the pane (no phases, next step or tasks, only `refresh` and `close`) and removes the band; a running agent keeps its row, the pane and the band. The next team agent, or `refresh`, brings them back; the 4-second poll does not. It changes no file under `.git/speckit-team/`, no spec file, and not the status line |
+| `/speckit-board memory` | opens the memory pane and answers the memory as text, one line a row |
+| `/speckit-board history` `on` or `off` | starts or stops keeping the first line (at most 120 characters) of each prompt you type; off by default, and `off` keeps what is there |
+| `/speckit-board mark` `<id> <status>` | a prompt becomes `open`, `done` or `dropped`, a note `open` or `done`, as the pane's buttons do |
+| `/speckit-board note` `<text>` | pins a note of at most 200 characters |
+| `/speckit-board unpin` `<id>` | removes a note |
+| `/speckit-board forget` | deletes every kept prompt and note; with an unreadable memory file it writes an empty one over it |
 | `/speckit-board status` | answers with the board as text (the status line, the phases, the next step, the agents at work, and a last `stats:` line with the band's stats), which a headless `claude -p` prints as well and the model reads |
 
 The command runs at once, also during a turn: with its agents in the foreground
@@ -1752,6 +1766,11 @@ It reads what the guardrails already keep, so it cannot disagree with the gate:
 - **Unreadable files.** A `spec.md`, `plan.md` or `tasks.md` that exists but cannot be read shows
   `✗` with the note `unreadable` on its phase and `cannot read <file>` as the next step, in both
   views.
+- **The memory.** One file, `board-memory.json` under the repository's `.git/speckit-team/`, read again before
+  every change and written by the mod only (not in `$.store`, plan D3): at most 200 prompts and 50 notes, version 1.
+  A git repository without `.specify/` keeps it too, and the memory commands work there; outside git there is no
+  memory (`no memory here: the board keeps it in a git repository's .git folder.`). A file the board cannot read,
+  or of another version, is never overwritten: the pane and the resume row say so, and `forget` starts it over.
 - **Usage.** `$.session.usage()`, read at the start, on the 4-second poll and after each turn (one read at a time), and each `turn.complete`'s `usage`, summed per model for the token counts, the estimate and each agent's row.
 - **Files.** `.specify/feature.json`, the feature's `spec.md`, `plan.md` and `tasks.md`, and the
   verdict, retry and gatekeeper files under `.git/speckit-team/` ([State](#state)).
@@ -1811,7 +1830,7 @@ installs can still remove it.
 
 The stats are held by the mod's unit tests; the hand check in `specs/010-context-cost-stats/quickstart.md` has not been run.
 
-**Automated.** `claude plugin validate` and `claude plugin test` (167 tests, both run by `npm test`,
+**Automated.** `claude plugin validate` and `claude plugin test` (249 tests, both run by `npm test`,
 in CI on Linux, macOS and Windows), and `tsc` on the mod against the types Claude Code lays beside
 it (a CI step on Linux, since `npm test` needs no network). `--board`, a rerun, `--no-board` and
 `--uninstall` run the real `claude plugin` commands against throwaway config dirs in
@@ -1840,13 +1859,18 @@ first wording of both lines wrapped at 140 columns and failed L4.
 for every pull request ([CI](#ci)). The record is below. **Not seen live:** the status line updating
 within the 4-second poll without a command.
 
+The memory pane was seen live by `node tools/live-board.mjs memory` (checks M1 and M2: a prompt typed in the
+session is an open row in the pane, and a scroll key moves a list too long for it; CI runs it on Linux and macOS).
+**Not seen live:** the resume row, which draws only before a session's first prompt, a state the tape cannot hold
+once it has typed one (plan D6); the mod's unit tests hold it.
+
 The record: [Live results, The board](docs/live-results.md#the-board).
 
 ## Verifying
 
 ### Test suite
 
-`npm test` runs 918 tests:
+`npm test` runs 921 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1857,15 +1881,15 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 13 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, and that untrusted hooks run nothing. Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; 12 of the 13 fail with `SPECKIT_E2E_NO_HOOK=1`, the thirteenth pins what Codex does without the hooks |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
-| [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 169 tests under `claude plugin test` |
+| [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 249 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on exactly the agents that cannot write |
 | [`test/media.test.mjs`](test/media.test.mjs) | 10 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 76 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 77 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
-| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 5 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), and how its width probe treats a probe that shows nothing typed, with a fake vhs (#408) |
+| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 7 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), and how its width probe treats a probe that shows nothing typed, with a fake vhs (#408) |
 | [`test/eval.test.mjs`](test/eval.test.mjs) | 42 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm`, and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), each shown failing on a violating skill |
 | [`test/full-run.test.mjs`](test/full-run.test.mjs) | 46 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)) |
@@ -1960,7 +1984,7 @@ is installed. It calls the file rather than `npx --no-install eslint` because, w
 A second job, `live-board`, runs the board's interactive checks on Linux and macOS
 ([#116](https://github.com/PIsberg/speckit-agents/issues/116)): it installs vhs from its
 release at the version and checksum the job's `env:` pins, and ttyd and ffmpeg from apt or Homebrew, then runs
-`node tools/live-board.mjs` and `node tools/live-board.mjs pane`, a real interactive Claude Code
+`node tools/live-board.mjs`, `node tools/live-board.mjs pane` and `node tools/live-board.mjs memory`, a real interactive Claude Code
 session against the fake API ([Board mod](#board-mod-experimental)). A failed check fails the job and
 keeps the screens vhs wrote as an artifact.
 
@@ -2588,6 +2612,9 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
 
 ## Known limits
 
+- **Board memory.** It keeps no tips: Claude Code passes its tips to no plugin. Each change re-reads the file and writes it at
+  once, so two sessions keep each other's entries unless both change the memory within about a millisecond, when the
+  later write wins and the earlier change is lost (plan D4); there is no memory outside a git repository.
 - **Board stats.** Tokens count from the mod's load, not the session's start. The price table in `mods/speckit-board/hooks/model.ts` is dated 2026-11-01 and prices cache writes at the 5-minute rate and Haiku 5.5 at its own; a model not in it has no estimate. An agent's cost is always an estimate, and a subscription's cost is marked `est.`.
 - **Codex is experimental.** No run with a real model is recorded for it yet; what is tested is the real Codex CLI
   against a fake API ([`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs)). 9 of the 32 guardrails are weaker there
@@ -2847,7 +2874,8 @@ See [`CLAUDE.md`](CLAUDE.md). In short: edit `agents/`, `hooks/`, `skills/` or `
 wired. After changing what the board draws or what its buttons do, run `node tools/live-board.mjs`
 (vhs, git and `claude` on your PATH; about 70 s, no model calls): it types the keys of feature 004's
 checks L3 to L6 into an interactive session, writes every screen as text, and prints each check's
-result. `node tools/live-board.mjs pane` presses the pane's `[ clear ]` instead of the band's.
+result. `node tools/live-board.mjs pane` presses the pane's `[ clear ]` instead of the band's, and
+`node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls.
 
 A skill or agent you add or change must stay inside the authoring limits of the constitution's
 "Authoring Skills and Agents" (`test/skills.test.mjs` holds the line, description and model-name

@@ -168,3 +168,21 @@ export function memoryText(view: SpeckitMemoryView, now: number): string {
   if (!view.memory) return view.notice
   return ['MEMORY', ...memoryRows(view, now).map(r => r.text), TIPS_LINE].join('\n')
 }
+
+const RESUME_TAIL = '/speckit-board memory'
+
+// 013 R-1 to R-4: the one row the band draws from session start to the first prompt. A notice stands in
+// for it when the memory cannot be read; nothing open and no feature draws nothing. The caller cuts it
+// to the band's width.
+export function resumeLine(view: SpeckitMemoryView, feature: string | undefined, step: string | undefined): string | undefined {
+  const m = view.memory
+  if (!m) return view.notice || undefined
+  const open = m.history ? m.prompts.filter(p => p.status === 'open') : []
+  if (open.length === 0 && !feature) return undefined
+  const parts = ['resume']
+  if (m.history) parts.push(`${open.length} open`)
+  if (open.length > 0) parts.push(`"${open[open.length - 1]!.text}"`)
+  parts.push(feature ? (step ? `${feature} next ${step}` : feature) : 'no feature')
+  parts.push(RESUME_TAIL)
+  return parts.join(' · ')
+}

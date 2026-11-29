@@ -9,7 +9,7 @@ import {
   ancestors, clearFailedText, clearText, noticeText, roleColor, since, spinnerAt, statusLine, taskSections, taskWindow, teamRole, toneOf,
 } from './model'
 import type { TaskSection } from './model'
-import { TIPS_LINE, addPrompt, forgetAll, isRecorded, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, setHistory, setStatus } from './memory'
+import { TIPS_LINE, addPrompt, forgetAll, isRecorded, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, resumeLine, setHistory, setStatus } from './memory'
 import type { Change } from './memory'
 
 const PANE = 'speckit-board'
@@ -34,6 +34,7 @@ const stats = atom({ plugin: 'speckit-board', key: 'stats' } as const, NO_STATS)
 const NO_MEMORY: SpeckitMemoryView = { memory: null, notice: '', progress: {} }
 const memory = atom({ plugin: 'speckit-board', key: 'memory' } as const, NO_MEMORY)
 // The first row of the memory pane's list the person scrolled to; null shows the newest.
+const isResumeShown = atom({ plugin: 'speckit-board', key: 'isResumeShown' } as const, false)
 const memoryOffset = atom({ plugin: 'speckit-board', key: 'memoryOffset' } as const, null)
 const MEMORY_PANE = 'speckit-memory'
 
@@ -516,6 +517,7 @@ export const register: Register = on => {
     memoryFile = repo?.stateDir ? `${repo.stateDir}/board-memory.json` : common ? `${common}/speckit-team/board-memory.json` : null
     isMemoryRefusalToasted = false
     await readMemory($)
+    await update($, isResumeShown, () => true)
     // Without a Spec Kit folder it stays quiet; every command says why (N-1).
     if (!repo) return next(e)
     await refresh($)
@@ -575,6 +577,10 @@ export const register: Register = on => {
   // 013 FR-014: the prompt goes on as it came; keeping it is not awaited, so a memory that does not
   // answer delays nothing (SC-006).
   on('prompt.submit', async ($, e, next) => {
+    // FR-015: any prompt ends the resume row, kept or not.
+    if (await read($, isResumeShown)) {
+      try { await update($, isResumeShown, () => false); $.ui.invalidate('ui.render') } catch { /* the row stays until the next prompt */ }
+    }
     if (memoryFile && isRecorded(e)) {
       void (async () => {
         const feature = repo ? await activeFeature($, repo.root) : ''
@@ -663,13 +669,21 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const b = await read($, board)
-    if (!b || e.props.hasSurvey || !(await isBandDrawn($))) return next(e)
+    if (e.props.hasSurvey || await read($, isBandHidden) || await read($, isCleared)) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     const running = (await read($, agents)).filter(a => a.isRunning)
+    // 013 R-1 to R-4: one row above the band's own, or alone with no board.
+    let resume: string | undefined
+    if (await read($, isResumeShown)) {
+      resume = resumeLine(await read($, memory), b?.feature, b ? nextStep(b, running.map(a => a.type)).text : undefined)
+      const width = e.props.bodyColumns
+      if (resume && [...resume].length > width) resume = `${[...resume].slice(0, Math.max(0, width - 1)).join('')}…`
+    }
+    if (!b) return resume ? <Text dimColor>{resume}</Text> : next(e)
     const items = bandLayout(b, running, await $.clock.now(), e.props.bodyColumns, statsView(await read($, stats)))
 
     // bandLayout leaves out what does not fit the row; the wrap is for a feature name wider than it counts.
-    return (
+    const band = (
       <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
         {items.map(item => {
           switch (item.kind) {
@@ -696,6 +710,13 @@ export const register: Register = on => {
                 : <Button key="hide" label="hide" dimColor onPress={() => update($, isBandHidden, () => true)} />
           }
         })}
+      </Box>
+    )
+    if (!resume) return band
+    return (
+      <Box flexDirection="column">
+        <Text dimColor>{resume}</Text>
+        {band}
       </Box>
     )
   })

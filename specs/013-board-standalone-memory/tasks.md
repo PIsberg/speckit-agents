@@ -134,7 +134,7 @@ Shared references:
   without the feature), US3-1 to US3-3 as plan D1 rewords them, SC-007 (one row, never wider than the
   band), the row with no board (no feature, and `GIT_ONLY`), and the row gone after the first
   `prompt.submit`.
-- [ ] T012 [US3] Implement: `resumeLine(view: SpeckitMemoryView, feature: string | undefined, step:
+- [X] T012 [US3] Implement: `resumeLine(view: SpeckitMemoryView, feature: string | undefined, step:
   string | undefined): string | undefined` in `hooks/memory.ts` (R-1 to R-4), and in
   `hooks/register.tsx` the `isResumeShown` atom (true at `session.start`, false at the first
   `prompt.submit`) and the band `ui.render` :518 drawing it above the band's own row, or alone with no
@@ -153,7 +153,7 @@ list and usage line :232). `test/live-board.test.mjs`: `SCREENS` :16, `HASHES` :
   in the session as an open row (the new `prompt.submit` and the pane's `ui.render` fired). M2: after a
   scroll key over that pane, it shows a prompt row the screen before did not (the pane's `ui.scroll`
   fired). Constitution II (the new matcher verified live), D6.
-- [ ] T014 [P] Implement in `tools/live-board.mjs`: a `memory` variant. `setup` also writes
+- [X] T014 [P] Implement in `tools/live-board.mjs`: a `memory` variant. `setup` also writes
   `.git/speckit-team/board-memory.json` (`data-model.md`) with `history: true` and enough `done`
   prompts that the pane's list does not fit at the tape's height; `tape` types a prompt, then
   `/speckit-board memory`, gives the pane the keyboard as the pane variant does, and presses a scroll
@@ -164,7 +164,7 @@ list and usage line :232). `test/live-board.test.mjs`: `SCREENS` :16, `HASHES` :
 
 ### Phase 7: Docs (constitution VIII)
 
-- [ ] T015 Docs, constitution VIII (No test: docs): `README.md` "Board mod (experimental)": "What it draws" (the
+- [X] T015 Docs, constitution VIII (No test: docs): `README.md` "Board mod (experimental)": "What it draws" (the
   memory pane and the resume row), "Commands" (C-1 to C-8), "Where it reads its state" (the memory
   file, D3; not in `$.store`), "Verified" (the mod's test count, now from `claude plugin test`; the
   memory pane seen live by `tools/live-board.mjs memory`, the resume row not seen live, D6), and
