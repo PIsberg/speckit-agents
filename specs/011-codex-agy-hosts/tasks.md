@@ -173,17 +173,16 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C6**: one source per prompt (FR-002, FR-025)
 
-- [ ] T020 [US1] Test host blocks in `test/install-hosts.test.mjs` and `test/skills.test.mjs`. Covers
-  FR-002, FR-025, US3-1, the edge case "a team skill on a host whose command prefix differs". The Codex
-  rendering of `speckit-team` names `spawn_agent` and `$speckit-team` and has no `run_in_background`,
-  `AskUserQuestion` or "Agent tool"; its first step is the `check` command with `--host codex`;
-  product-owner's, architect's and spec-auditor's Codex bodies keep the `phase` command and say to stop
-  and report when it cannot run; every rendering passes the authoring limits; the Claude Code rendering
-  of every skill and agent equals the source with the blocks for other hosts removed and nothing else
-  changed.
-- [ ] T021 [US1] Implement `renderFor(host: string, text: string): string` in `install.mjs` and the host
-  blocks in `skills/speckit-team/SKILL.md`, `skills/speckit-patch/SKILL.md`, `skills/speckit-triage/SKILL.md`
-  and the nine `agents/*.md`; `docs/rules.md` entries for each changed section (`test/rules.test.mjs`).
+- [X] T020 [US1] Test the Codex rendering in `test/install-hosts.test.mjs`, and that Codex loads it in
+  `test/e2e-codex.test.mjs`. Covers FR-002, FR-025, the edge case "a team skill on a host whose command prefix
+  differs". Each of the three skills is its source with the `$` prefix, `--host codex` in every hook command and
+  one `## On Codex` section, under the authoring limit; the section names `spawn_agent`, `wait_agent`,
+  `fork_context`, what is not available, and what to do when `check` exits 1; every agent's note says to stop
+  and report when a hook command cannot run; no model is named. The real Codex CLI lists the skills and a typed
+  `$speckit-team` puts the body in the request.
+- [X] T021 [US1] Implement `renderFor(host: string, text: string, hookFile: string, note: Record<string,
+  string>): string`, `hostSkillNote()` and `hostAgentNote()` in `install.mjs`. No source skill or agent changes,
+  so `docs/rules.md` needs no entry and Claude Code's install path is untouched (plan, "One source per prompt").
 
 **Slice C7**: the real Codex CLI (FR-011, FR-019, FR-026, SC-002, SC-005)
 

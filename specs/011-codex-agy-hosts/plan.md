@@ -98,12 +98,13 @@ versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
   check behind a held cell. `docs/hosts.md` shows it and the measured host behaviour; `test/hosts.test.mjs`
   fails when the doc and the data disagree, when README's guardrail table has a row the data lacks, or when
   a named test does not exist.
-- **One source per prompt** (FR-002, FR-005). Skill and agent sources gain host blocks: a line
-  `<!-- host: codex,antigravity -->` opens a block that only those hosts get, `<!-- host: claude -->` one
-  that only Claude Code gets, `<!-- /host -->` closes it. `install.mjs: renderFor(host, text)` applies
-  them and the tokens `{{HOOK}}`, `{{CMD}}` (the command prefix) and `{{HOST}}`. Claude Code's rendering
-  must equal today's text byte for byte, held by a test against the files `main` installs. Agent files for
-  the new hosts carry no `model`.
+- **One source per prompt** (FR-002, FR-005). The skill and agent sources stay as they are, so Claude Code's
+  rendering is today's by construction. For another host `install.mjs: renderFor(host, text, hookFile, note)` names
+  the host in every hook command (`node "<hook>" --host codex ...`), gives a team command the host's prefix
+  (`$speckit-team`), and adds one section for the host after the text (`## On Codex`): how a role is launched and
+  waited for there, what is Claude Code's alone, and what is not available. (As built 2026-11-29; the plan first
+  had host blocks inside the sources, which would have changed every source file and Claude Code's install path
+  for the same result.) Agent files for the new hosts carry no `model`.
 - **Installer** (FR-001 to FR-004, FR-017). `--host claude|codex|antigravity`, default `claude`;
   `--codex-dir` and `--antigravity-dir` for tests, as `--claude-dir`. One writer per host
   (contracts/hosts.md section 1), one install record per host, so uninstalling one leaves the others.

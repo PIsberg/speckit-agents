@@ -755,6 +755,34 @@ function rolesManifest(agentTexts) {
   for (const { event, matcher, mode = 'gate' } of SETTINGS_GATES) (session[event] ??= []).push({ matcher, args: [mode] });
   return { managedBy: STAMPED, build: BUILD, roles, session };
 }
+// What a host other than Claude Code is told about a skill or an agent written for Claude Code: one section added to
+// the source text, so each prompt keeps one source (FR-002). No model is named in either (constitution, Authoring).
+// Functions, not constants: installHost() runs before this part of the file is reached.
+function hostSkillNote() {
+  return { codex: `## On Codex
+
+This skill was written for Claude Code. On Codex, read it with these differences; where one conflicts with a step above, it wins.
+
+- A command of this team is typed with \`$\`: \`$speckit-team\`, \`$speckit-patch\`, \`$speckit-triage\`.
+- Launch a role with \`spawn_agent\`: \`agent_type\` is the role's name (\`product-owner\`, \`architect\` and so on) and \`message\` is the launch prompt the step describes, its \`Team:\`, \`Unbuilt:\` and \`Project:\` lines included. Never set \`fork_context\` and never leave \`agent_type\` out: a role starts from its prompt alone, and a hook refuses a launch that hands it this conversation. Then call \`wait_agent\` for that agent; its report is what the wait returns. While a role runs, do nothing else: a hook refuses your other tool calls until it has reported.
+- One role at a time. \`--side-by-side\`, worktree isolation, \`run_in_background\`, fork subagents and \`SubagentHandback\` are Claude Code's: skip the sentences about them, and if \`--side-by-side\` was typed, say in one line that it is not available on Codex and build one slice at a time.
+- \`--team skill-agents\` and \`--team hybrid\` are not available on Codex: say so in one line and stop.
+- Where a step says AskUserQuestion, ask in plain text: each question with its options as a numbered list, the recommended one first; then end your turn and wait for the answer.
+- The first step's \`check\` also says whether Codex's hooks are in force. If it exits 1, show its output and stop: nothing may be launched while no guardrail holds. Show its \`weaker:\` and \`newer:\` lines to the user once, before the first launch.
+- Where a step says Bash, use the shell tool; a file is changed with \`apply_patch\`.
+` };
+}
+function hostAgentNote() {
+  return { codex: `## On Codex
+
+These instructions were written for Claude Code. On Codex: read files through the shell, and where this text says Write or Edit, change files with \`apply_patch\`, one patch that names its files; where it says Bash, use the shell tool. Do not type into a running command: run each step as one command that needs no input. Sentences about Claude Code's own limits (its Bash \`timeout\`, its output limit, \`SubagentHandback\`) do not apply: your report is your last message. If a \`node\` command these instructions name cannot run in your shell, stop and report that with its output; never go on without it.` };
+}
+// A source text as another host gets it: every hook command names the host, a team command takes the host's prefix,
+// and the host's section follows the text.
+function renderFor(hostName, text, hookFile, note) {
+  return `${text.replace(/\n+$/, '').replaceAll('node "{{HOOK}}" ', `node "{{HOOK}}" --host ${hostName} `).replaceAll('{{HOOK}}', hookFile)
+    .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2')}\n\n${note[hostName]}`;
+}
 // An agent as Codex reads one: agents/<role>.toml with a name, a description and the body as developer instructions,
 // in a literal string, which TOML copies as written. No model: the role runs on the one Codex is set to (FR-005).
 function tomlAgent(role, text, hookFile) {
@@ -763,7 +791,7 @@ function tomlAgent(role, text, hookFile) {
   if (close < 0) throw new Error(`agents/${role}.md has no frontmatter`);
   const description = (lines.slice(1, close).find((l) => l.startsWith('description:')) ?? '').slice(12).trim();
   if (!description) throw new Error(`agents/${role}.md has no description`);
-  const body = lines.slice(close + 1).join('\n').replace(/\n+$/, '').replaceAll('{{HOOK}}', hookFile);
+  const body = renderFor(host, lines.slice(close + 1).join('\n'), hookFile, hostAgentNote());
   if (body.includes("'''")) throw new Error(`agents/${role}.md holds ''', which a TOML literal string cannot carry`);
   return [`# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name = ${JSON.stringify(role)}`,
     `description = ${JSON.stringify(description)}`, `developer_instructions = '''`, body, "'''", ''].join('\n');
@@ -891,7 +919,8 @@ function installHost() {
     for (const { src, dst, role } of targets) {
       const text = fs.readFileSync(path.join(SRC, src), 'utf8');
       if (role) agentTexts[role] = text;
-      rendered.set(dst, role ? tomlAgent(role, text, hookFile) : text.replaceAll('{{HOOK}}', hookFile).replace(MARKER, STAMPED));
+      const skill = src.endsWith('SKILL.md');
+      rendered.set(dst, role ? tomlAgent(role, text, hookFile) : (skill ? renderFor(host, text, hookFile, hostSkillNote()) : text.replaceAll('{{HOOK}}', hookFile)).replace(MARKER, STAMPED));
     }
     rendered.set(rolesFile, `${JSON.stringify(rolesManifest(agentTexts), null, 1)}\n`);
   } catch (e) {

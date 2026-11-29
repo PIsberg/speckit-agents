@@ -203,6 +203,17 @@ test('011 T022 FR-011: on Codex, a report without its last word is sent back onc
   assert.match(shown(r.requests['e2e writer'][4] ?? {}), /Lane check: test-writer changed files outside its lane: prod\.js/, story(r));
 });
 
+test('011 T022 FR-002: Codex finds the installed skills, and a typed $speckit-team puts the skill with its Codex section in the request', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  const r = await session(s, { [MAIN]: [say('Read the skill.')] }, { prompt: '$speckit-team add a sum function' });
+  const first = shown(r.requests[MAIN][0]);
+  assert.ok(r.requests[MAIN][0], story(r));
+  for (const name of ['speckit-team', 'speckit-patch', 'speckit-triage']) assert.ok(first.includes(name), `Codex lists ${name}: ${story(r)}`);
+  assert.match(first, /Run the Spec Kit team on:/, `the skill's body was not loaded: ${story(r)}`);
+  assert.match(first, /## On Codex/, story(r));
+  assert.match(first, /--host codex check team/, story(r));
+});
+
 // research.md R4, pinned (FR-018): what makes the first step's check necessary. Without trust Codex runs no hook
 // and says nothing, so the very patch the first case sees refused is written.
 test('011 T022 R4: without trust, Codex runs none of the team\'s hooks and gives no sign of it', { skip: noCodex, timeout: 180_000 }, async () => {

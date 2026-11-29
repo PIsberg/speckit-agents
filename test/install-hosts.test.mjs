@@ -49,7 +49,10 @@ test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, 
     assert.doesNotMatch(toml, /^model\b/m, `${role}: no model on another host (FR-005)`);
     assert.doesNotMatch(toml, /\{\{HOOK\}\}/);
     const body = /^developer_instructions = '''\n([\s\S]*)\n'''\n?$/m.exec(toml)?.[1];
-    assert.equal(body, bodyOf(role).replaceAll('{{HOOK}}', hook).replace(/\n+$/, ''), `${role}: the body is the agent file's, one source`);
+    // The body is the agent file's, one source; a hook command in it names the host, and Codex's own note follows.
+    const source = bodyOf(role).replaceAll('node "{{HOOK}}" ', `node "${hook}" --host codex `).replaceAll('{{HOOK}}', hook).replace(/\n+$/, '')
+      .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2');
+    assert.ok(body.startsWith(`${source}\n\n## On Codex\n`), `${role}: the agent file's body, then the host's note`);
     assert.ok(!body.includes("'''"), 'a literal TOML string cannot hold its own delimiter');
   }
   for (const s of ['speckit-team', 'speckit-patch', 'speckit-triage']) {
@@ -266,10 +269,59 @@ test('011 T018 FR-016 US2-5: on Codex, check names every rule that is weaker the
   standIn(pinned);
   t.fire();
   assert.doesNotMatch(t.check(withPath).stdout, /^newer: /m);
+  // A program of that name planted in the repository is never the one asked (security review, 2026-11-29).
+  fs.writeFileSync(path.join(t.repo.dir, 'codex.cmd'), '@echo codex-cli 98.0.0\r\n');
+  fs.writeFileSync(path.join(t.repo.dir, 'codex'), '#!/bin/sh\necho codex-cli 98.0.0\n', { mode: 0o755 });
+  t.fire();
+  assert.doesNotMatch(t.check(withPath).stdout, /98\.0\.0/);
   // Claude Code: the same check, no host lines.
   const claude = tmp('skih-claude-');
   assert.equal(install(['--claude-dir', claude]).status, 0);
   const plain = spawnSync(process.execPath, [path.join(claude, 'hooks', 'speckit-team.mjs'), 'check'], { cwd: t.repo.dir, encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: claude } });
   assert.equal(plain.status, 0, plain.stdout);
   assert.doesNotMatch(plain.stdout, /^(weaker|newer): /m);
+});
+
+// ---- 011 T020, FR-002, FR-025: one source per prompt, read on Codex -------------------------------------------
+test('011 T020 FR-002: the Codex skills are the source skills with the $ prefix, the host in every hook command and one section for Codex', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  for (const name of ['speckit-team', 'speckit-patch', 'speckit-triage']) {
+    const text = read(dir, `skills/${name}/SKILL.md`).replace(/\r\n/g, '\n');
+    const source = fs.readFileSync(path.join(ROOT, 'skills', name, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+    assert.doesNotMatch(text, /(^|[\s`(])\/speckit-(team|patch|triage|implement)\b/m, `${name}: a slash command is Claude Code's`);
+    assert.doesNotMatch(text, /node "[^"]+speckit-team\.mjs" (?!--host codex )/, `${name}: every hook command names the host`);
+    assert.equal(text.split('\n').filter((l) => l === '## On Codex').length, 1, name);
+    assert.ok(text.split('\n').length < 500, `${name}: under the authoring limit as Codex gets it`);
+    // Everything but the prefix, the host argument, the stamp and the added section is the source's.
+    const back = text.slice(0, text.indexOf('\n## On Codex\n')).replaceAll(' --host codex', '').replaceAll(hook, '{{HOOK}}').replace(/\$(speckit-(?:team|patch|triage|implement))/g, '/$1').replace(STAMP, 'speckit-agents: managed by install.mjs');
+    assert.equal(back.replace(/\n+$/, ''), source.replace(/\n+$/, ''), `${name}: the rest is the source skill`);
+    assert.equal(/^description: (.*)$/m.exec(text)[1].replace(/\$speckit-/g, '/speckit-'), /^description: (.*)$/m.exec(source)[1]);
+  }
+  const team = read(dir, 'skills/speckit-team/SKILL.md');
+  assert.match(team, new RegExp(`node "${hook.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}" --host codex check team`), 'the first step is the check that proves the hooks are in force');
+  const note = team.slice(team.indexOf('\n## On Codex\n'));
+  for (const said of [/spawn_agent/, /agent_type/, /fork_context/, /wait_agent/, /--team skill-agents/, /--team hybrid/, /--side-by-side/, /weaker:/, /exits 1/]) assert.match(note, said);
+  assert.doesNotMatch(note, /\b(sonnet|opus|haiku|gpt)\b/i, 'no model name in a skill');
+});
+test('011 T020 FR-025: a Codex agent\'s note tells it to stop and report when a hook command it is told to run cannot run', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  for (const [role, command] of [['product-owner', 'phase specify'], ['architect', 'phase plan'], ['spec-auditor', 'phase analyze']]) {
+    const toml = read(dir, `agents/${role}.toml`);
+    assert.ok(toml.includes(`node "${hook}" --host codex ${command}`), `${role} keeps its ${command} command`);
+  }
+  for (const role of AGENTS) {
+    const note = read(dir, `agents/${role}.toml`).split('\n## On Codex\n')[1];
+    assert.match(note, /cannot run in your shell, stop and report/, role);
+    assert.match(note, /apply_patch/, role);
+    assert.match(note, /Do not type into a running command/, role);
+    assert.doesNotMatch(note, /\b(sonnet|opus|haiku|gpt)\b/i, role);
+  }
+  // The installed phase command runs with the host named.
+  const r = repo();
+  const out = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), '--host', 'codex', 'phase', 'analyze'], { cwd: r.dir, encoding: 'utf8' });
+  assert.match(out.stdout, /^speckit-team: phase/, out.stdout.slice(0, 200) + out.stderr.slice(0, 200));
 });

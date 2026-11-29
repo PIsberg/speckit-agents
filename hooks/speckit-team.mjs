@@ -1856,7 +1856,12 @@ if (mode === 'check') {
     const pinned = str(readState(path.join(TEAM_DIR, 'hooks', 'speckit-agents.install.json'))?.checkedOn);
     const parts = (v) => /(\d+)\.(\d+)\.(\d+)/.exec(v ?? '')?.slice(1).map(Number);
     let installed = null;
-    try { installed = /\d+\.\d+\.\d+/.exec(spawnSync(`${HOST === 'codex' ? 'codex' : 'agy'} --version`, { shell: true, encoding: 'utf8', timeout: 8000 }).stdout ?? '')?.[0] ?? null; } catch { /* not on PATH */ }
+    // Run from the temp folder with the current folder taken out of Windows' search: a repository must not be able
+    // to supply the program this runs by holding a file of its name.
+    try {
+      installed = /\d+\.\d+\.\d+/.exec(spawnSync(`${HOST === 'codex' ? 'codex' : 'agy'} --version`, { shell: true, encoding: 'utf8', timeout: 8000, cwd: os.tmpdir(),
+        env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } }).stdout ?? '')?.[0] ?? null;
+    } catch { /* not on PATH */ }
     const [a, b] = [parts(installed), parts(pinned)];
     if (a && b && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
   }
