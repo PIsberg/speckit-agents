@@ -29,7 +29,7 @@ None: the repository, its suite and CI exist.
 **Independent test**: every existing test passes unmodified, and a hook command with no `--host` decides
 as before.
 
-- [ ] T001 [US3] Amend `.specify/memory/constitution.md` to 1.6.0 (FR-022 (No test: docs)): principle II
+- [X] T001 [US3] Amend `.specify/memory/constitution.md` to 1.6.0 (FR-022 (No test: docs)): principle II
   names hosts (a crashed hook lets the action through on Claude Code and Codex and blocks it on
   Antigravity; the path rule allows an unquoted path where a host mangles a quoted one, and then a path
   with a space is refused); Installation Constraints allow, on a host whose hooks are global, one hook
@@ -38,16 +38,16 @@ as before.
 
 **Slice F1**: the edge (FR-006, FR-013, US3-2)
 
-- [ ] T002 [US3] Test that no host flag changes nothing, in new `test/hosts.test.mjs`. Covers US3-2,
+- [X] T002 [US3] Test that no host flag changes nothing, in new `test/hosts.test.mjs`. Covers US3-2,
   SC-003. For one payload per mode the hook has (`MODES`, test/hook.test.mjs:769), the output with
   `--host claude` before the mode equals the output without it, byte for byte, and the hook does not read
   `hooks/speckit-hosts.mjs` in either (rename it away in a copy of `hooks/` and run from there).
-- [ ] T003 [US3] Test the edge's answers in `test/hosts.test.mjs`. Covers FR-006, FR-013,
+- [X] T003 [US3] Test the edge's answers in `test/hosts.test.mjs`. Covers FR-006, FR-013,
   contracts/hosts.md section 3's answer table. `toHost` for each host and each row. Through the hook with
   `--host antigravity`: empty stdin, malformed JSON, an unknown event and a `PreToolUse` nothing objects
   to each print the no-objection answer and exit 0; with `--host codex` they print nothing. An unknown
   host name prints one `systemMessage` and never throws.
-- [ ] T004 [US3] Implement the edge. New `hooks/speckit-hosts.mjs`: `export const HOSTS: Record<string,
+- [X] T004 [US3] Implement the edge. New `hooks/speckit-hosts.mjs`: `export const HOSTS: Record<string,
   { explicitAllow: boolean, rewrites: boolean }>`, `export function fromHost(host: string, raw: object):
   object` (identity for now), `export function toHost(host: string, event: string, out: object | null):
   string`. In `hooks/speckit-team.mjs`: read a leading `--host <name>` before `mode` (ahead of
@@ -58,11 +58,11 @@ as before.
 
 **Slice F2**: several paths in one write (FR-008)
 
-- [ ] T005 [P] [US3] Test a write call that names several files, in `test/hook.test.mjs` and
+- [X] T005 [P] [US3] Test a write call that names several files, in `test/hook.test.mjs` and
   `test/hook-patch.test.mjs`. Covers FR-008, US5-1. A `Write` payload with `tool_input.file_paths` of
   three: `scope tests`, `scope no-tests`, `scope only` and `scope protected` each refuse it when one path
   is outside the lane and name that path; `patch` counts all three against the 2-file budget.
-- [ ] T006 [US3] Implement `writePaths(input: object): string[]` in `hooks/speckit-team.mjs` beside
+- [X] T006 [US3] Implement `writePaths(input: object): string[]` in `hooks/speckit-team.mjs` beside
   `scopeCheck` (:1671): `file_path` or `notebook_path`, then `file_paths`. Use it in `scopeCheck`, in the
   gate's scope half (:1713) and in `patch` (`wrote`, :4205).
 

@@ -100,7 +100,7 @@ const PROTECTED = [
 ];
 // Only in the speckit-agents repository itself (recognised by isOwnRepo).
 const OWN_SOURCES = [
-  [/^hooks\/speckit-(team|drift)\.mjs$/i, "the agent team's own sources"],
+  [/^hooks\/speckit-(team|drift|hosts)\.mjs$/i, "the agent team's own sources"],
   [/^agents\/[^/]+\.md$/i, "the agent team's own sources"],
   [/^skills\/[^/]+\/SKILL\.md$/i, "the agent team's own sources"],
   [/^install\.mjs$/i, "the agent team's own sources"],
@@ -123,7 +123,12 @@ const starterText = (name) => `# ${name}: project instructions\n\n`
   + `Replace this file with the rules every agent should follow for ${name}, one per line.\n`
   + 'Put reference documents (API docs, style guides, domain notes) beside it as knowledge files.\n';
 
-const [mode, ...args] = process.argv.slice(2);
+// 011: an assistant other than Claude Code is named by a leading `--host <name>`, which the installer writes into
+// every hook command of that host. Without it, and for `--host claude`, nothing below differs and
+// hooks/speckit-hosts.mjs, which translates that host's payloads and answers, is not read.
+const ARGV = process.argv.slice(2);
+const HOST = ARGV[0] === '--host' ? String(ARGV[1] ?? '') : 'claude';
+const [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
 // `project` and `check` are run by the skills from Bash, not by Claude Code: they answer on stdout with
 // exit 0 or 1, written synchronously, since a pipe on Windows drops what is still queued at process.exit.
 const CLI = mode === 'project' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
@@ -142,7 +147,43 @@ try {
 } catch {
   inputProblem = raw.trim() ? 'input is not valid JSON' : 'input is empty';
 }
+// 011: the host edge. A host the hook does not know, or the module gone from beside it, is a wiring fault: one
+// message and no decision, never a throw. `hostAnswered` is for a host that reads an empty answer as a refusal.
+let hostEdge = null;
+let hostAnswered = false;
+if (HOST !== 'claude') {
+  let hostProblem = null;
+  try {
+    hostEdge = await import('./speckit-hosts.mjs');
+    if (!Object.hasOwn(hostEdge.HOSTS ?? {}, HOST)) hostProblem = `unknown host "${HOST}": the installer writes claude, codex or antigravity`;
+  } catch {
+    hostProblem = `hooks/speckit-hosts.mjs is missing or unreadable beside the hook: reinstall the team (node install.mjs --host ${HOST})`;
+  }
+  if (hostProblem) {
+    if (CLI) projectRefuse(hostProblem);
+    process.stdout.write(JSON.stringify({ systemMessage: `speckit-team: ${hostProblem}; no decision made.` }));
+    process.exit(0);
+  }
+  if (!inputProblem) {
+    try {
+      const translated = hostEdge.fromHost(HOST, input);
+      if (translated && typeof translated === 'object' && !Array.isArray(translated)) input = translated;
+    } catch (e) {
+      input = {};
+      inputProblem = `the ${HOST} payload could not be read (${e?.message ?? e})`;
+    }
+  }
+}
 const event = input.hook_event_name;
+// What the hook answers with, as its host reads it: Claude Code's JSON unless another host was named.
+const answerText = (obj) => (hostEdge ? hostEdge.toHost(HOST, event, obj) : JSON.stringify(obj));
+const sayAnswer = (obj) => { const text = answerText(obj); hostAnswered = true; if (text) process.stdout.write(text); };
+if (hostEdge?.HOSTS[HOST].explicitAllow && !CLI) {
+  process.on('exit', (code) => {
+    if (hostAnswered || code !== 0) return;
+    try { fs.writeSync(1, hostEdge.toHost(HOST, event, null)); } catch { /* nothing left to answer with */ }
+  });
+}
 // Fields used as paths must be strings; any other type is treated as absent.
 const str = (v) => (typeof v === 'string' && v ? v : null);
 const agentId = str(input.agent_id);
@@ -158,7 +199,7 @@ let inSpecKitRepo = false;
 process.on('uncaughtException', (e) => {
   if (CLI) projectRefuse(`internal error (${e?.message ?? e}).`);
   if (inSpecKitRepo) {
-    process.stdout.write(JSON.stringify({ systemMessage: `speckit-team: ${mode} hit an internal error (${e?.message ?? e}); no decision made.` }));
+    sayAnswer({ systemMessage: `speckit-team: ${mode} hit an internal error (${e?.message ?? e}); no decision made.` });
   }
   process.exit(0);
 });
@@ -206,7 +247,7 @@ const emit = (obj) => {
       : 'allow';
     recordActivity(dec);
   }
-  process.stdout.write(JSON.stringify(say ? { ...obj, systemMessage: say } : obj));
+  sayAnswer(say ? { ...obj, systemMessage: say } : obj);
   process.exit(0);
 };
 const finish = () => {
@@ -1668,15 +1709,26 @@ if (mode === 'check') {
 const SCOPED_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash)$/;
 // The write scope of a PreToolUse Write, Edit or Bash call: decides and exits, or for Bash sets scopeBash,
 // which is judged at the end of this script. Run by `scope`, and by `gate ... scope <rule>` (#337).
+// 011 FR-008: the further paths one write call names. Claude Code's write tools name one file (file_path, or
+// notebook_path); another host's edit tool can change several in one call, and the host edge passes them as
+// file_paths. Null when the field is there and is not a list of paths: never read as nothing to check.
+function morePaths(ti) {
+  const many = ti.file_paths;
+  if (many === undefined || many === null) return [];
+  return Array.isArray(many) && many.every((p) => str(p)) ? many : null;
+}
 function scopeCheck(sargs) {
   const ti = input.tool_input || {};
   const viaBash = input.tool_name === 'Bash';
   const given = viaBash ? ti.command : ti.file_path ?? ti.notebook_path;
-  if (given === undefined || given === null || given === '') process.exit(0);
+  const more = viaBash ? [] : morePaths(ti);
+  if (more === null) noDecision('tool_input.file_paths is not a list of paths');
+  const none = given === undefined || given === null || given === '';
+  if (none && !more.length) process.exit(0);
   // patcher's Bash calls are patch mode's to judge, with the fast track's own rules.
   if (viaBash && sargs[0] === 'protected') process.exit(0);
   const file = str(given);
-  if (!file) noDecision(`tool_input.${viaBash ? 'command' : 'file_path'} is ${Array.isArray(given) ? 'an array' : typeof given}, not a ${viaBash ? 'command' : 'path'}`);
+  if (!file && !none) noDecision(`tool_input.${viaBash ? 'command' : 'file_path'} is ${Array.isArray(given) ? 'an array' : typeof given}, not a ${viaBash ? 'command' : 'path'}`);
   // 009: `scope role` holds the main session to the acting role skill's lane (contract section 5).
   let ruleArgs = sargs;
   let actor = who;
@@ -1695,14 +1747,18 @@ function scopeCheck(sargs) {
   }
   if (viaBash) scopeBash = { command: file, actor, ruleArgs };
   else {
-    const abs = path.resolve(cwd, file);
-    const why = laneProblem(actor, ruleArgs, abs, file, false);
-    if (why) deny(why);
+    const files = [...(file ? [file] : []), ...more];
+    for (const f of files) {
+      const why = laneProblem(actor, ruleArgs, path.resolve(cwd, f), f, false);
+      if (why) deny(why);
+    }
     // #486: an implementer Write/Edit to a production file marks it untested until a Bash test command runs.
     if (agentKey && ruleArgs[0] === 'no-tests') {
-      const rel = repoRel(abs);
-      if (rel && !TASKS_FILE.test(rel) && !isDoc(rel) && !rel.startsWith('specs/')) {
-        try { writeJson(path.join(stateDir, 'agents', `${agentKey}.untested.json`), { file: rel, at: new Date().toISOString() }); } catch { /* non-blocking */ }
+      for (const f of files) {
+        const rel = repoRel(path.resolve(cwd, f));
+        if (rel && !TASKS_FILE.test(rel) && !isDoc(rel) && !rel.startsWith('specs/')) {
+          try { writeJson(path.join(stateDir, 'agents', `${agentKey}.untested.json`), { file: rel, at: new Date().toISOString() }); } catch { /* non-blocking */ }
+        }
       }
     }
     process.exit(0);
@@ -4206,16 +4262,20 @@ if (mode === 'patch') {
   if (isEnd) endCheck(start, viaHandback, key, acceptedFile, undoFile);
   // #444: the protected-path check `scope protected` made in a second process.
   const wti = input.tool_input || {};
-  const wrote = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(input.tool_name) ? str(wti.file_path ?? wti.notebook_path) : null;
-  if (wrote) { const w = laneProblem(who, ['protected'], path.resolve(cwd, wrote), wrote, false); if (w) deny(w); }
+  const isWrite = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(input.tool_name);
+  const wrote = isWrite ? str(wti.file_path ?? wti.notebook_path) : null;
+  // 011 FR-008: a write call of another host can name several files; each is checked like the one.
+  const wroteMore = isWrite ? morePaths(wti) : [];
+  if (wroteMore === null) deny('Fast track: the paths of this call cannot be read (tool_input.file_paths is not a list of paths). Report this; nothing was written.');
+  const wrotePaths = [...(wrote ? [wrote] : []), ...wroteMore];
+  for (const p of wrotePaths) { const w = laneProblem(who, ['protected'], path.resolve(cwd, p), p, false); if (w) deny(w); }
   const moved = remotesChanged(start.remotes);
   if (moved.length) {
     deny(`Fast track: remote-tracking refs changed during the run: ${moved.join(', ')}. A push or a fetch happened, which the fast track never does. `
       + 'Stop and report ESCALATE; the developer checks the remote.');
   }
   const ti = input.tool_input || {};
-  const given = ti.file_path ?? ti.notebook_path;
-  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(input.tool_name) && str(given)) {
+  for (const given of wrotePaths) {
     const rel = repoRel(given);
     const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
     const hit = rel === null ? undefined : Object.keys(start.dirty).find((k) => same(k, rel));
@@ -4253,6 +4313,18 @@ if (mode === 'patch') {
       + (m.dirtyTouched.length ? `; changed or committed although they had uncommitted changes when the run started, so the change cannot be measured: ${m.dirtyTouched.join(', ')}` : '')
       + '. Tests and docs do not count. Stop: leave the work uncommitted and report ESCALATE; the developer re-runs the change with /speckit-team.'
       + (pending ? ` First restore the protected files, naming each one (git checkout ${start.sha.slice(0, 12)} -- <file>, or rm <file> for a new file), and undo any commit (git reset --soft ${start.sha.slice(0, 12)}).` : ''));
+  }
+  // 011 US5-1: a call that names several files is counted before it writes: the production files it would add to
+  // those already changed. One file a call is counted as before, by the next call's measurement.
+  if (wrotePaths.length > 1) {
+    const tests = testsAt(start.sha);
+    const isProd = (rel) => !isProtected(rel, start.sha) && !tests.isTest(rel) && !isDoc(rel);
+    const named = [...new Set(wrotePaths.map((p) => repoRel(p)).filter((rel) => rel && isProd(rel)))];
+    const added = named.filter((rel) => !m.changed.includes(rel));
+    if (m.files + added.length > PATCH_FILES) {
+      deny(`Fast-track budget exceeded: this call names ${named.length} production files, ${m.files + added.length} with those already changed (limit ${PATCH_FILES} files). `
+        + 'Nothing was written. Tests and docs do not count. If the change needs them all, report ESCALATE; the developer re-runs it with /speckit-team.');
+    }
   }
   if (readOnly) { fs.mkdirSync(path.dirname(cleanFile), { recursive: true }); fs.writeFileSync(cleanFile, ''); }
   letThrough();

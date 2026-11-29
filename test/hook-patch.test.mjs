@@ -136,6 +136,38 @@ test('patch: a third production file is over budget (FR-005, FR-006)', () => {
   overBash(dir, /3 files/);
 });
 
+// ---- 011 T005, FR-008, US5-1: one write call that names several files ---------------------------------
+const many = (dir, rels, extra = {}) => patchTool(dir, 'Write', { file_paths: rels.map((r) => path.join(dir, r)) }, extra);
+test('011 T005 US5-1: patch refuses one write call that would put a third production file in the change', () => {
+  const { dir } = fresh();
+  begin(dir);
+  let out = many(dir, ['src/a.js', 'src/b.js', 'src/c.js']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(why(out), /Fast-track budget exceeded: this call names 3 production files/);
+  assert.match(why(out), /limit 2 files/);
+  assert.ok(!denied(many(dir, ['src/a.js', 'src/b.js'])), 'two production files are within the budget');
+  assert.ok(!denied(many(dir, ['src/a.js', 'test/a.test.js', 'docs/notes.md', 'README.md'])), 'tests and docs do not count');
+  // One production file already changed on disk: two more make three.
+  put(dir, 'src/done.js', nl(2));
+  out = many(dir, ['src/a.js', 'src/b.js']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(why(out), /3 with those already changed/);
+  assert.ok(!denied(many(dir, ['src/done.js', 'src/b.js'])), 'a file already in the change is not counted twice');
+});
+test('011 T005 FR-008: patch checks every path of one write call for protected paths and files dirty at the start', () => {
+  const r = dirtyRepo();
+  begin(r.dir);
+  let out = many(r.dir, ['src/a.js', '.specify/memory/constitution.md']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(why(out), /protected path/);
+  out = many(r.dir, ['src/a.js', 'src/wip.js']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(why(out), /src\/wip\.js had uncommitted changes when the run started/);
+  out = patchTool(r.dir, 'Write', { file_paths: 'src/a.js' });
+  assert.ok(denied(out), 'paths that cannot be read are refused for patcher: ' + JSON.stringify(out));
+  assert.match(why(out), /file_paths/);
+});
+
 test('patch: tests and docs do not count, a docs folder is not a doc rule (FR-005, built-in and committed patterns)', () => {
   const { dir } = fresh({ '.specify/test-paths': '^checks/golden/\n' });
   begin(dir);
