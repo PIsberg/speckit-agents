@@ -33,41 +33,41 @@ A user works in a repository with the board installed, with or without the team.
 2. **Given** an entry sent while a feature with 10 tasks, 4 ticked, was active, **When** the user ticks 2 more tasks, **Then** the entry shows `6/10` at the next refresh with no board command.
 3. **Given** an entry, **When** the user marks it `done` or `dropped` and restarts the session, **Then** it keeps that status.
 4. **Given** the history is off (the default), **When** the user sends a prompt, **Then** no prompt text is kept anywhere, and the pane says how to turn the history on.
-5. **Given** 200 entries are kept, **When** another prompt is sent, **Then** the oldest `done` or `dropped` entry goes first; an `open` one is never dropped for room alone.
+5. **Given** 200 entries are kept, **When** another prompt is sent, **Then** the oldest `done` or `dropped` entry goes first; an `open` one goes only when all 200 are `open`, and a toast names it.
 6. **Given** a slash command such as `/speckit-board`, **When** it is sent, **Then** it is not listed as a prompt.
 
 ---
 
-### User Story 2 - Keep the "did you know" tips and tick them off (Priority: P2)
+### User Story 2 - Know where the "did you know" tips are (Priority: P2)
 
-Claude Code shows tips while the user works. The board keeps each distinct tip it sees, once, with the date first seen and a status: `new`, `tried`, `skipped`. The user opens the tips list in the pane, reads a tip they missed, and marks it. A tip already marked is never shown as new again.
+Claude Code shows tips while the user works, but its plugin API passes none to a plugin (plan D1). The board keeps no tips, and its memory pane says so in one line.
 
 **Why this priority**: Tips scroll away and are lost; the owner asked for them. It is secondary to the prompt list because it needs the user to act on them by hand.
 
-**Independent Test**: Let two different tips appear and one repeat; the list holds 2 entries. Mark one `tried`, restart: it stays `tried`, the other stays `new`.
+**Independent Test**: Open the memory pane: its tips line says the board keeps no tips and why, and every other part draws.
 
 **Acceptance Scenarios**:
 
-1. **Given** a tip appears, **When** the board next refreshes, **Then** it is in the tips list as `new` with the date first seen.
-2. **Given** the same tip appears again, **When** the list is read, **Then** it still holds one entry and keeps its status.
-3. **Given** a tip marked `tried`, **When** the session restarts, **Then** it is `tried`.
+1. **Given** Claude Code shows a tip, **When** the board next refreshes, **Then** the board keeps nothing of it.
+2. **Given** the memory pane is open, **When** it draws, **Then** it has one tips line and no tip rows.
+3. **Given** a session restarts, **When** the resume line is drawn, **Then** it counts no tips.
 4. **Given** the board cannot see a tip (the host does not expose them), **When** the pane is opened, **Then** the tips list says so in one line and nothing else breaks.
 
 ---
 
 ### User Story 3 - Pick up where I left off (Priority: P2)
 
-When a session starts in a repository, the board shows one line: the latest `open` prompt, the active feature and its next step (or no feature), and the count of `new` tips. With nothing to say it shows nothing extra.
+When a session starts in a repository, the board shows one line: the latest `open` prompt and the active feature and its next step (or no feature). With nothing to say it shows nothing extra.
 
 **Why this priority**: It turns the stored memory into value at the moment the user needs it, without opening a pane.
 
-**Independent Test**: With one `open` prompt and one `new` tip, start a session; the start line names both counts and the prompt's first line. With none, no line.
+**Independent Test**: With one `open` prompt, start a session; the start line names its count and the prompt's first line. With none, no line.
 
 **Acceptance Scenarios**:
 
-1. **Given** 2 `open` prompts and 3 `new` tips, **When** a session starts, **Then** the board shows one line with `2 open`, `3 new tips` and the newest open prompt's first line.
-2. **Given** no open prompt, no new tip and no active feature, **When** a session starts, **Then** no resume line is shown.
-3. **Given** the history is off, **When** a session starts, **Then** the resume line counts only tips and the feature's next step.
+1. **Given** 2 `open` prompts, **When** a session starts, **Then** the board shows one line with `2 open` and the newest open prompt's first line.
+2. **Given** no open prompt and no active feature, **When** a session starts, **Then** no resume line is shown.
+3. **Given** the history is off, **When** a session starts, **Then** the resume line shows only the feature's next step.
 
 ---
 
@@ -88,13 +88,14 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 
 ### Edge Cases
 
-- The kept memory is missing, empty, or not readable as intended: the board draws as it does today, shows one notice line saying the memory was not read, and never throws or blocks a prompt.
-- Two sessions in the same repository at once: neither loses the other's entries or statuses.
+- The kept memory is empty or not readable as intended: the board draws as it does today, shows one notice line saying the memory was not read, does not write over it (only `forget` does), and never throws or blocks a prompt. A memory never written is empty, with no notice.
+- Two sessions in the same repository at once: neither loses the other's entries or statuses, unless both change the memory within the same millisecond or so (plan D4), when the later change wins.
 - A repository with no Spec Kit: the history, tips and notes still work; the feature progress part shows `no feature`.
 - The user clears the board with `/speckit-board clear`: it does not erase the memory (clear stays about finished agents); a separate `forget` empties it.
 - Prompts containing secrets: only the first line, cut at 120 characters, is kept, and `forget` removes all of it.
 - Narrow terminal: the lists page as the task list does today; no row is drawn wider than the pane.
 - A team run is going on: its view is unchanged; the memory lists are extra and may be shown beside it.
+- A folder that is not a git repository: the board keeps no memory there, and the memory pane and its commands say so in one line.
 
 ## Requirements *(mandatory)*
 
@@ -104,15 +105,15 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 - **FR-002**: With the history off, which MUST be the default, the board MUST keep no prompt text, and the pane MUST say how to turn it on. Turning it off MUST NOT delete what was kept; `forget` does.
 - **FR-003**: Each prompt entry MUST show the tasks ticked now of the feature that was active when it was sent, refreshed without a user command, or no progress when it had no feature.
 - **FR-004**: The user MUST be able to set a prompt entry to `open`, `done` or `dropped` from the pane and by a command, and the status MUST survive a session restart.
-- **FR-005**: The board MUST keep each distinct tip it sees once, with the date first seen and a status of `new`, `tried` or `skipped`, settable like FR-004, and MUST not show a marked tip as new again.
+- **FR-005**: The board MUST NOT keep tips, nor read Claude Code's own files for them: its plugin API passes no tip to a plugin (plan D1), so FR-006 applies.
 - **FR-006**: When tips cannot be seen, the board MUST say so in one line and MUST NOT fail.
 - **FR-007**: At session start the board MUST show one resume line (FR-008 content) when anything is open, and none otherwise.
-- **FR-008**: The resume line MUST state the number of `open` prompts, the number of `new` tips, the newest open prompt's first line, and the active feature's next step.
+- **FR-008**: The resume line MUST state the number of `open` prompts, the newest open prompt's first line, and the active feature's next step.
 - **FR-009**: The user MUST be able to pin notes (up to 200 characters), set their status, and remove them.
 - **FR-010**: Memory MUST be kept per repository, on the user's machine only, and MUST NOT be written into the repository's tracked files or sent anywhere.
 - **FR-011**: The user MUST be able to run `forget` to delete all kept prompts, tips and notes of the repository, and afterwards no kept file MUST hold any of their text.
 - **FR-012**: The memory MUST hold at most 200 prompts, 200 tips and 50 notes per repository; at the limit the oldest `done`, `dropped`, `tried` or `skipped` entry goes first, and an open one goes only when nothing else can.
-- **FR-013**: Concurrent sessions in one repository MUST NOT lose each other's entries or status changes.
+- **FR-013**: Concurrent sessions in one repository MUST NOT lose each other's entries or status changes: each change re-reads the kept memory and writes it at once, so only two changes within the same millisecond or so can collide, the later one winning (plan D4).
 - **FR-014**: The board MUST NOT delay, deny or change any prompt, tool call or agent action because of the memory, including when the memory is unreadable, full or locked, and the failure MUST show as one notice line.
 - **FR-015**: With a team run in progress, the team view MUST draw as it does without this feature.
 - **FR-016**: The feature MUST work on Windows, macOS and Linux.
@@ -121,15 +122,15 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 ### Key Entities
 
 - **Prompt entry**: when sent, first line, status (`open`, `done`, `dropped`), the feature active then, the repository.
-- **Tip**: its text, date first seen, status (`new`, `tried`, `skipped`).
+- **Tip**: not kept (FR-005).
 - **Note**: its text, when pinned, status (`open`, `done`).
-- **Memory**: one repository's prompt entries, tips and notes, plus the history on or off setting.
+- **Memory**: one repository's prompt entries and notes, plus the history on or off setting.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: After a restart, 100% of entries and statuses set before it are present (checked on 3 prompts, 2 tips, 1 note).
+- **SC-001**: After a restart, 100% of entries and statuses set before it are present (checked on 3 prompts and 1 note).
 - **SC-002**: A prompt sent with the history on shows in the pane within 4 seconds.
 - **SC-003**: With the history off, a search of everything the board keeps finds 0 characters of a sent prompt.
 - **SC-004**: After `forget`, a search of everything the board keeps finds 0 characters of a prior prompt, tip or note.

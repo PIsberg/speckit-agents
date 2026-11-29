@@ -149,5 +149,5 @@ planned last. Read that plan only when you work on that feature.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/011-codex-agy-hosts/plan.md`
+`specs/013-board-standalone-memory/plan.md`
 <!-- SPECKIT END -->
