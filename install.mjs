@@ -906,6 +906,8 @@ function installHost() {
     process.exit(1);
   }
 
+  // The host version this build was last checked on (package.json config): the first step warns when the installed one is newer.
+  const checkedOn = (() => { try { return JSON.parse(fs.readFileSync(path.join(SRC, 'package.json'), 'utf8')).config?.[host] ?? null; } catch { return null; } })();
   console.log(`Installing the Spec Kit agent team for Codex into ${dir}\n`);
   // Recorded before anything is written: which of these folders this install creates, innermost first.
   const createdDirs = [...new Set([...(record?.createdDirs ?? []), ...['agents', 'hooks', 'skills', '.'].filter((d) => !fs.existsSync(at(d)))])];
@@ -931,7 +933,7 @@ function installHost() {
     write(hooksFile, serialize(next, styleOf(hooksText)));
   }
   write(recordFile, `${JSON.stringify({ managedBy: MARKER, build: BUILD, version: VERSION, host, createdDirs,
-    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: ENTRIES.map(group) }, null, 2)}\n`);
+    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: ENTRIES.map(group), checkedOn }, null, 2)}\n`);
 
   if (!dryRun) {
     // Run the installed hook as Codex will. Outside a Spec Kit repo it must exit 0 with nothing to say.

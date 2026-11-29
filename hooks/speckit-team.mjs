@@ -578,6 +578,17 @@ if (mode === 'role' && !inputProblem) {
       deny(`speckit-team: ${launching ?? acting} starts from its prompt, not from this conversation: launch it with its agent type and without fork_context.`);
     }
   }
+  // FR-015: the first step of both pipeline skills is a shell call of this hook's `check`. When the host's hooks are
+  // in force that call passes here first, and this notes it; `check` then passes only with a fresh note of its own
+  // build. A host that skipped the hooks leaves none, whatever its reason and however silently.
+  if (event === 'PreToolUse' && !acting && input.tool_name === 'Bash' && /speckit-team\.mjs["']?\s+--host\s+\S+\s+check(\s|$)/.test(str(input.tool_input?.command) ?? '')) {
+    try {
+      const armedDir = path.join(commonDir, 'speckit-team', 'armed');
+      const sid = str(input.session_id);
+      fs.mkdirSync(armedDir, { recursive: true });
+      fs.writeFileSync(path.join(armedDir, `${sid && SESSION_ID.test(sid) ? sid : 'session'}.json`), JSON.stringify({ build: selfBuild, host: HOST, at: new Date().toISOString() }));
+    } catch { /* check then says the hooks are not in force, which is the safe reading */ }
+  }
   // While a team role runs, a shell or write call that names no agent cannot be told from the role's own with its
   // identity dropped (spec 011, Edge Cases), so it is refused. The record is laid at the role's start, and goes at
   // its stop or when the wait for it returns.
@@ -1715,7 +1726,7 @@ function buildOf(dir) {
 // The files of an install folder that carry the marker, each with its build (null: no stamp).
 function installAt(dir) {
   const ls = (d) => { try { return fs.readdirSync(path.join(dir, d)); } catch { return []; } };
-  const rels = [...ls('agents').filter((n) => n.endsWith('.md')).map((n) => `agents/${n}`),
+  const rels = [...ls('agents').filter((n) => n.endsWith('.md') || n.endsWith('.toml')).map((n) => `agents/${n}`),
     ...ls('skills').map((n) => `skills/${n}/SKILL.md`), ...ls('hooks').filter((n) => n.endsWith('.mjs')).map((n) => `hooks/${n}`)];
   return rels.flatMap((rel) => {
     const text = readOr(path.join(dir, rel), '');
@@ -1790,11 +1801,12 @@ if (mode === 'check') {
   const other = installAt(TEAM_DIR).filter((f) => f.build !== build);
   if (other.length) {
     problems.push(`${here} mixes builds: its hook is build ${build}, but ${other.map((f) => `${f.rel} is ${f.build ? `build ${f.build}` : 'unstamped'}`).join(', ')}. `
-      + `Reinstall from one checkout: node install.mjs --claude-dir "${here}".`);
+      + `Reinstall from one checkout: node install.mjs ${HOST === 'claude' ? '--claude-dir' : `--host ${HOST} --${HOST}-dir`} "${here}".`);
   }
+  // A second install in Claude Code's personal or project folder, and that folder's trust, are Claude Code's own.
   const personal = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const project = path.join(root, '.claude');
-  for (const dir of [personal, project].filter((d) => canonical(d) !== canonical(TEAM_DIR))) {
+  for (const dir of HOST !== 'claude' ? [] : [personal, project].filter((d) => canonical(d) !== canonical(TEAM_DIR))) {
     const files = installAt(dir);
     if (!files.length) continue;
     const builds = [...new Set(files.map((f) => f.build ?? 'unstamped'))];
@@ -1805,7 +1817,7 @@ if (mode === 'check') {
         + `from one and its agents from the other. Remove one (node install.mjs --claude-dir "${fwdPath(dir)}" --uninstall), or install the same checkout into both.`);
     }
   }
-  if (canonical(project) === canonical(TEAM_DIR)) {
+  if (HOST === 'claude' && canonical(project) === canonical(TEAM_DIR)) {
     const t = trusted(root);
     if (t.ok === false) {
       problems.push(`the team is installed in ${here}, and Claude Code has not trusted ${fwdPath(root)} (${fwdPath(t.conf)}; a trusted folder above it does not count): `
@@ -1818,10 +1830,40 @@ if (mode === 'check') {
     const mine = buildOf(root);
     if (mine !== build) notes.push(`note: the installed team is build ${build}, not this checkout's (build ${mine}): run node install.mjs to run what is checked out.`);
   }
+  // 011 FR-015, FR-016: on another host, whether its hooks are in force, which rules are weaker there, and whether
+  // the host is newer than the version this build was checked on (contracts/hosts.md section 4).
+  const hostLines = [];
+  if (hostEdge) {
+    if (HOST === 'codex') {
+      const armedDir = path.join(stateDir, 'armed');
+      const fresh = (f) => {
+        const r = readState(path.join(armedDir, f));
+        const age = r && typeof r === 'object' && typeof r.at === 'string' ? Date.now() - Date.parse(r.at) : NaN;
+        return r?.build === build && age < 60_000 && age > -5_000;
+      };
+      let armed = false;
+      try { armed = fs.readdirSync(armedDir).some(fresh); } catch { /* no record */ }
+      if (!armed) {
+        problems.push("the team's hooks are not in force: Codex did not run them for this call, so no guardrail would hold. "
+          + 'Start codex, type /hooks and trust the speckit-agents entries: Codex runs no hook you have not trusted, and says nothing when it skips one. '
+          + 'If they are trusted, see that codex features list shows hooks as true. Then run this again.');
+      }
+    }
+    for (const g of hostEdge.GUARDRAILS ?? []) {
+      const cell = g[HOST];
+      if (cell && cell.status !== 'held') hostLines.push(`weaker: ${g.rule}: ${cell.status === 'weaker' ? '' : 'not held: '}${cell.reason}`);
+    }
+    const pinned = str(readState(path.join(TEAM_DIR, 'hooks', 'speckit-agents.install.json'))?.checkedOn);
+    const parts = (v) => /(\d+)\.(\d+)\.(\d+)/.exec(v ?? '')?.slice(1).map(Number);
+    let installed = null;
+    try { installed = /\d+\.\d+\.\d+/.exec(spawnSync(`${HOST === 'codex' ? 'codex' : 'agy'} --version`, { shell: true, encoding: 'utf8', timeout: 8000 }).stdout ?? '')?.[0] ?? null; } catch { /* not on PATH */ }
+    const [a, b] = [parts(installed), parts(pinned)];
+    if (a && b && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
+  }
   if (problems.length) projectSay(problems.map((p) => `speckit-team: check: ${p}`).join('\n'), 1);
   const shown = rest.length ? renderProject(rest[1]) : null;
   if (shown?.refused) projectRefuse(shown.refused);
-  projectSay([`speckit-team: check: ok, speckit-agents ${version} build ${build} in ${here}`, ...notes, ...(team ? repoState() : []),
+  projectSay([`speckit-team: check: ok, speckit-agents ${version} build ${build} in ${here}`, ...notes, ...hostLines, ...(team ? repoState() : []),
     ...(shown ? [shown.block] : [])].join('\n'), 0);
 }
 

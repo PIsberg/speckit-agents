@@ -203,3 +203,73 @@ test('011 T016 US3-1 US6-1: with no --host the installer writes what it wrote be
   assert.equal(install(['--host', 'codex'], { CODEX_HOME: home }).status, 0);
   assert.ok(fs.existsSync(path.join(home, 'agents', 'architect.toml')));
 });
+
+// ---- 011 T018, FR-015, FR-016, US2: hooks in force ---------------------------------------------------------
+// Codex runs no hook the user has not trusted and says nothing (pinned in test/e2e-codex.test.mjs). The first step of
+// both pipeline skills is a shell call of `check`; when the hooks are in force that call passes the team's
+// PreToolUse entry, which leaves an armed record, and `check` passes only with a fresh one of its own build.
+function codexTeam() {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = path.join(dir, 'hooks', 'speckit-team.mjs');
+  const r = repo();
+  const check = (env = {}) => spawnSync(process.execPath, [hook, '--host', 'codex', 'check'], { cwd: r.dir, encoding: 'utf8', env: { ...process.env, ...env } });
+  // The call as Codex hands it to the PreToolUse entry when the hooks are trusted and on.
+  const fire = (command = `node "${fwd(hook)}" --host codex check team`) => spawnSync(process.execPath, [hook, '--host', 'codex', 'role'],
+    { encoding: 'utf8', input: JSON.stringify({ cwd: r.dir, session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }) });
+  return { dir, hook, repo: r, check, fire, armed: path.join(r.dir, '.git', 'speckit-team', 'armed') };
+}
+test('011 T018 FR-015 US2-1 SC-005: on Codex, check stops the run unless the team\'s hook saw the check\'s own call just now', () => {
+  const t = codexTeam();
+  const cold = t.check();
+  assert.equal(cold.status, 1, cold.stdout);
+  assert.match(cold.stdout, /hooks are not in force/);
+  assert.match(cold.stdout, /\/hooks/, 'it names the step that trusts them');
+  assert.match(cold.stdout, /codex features list/, 'and the one that shows whether hooks are on');
+  // Another command passing the entry arms nothing.
+  t.fire('git status --short');
+  assert.equal(t.check().status, 1);
+  const fired = t.fire();
+  assert.equal(fired.status, 0, fired.stderr);
+  assert.equal(fired.stdout, '', 'the entry has no objection to the check itself');
+  const ok = t.check();
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.match(ok.stdout, /^speckit-team: check: ok, /);
+  // US2-2: a record of another build, as after an upgrade whose entries are not trusted yet, does not count.
+  const file = path.join(t.armed, fs.readdirSync(t.armed)[0]);
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...rec, build: '000000000000' }));
+  assert.equal(t.check().status, 1, 'another build');
+  // Nor one from an earlier call: only the check's own call counts.
+  fs.writeFileSync(file, JSON.stringify({ ...rec, at: new Date(Date.now() - 61_000).toISOString() }));
+  assert.equal(t.check().status, 1, 'older than a minute');
+  fs.writeFileSync(file, '{ not json');
+  assert.equal(t.check().status, 1, 'unreadable');
+});
+test('011 T018 FR-016 US2-5: on Codex, check names every rule that is weaker there and warns of a newer Codex; on Claude Code it prints neither', async () => {
+  const t = codexTeam();
+  t.fire();
+  const out = t.check().stdout;
+  const { GUARDRAILS } = await import(new URL('../hooks/speckit-hosts.mjs', import.meta.url).href);
+  const notHeld = GUARDRAILS.filter((g) => g.codex.status !== 'held');
+  const lines = out.split('\n').filter((l) => l.startsWith('weaker: '));
+  assert.equal(lines.length, notHeld.length, out);
+  for (const g of notHeld) assert.ok(lines.some((l) => l.includes(g.codex.reason)), `${g.rule}: ${g.codex.reason}`);
+  // A stand-in codex on PATH that reports a version above the one this build was checked on, then the same one.
+  const pinned = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).config.codex;
+  const bin = tmp('skih-bin-');
+  const standIn = (version) => { fs.writeFileSync(path.join(bin, 'codex.cmd'), `@echo codex-cli ${version}\r\n`); fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\necho codex-cli ${version}\n`, { mode: 0o755 }); };
+  const withPath = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, Path: `${bin}${path.delimiter}${process.env.PATH}` };
+  standIn('99.0.0');
+  t.fire();
+  assert.match(t.check(withPath).stdout, new RegExp(`^newer: codex 99\\.0\\.0 is newer than ${pinned.replaceAll('.', '\\.')}, the last version checked`, 'm'));
+  standIn(pinned);
+  t.fire();
+  assert.doesNotMatch(t.check(withPath).stdout, /^newer: /m);
+  // Claude Code: the same check, no host lines.
+  const claude = tmp('skih-claude-');
+  assert.equal(install(['--claude-dir', claude]).status, 0);
+  const plain = spawnSync(process.execPath, [path.join(claude, 'hooks', 'speckit-team.mjs'), 'check'], { cwd: t.repo.dir, encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: claude } });
+  assert.equal(plain.status, 0, plain.stdout);
+  assert.doesNotMatch(plain.stdout, /^(weaker|newer): /m);
+});
