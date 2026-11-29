@@ -1820,9 +1820,50 @@ test('#315: an FR of spec.md no test names yet does not send test-writer back, a
   assert.match(msg(out), /cited-ID check could not run/);
 });
 
+// ---- 011 T005, FR-008: a write call that names several files -----------------------------------------
+// Claude Code's write tools name one file. Another host's edit tool can change several in one call (Codex's
+// apply_patch), and the host edge passes them as tool_input.file_paths: every one is checked.
+const writeMany = (dir, args, files, extra = {}) => run(dir, args, {
+  hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_paths: files.map((f) => path.join(dir, f)), ...extra.tool_input }, ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== 'tool_input')),
+});
+const denyReason = (out) => out?.hookSpecificOutput?.permissionDecisionReason ?? '';
+test('011 T005 FR-008: scope rules check every path of one write call and name the one outside the lane', () => {
+  const { dir } = repo();
+  assert.equal(writeMany(dir, ['scope', 'tests'], ['test/a.test.js', 'test/b.test.js']), null, 'two test files are in the lane');
+  let out = writeMany(dir, ['scope', 'tests'], ['test/a.test.js', 'src/x.js', 'test/b.test.js']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(denyReason(out), /src\/x\.js/);
+  out = writeMany(dir, ['scope', 'no-tests'], ['src/a.js', 'test/t.test.js']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(denyReason(out), /test\/t\.test\.js/);
+  assert.equal(writeMany(dir, ['scope', 'no-tests'], ['src/a.js', 'src/b.js']), null);
+  out = writeMany(dir, ['scope', 'only', 'specs/'], [`${FEAT}/plan.md`, 'README.md']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(denyReason(out), /README\.md/);
+  out = writeMany(dir, ['scope', 'protected'], ['src/a.js', '.specify/memory/constitution.md']);
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(denyReason(out), /constitution\.md/);
+  // file_path beside file_paths: both are read.
+  out = writeMany(dir, ['scope', 'tests'], ['test/a.test.js'], { tool_input: { file_path: path.join(dir, 'src/x.js') } });
+  assert.ok(denied(out), JSON.stringify(out));
+  // The gate's scope half is the same check.
+  pass(dir);
+  out = writeMany(dir, ['gate', 'scope', 'tests'], ['test/a.test.js', 'src/x.js'], { agent_id: 'tw1', agent_type: 'test-writer' });
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(denyReason(out), /src\/x\.js/);
+});
+test('011 T005 FR-008: file_paths that is not a list of paths gets no decision and a message, never a silent pass', () => {
+  const { dir } = repo();
+  for (const bad of ['src/x.js', [1, 2], [path.join(dir, 'test/a.test.js'), null], { a: 1 }]) {
+    const out = run(dir, ['scope', 'tests'], { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_paths: bad } });
+    assert.ok(!decided(out), JSON.stringify(out));
+    assert.match(msg(out), /file_paths/, JSON.stringify(bad));
+  }
+});
+
 // --- 003 fast track: `scope protected` (T001; FR-007, FR-001, US3-1, US3-4, SC-003) ---
 const PROT = ['scope', 'protected'];
-const OWN = ['hooks/speckit-team.mjs', 'hooks/speckit-drift.mjs', 'agents/implementer.md', 'skills/speckit-team/SKILL.md', 'install.mjs', 'package.json'];
+const OWN = ['hooks/speckit-team.mjs', 'hooks/speckit-drift.mjs', 'hooks/speckit-hosts.mjs', 'agents/implementer.md', 'skills/speckit-team/SKILL.md', 'install.mjs', 'package.json'];
 const caseInsensitiveFs = (dir) => fs.existsSync(path.join(dir, '.GIT'));
 // Asserts a deny that names the repo-relative path and /speckit-team, and that disk is unchanged.
 function assertProtected(dir, rel) {
@@ -1841,7 +1882,7 @@ function assertProtected(dir, rel) {
 function ownRepo() {
   const r = repo();
   r.write('package.json', '{"name":"speckit-agents"}');
-  for (const f of OWN.slice(0, 5)) r.write(f, 'x\n');
+  for (const f of OWN.slice(0, -1)) r.write(f, 'x\n');
   return commitAll(r, 'own');
 }
 

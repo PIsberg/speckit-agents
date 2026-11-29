@@ -1,0 +1,249 @@
+# Implementation Plan: Codex and Antigravity as Hosts for the Team
+
+**Branch**: `011-codex-agy-hosts` | **Date**: 2026-11-29 | **Spec**: [spec.md](spec.md)
+
+**Input**: Feature specification from `specs/011-codex-agy-hosts/spec.md`
+
+## Summary
+
+The team installs for Claude Code only. This feature adds two hosts, Codex CLI and Antigravity CLI, with
+the same guardrails, by giving the hook one host edge: a host's payload is translated into the shape the
+hook already decides on, and the decision is translated back (FR-006). Nothing in a guardrail's logic
+forks by host. Delivery is a chain of three pull requests (spec, Scope): A, the constitution amendment and
+the edge with Claude Code unchanged; B, Codex; C, Antigravity.
+
+What the hosts are, measured or read, is in [research.md](research.md). The two facts that shape the
+design: Codex 0.166.0 sends payloads that are nearly Claude Code's but has one global `hooks.json` and no
+per-agent hooks, so a role's rules are picked by the `agent_type` in the payload (FR-007); Antigravity
+1.5.19 has per-agent hooks but no agent identity in the payload, reads an empty answer as a refusal, and
+fails closed on a crashed hook (FR-013, FR-017).
+
+## Technical Context
+
+**Language/Version**: JavaScript (ES modules), Node 22 or newer (constitution IV)
+
+**Primary Dependencies**: none beyond the Node standard library. No TOML parser: the installer writes
+Codex's agent files (it controls every byte) and never rewrites the user's `config.toml`
+
+**Storage**: hook state stays under `.git/speckit-team/` in the repository, on every host. New records and
+the per-host install record: [data-model.md](data-model.md)
+
+**Testing**: `npm test`. New: `test/hosts.test.mjs` (the edge, on recorded payloads),
+`test/install-hosts.test.mjs` (the installer per host), `test/e2e-codex.test.mjs` (the real Codex CLI
+against a fake Responses API, at no cost, FR-019). Antigravity has no fake API: its decisions are tested
+on recorded payloads and by a written live check (FR-020)
+
+**Target Platform**: Windows, macOS, Linux (constitution VII). On Windows both hosts run a role's shell
+commands in PowerShell, not Git Bash (research.md R9)
+
+**Project Type**: agent team: agents, skills, hook scripts, an installer
+
+**Performance Goals**: a Claude Code install and run start no added process and load no added file
+(US3). On Codex the always-on entries start one hook process per tool call in every session (D1): 46 ms
+on Windows for the hook's shortest path (`docs/measurements.md`, "The fast track's hook cost per tool
+call")
+
+**Constraints**: every existing test passes unchanged except those that count installed hosts or files
+(SC-003); skill and agent authoring limits (`test/skills.test.mjs`) hold for every host's rendering;
+versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
+
+**Scale/Scope**: 1 new hook module (`hooks/speckit-hosts.mjs`); changed: `hooks/speckit-team.mjs`,
+`install.mjs`, the three `skills/*/SKILL.md` and the nine `agents/*.md` (host blocks); 3 new test files,
+1 new reference doc (`docs/hosts.md`), CI's `test` job, the constitution
+
+### Design
+
+- **The host edge** (FR-006, FR-013). `hooks/speckit-hosts.mjs` exports `HOSTS` (one entry per host),
+  `fromHost(host, raw)` and `toHost(host, event, out)`. The installer writes the host into every hook
+  command as its first argument (`node "<hook>" --host codex role`); no flag means Claude Code, and the
+  module is then neither installed nor loaded, so US3 holds by construction. The hook reads the flag
+  before `mode`, passes stdin through `fromHost`, and `emit` (`hooks/speckit-team.mjs:197`) passes
+  every answer through `toHost`. A host that needs an explicit allow (Antigravity) gets it from one
+  `process.on('exit')` writer, so each of the hook's plain exits answers allow without being edited.
+  contracts/hosts.md section 3 gives both directions per host.
+- **A role's rules where hooks are global** (FR-007). `install.mjs: rolesManifest` reads each
+  `agents/<role>.md` frontmatter and writes `speckit-roles.json` beside the hook: per role, its `tools:`
+  line and its hook commands by event and matcher. The hook's new `role` mode finds the acting role in the
+  payload's `agent_type`, and runs that role's commands for the event: one command in the same process,
+  several as one child each in frontmatter order, the first refusal winning. A payload from an agent the
+  team does not know is left alone. Claude Code and Antigravity do not use `role`: their agents carry the
+  commands themselves.
+- **Tools outside a lane** (FR-009). In `role` mode a tool that is not in the role's `tools:` line, mapped
+  to the host's names (contracts/hosts.md section 2), is refused before any other rule. On Antigravity the
+  agent file's own `tools:` list holds it (read, R14: enforcement measured again by T028).
+- **Every route to a write** (FR-008). The scope rules take a list of paths: `writePaths(input)` returns
+  `file_path` or `notebook_path` and the new `file_paths`, which the Codex edge fills from a patch's
+  `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines. A patch reaches the hook
+  two ways: as the `apply_patch` tool (read, R2b) and as a shell command that starts with `apply_patch`
+  (measured, R2c); the edge reads both. A patch it cannot read is refused for a team role, never passed.
+  Other shell writes are judged as today where the shell is POSIX; under PowerShell see D2.
+- **Launches** (FR-010, FR-027). The edge turns Codex's `spawn_agent` (`agent_type`, `message`) and
+  Antigravity's `invoke_subagent` (`TypeName`, `Prompt`) into the `Agent` call the gate already reads, so
+  `Team:`, `Unbuilt:` and `Project:` lines work unchanged. A Codex launch of a team role with
+  `fork_context: true`, or with no `agent_type` (a full-history fork, R6), is refused.
+- **Typed commands** (FR-012, FR-027). Codex's `UserPromptSubmit` carries the user's text (measured, R1);
+  the edge turns a typed `$speckit-implement` or `$speckit-team ...` into the `UserPromptExpansion` the
+  gate and `typedRoles` read. Antigravity's `PreInvocation` could do the same, but it would be an
+  always-on entry: it is installed only if T028 measures that a failed prompt hook does not stop the turn
+  (D4, FR-017); otherwise the typed gate is `not held` there.
+- **Hooks in force** (FR-015, FR-016). On Codex, the first step of both pipeline skills is a shell call of
+  `check`, and that call passes the always-on `PreToolUse` entry when hooks are trusted and on: the entry
+  writes an armed record, and `check` exits 1 with the trust step when no fresh record of this build
+  exists. So the check proves the hooks fire rather than reading Codex's trust state. On Antigravity
+  `check` verifies the installed entries and agents against the install record, and the first launch's
+  record proves the launch entry fired (contracts/hosts.md section 4). `check` then prints the rules
+  weaker on this host from `GUARDRAILS` and warns when the host's version is newer than the pinned one.
+- **One table of what holds where** (FR-014, FR-018). `GUARDRAILS` in `hooks/speckit-hosts.mjs` lists
+  every guardrail with a status per host (`held`, `weaker`, `not held`), a reason and the test or live
+  check behind a held cell. `docs/hosts.md` shows it and the measured host behaviour; `test/hosts.test.mjs`
+  fails when the doc and the data disagree, when README's guardrail table has a row the data lacks, or when
+  a named test does not exist.
+- **One source per prompt** (FR-002, FR-005). Skill and agent sources gain host blocks: a line
+  `<!-- host: codex,antigravity -->` opens a block that only those hosts get, `<!-- host: claude -->` one
+  that only Claude Code gets, `<!-- /host -->` closes it. `install.mjs: renderFor(host, text)` applies
+  them and the tokens `{{HOOK}}`, `{{CMD}}` (the command prefix) and `{{HOST}}`. Claude Code's rendering
+  must equal today's text byte for byte, held by a test against the files `main` installs. Agent files for
+  the new hosts carry no `model`.
+- **Installer** (FR-001 to FR-004, FR-017). `--host claude|codex|antigravity`, default `claude`;
+  `--codex-dir` and `--antigravity-dir` for tests, as `--claude-dir`. One writer per host
+  (contracts/hosts.md section 1), one install record per host, so uninstalling one leaves the others.
+  Hook entries are merged into the host's hooks file by the entries' own text, the user's entries keeping
+  their bytes and order. On Antigravity the always-on group matches `invoke_subagent` only.
+- **Phase text and start context** (FR-025, FR-026). The `phase` command is host-neutral already; a role
+  on a new host runs it from its shell, and its prompt block for those hosts says to stop and report when
+  the command cannot run. Start context is the `start` mode's `additionalContext`: on Codex it
+  reaches the role's first request as a developer message (measured 2026-11-29, R5); Antigravity's
+  per-agent `SessionStart` answers with `injectSteps` (read, R12; T028).
+
+## Constitution Check
+
+*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+
+| Rule | Tasks | How |
+|---|---|---|
+| I. Test-First | every slice | test tasks precede each implementation task and are seen failing |
+| II. Guardrails Never Fail Silently: no throw on any input | T003, T010, T029 | the edge and `role` on empty, malformed and unknown payloads |
+| II. A wiring change is verified live | T022, T023, T026, T036 | Codex in CI against the fake API and by quickstart.md's hand check before merge; Antigravity by the written live check |
+| II. Quoted, absolute, forward-slash hook path | T001, T031 | amended: unquoted where a host mangles a quoted path, and then a path with a space is refused |
+| IV. Zero Runtime Dependencies | T017, T032 | no parser added; the installer writes TOML and JSON itself |
+| V. Versioned Public Contracts | T016, T017 | install record gains `host`; a record without it reads as `claude` |
+| VII. Every Supported Platform | T022, T023 | Codex e2e on Linux, macOS and Windows |
+| VIII. Docs in the Same Change | T008, T026, T035 | each pull request carries its host's docs |
+| Installation Constraints: idempotent, no overwrite without `--force`, validate first, exact uninstall | T016, T017, T031, T032 | per host |
+| Installation Constraints: cost nothing without `.specify/` | T001, T017 | amended for Codex's always-on entries (D1) |
+| Authoring Skills and Agents | T020, T021 | limits hold for each host's rendering |
+| III. Observers Never Block; VI. Local and Private by Default | none | no observer and no network call is added |
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/011-codex-agy-hosts/
+├── plan.md
+├── research.md          # what each host does, measured or read, and what is still to measure
+├── data-model.md        # new records and the per-host install record
+├── quickstart.md        # the checks a person runs by hand
+├── contracts/hosts.md   # installer, per-host files, the edge, check, the guardrail table
+└── tasks.md
+```
+
+### Source Code (repository root)
+
+```text
+hooks/speckit-team.mjs      # --host, role mode, writePaths, armed and running records, check
+hooks/speckit-hosts.mjs     # new: HOSTS, fromHost, toHost, patchPaths, GUARDRAILS
+install.mjs                 # --host, HOST_WRITERS, rolesManifest, renderFor, per-host record
+agents/*.md, skills/*/SKILL.md   # host blocks
+docs/hosts.md               # new: the guardrail table by host, measured behaviour, live checks
+test/hosts.test.mjs         # new
+test/install-hosts.test.mjs # new
+test/e2e-codex.test.mjs     # new
+test/fixtures/hosts/{codex,antigravity}/   # recorded payloads
+.github/workflows/ci.yml    # installs the pinned Codex CLI for the test job
+package.json                # config.codex, config.antigravity
+.specify/memory/constitution.md
+```
+
+**Structure Decision**: the repository's existing layout. One new hook module, installed beside the hook
+only for a host that needs it, as `hooks/speckit-drift.mjs` is loaded only at `APPROVED`.
+
+## Complexity Tracking
+
+| Violation | Why Needed | Simpler Alternative Rejected Because |
+|-----------|------------|-------------------------------------|
+| Constitution II's path rule and the "cost nothing" constraint are amended (T001) | Antigravity mangles a quoted path on Windows (R13); Codex has no per-agent hooks, so role rules need an entry on every tool call (D1) | Leaving the constitution as written would make both hosts unbuildable or the rules false; FR-022 requires the amendment before implementation |
+
+## Decisions
+
+### D1: On Codex, which tool calls start the hook?
+
+Answer (2026-11-29): A, as recommended
+
+Codex has one `hooks.json` for every session and no per-agent hooks (R3), so an entry that holds a role's
+rules also fires in the user's other Codex sessions.
+
+- **A (recommended): every tool call (`matcher: ".*"`)**
+  - One hook process per tool call in every Codex session on the machine, 46 ms on Windows for the
+    shortest path; outside a repository with `.specify/`, and for an agent the team does not know, it
+    exits with no output.
+  - FR-009 holds: a role's call to a third-party tool server is seen and refused.
+  - The constitution's "cost nothing without `.specify/`" allowance is widened for Codex in T001.
+- **B: shell, patch and agent tools only**
+  - No process for other tools. A role's call to a third-party tool server is not seen.
+  - Spec: FR-009: "- **FR-009**: On a host with no per-agent tool list, a role MUST be refused any tool outside its lane's allowed tools, including third-party tool servers." becomes "- **FR-009**: On a host with no per-agent tool list, a role MUST be refused any shell, edit or launch tool outside its lane's allowed tools; a third-party tool server's tools are listed as not held in FR-014's table."
+  - T014, T015 and T022 lose the tool-server case; `GUARDRAILS` lists it as not held on Codex.
+
+### D2: A role's shell writes under PowerShell (both hosts on Windows)
+
+Answer (2026-11-29): A, as recommended
+
+The hook's shell judge reads POSIX syntax (redirections, `cp`, `sed -i`, `node -e` and the rest). On
+Windows both hosts run a role's commands in PowerShell (R9), where `New-Item`, `Set-Content` and
+`Out-File` write files the judge does not recognise.
+
+- **A (recommended): list it as weaker, and hold it at the role's stop**
+  - The lane check at a role's stop reads the role's whole diff, whatever wrote it, and sends the role
+    back; that holds on every host and shell. Before the command runs, only what the judge can read is
+    refused: a redirection, and the word-matched git and forge commands.
+  - `GUARDRAILS` marks "a shell write outside the lane is refused before it runs" as weaker on Windows for
+    both hosts, and the run's first step says so (FR-016). A follow-up issue asks for a PowerShell judge
+    (T037).
+  - Applied to the spec on 2026-11-29 after the audit found FR-008 said otherwise: FR-008 and US1-2 state
+    the exception.
+- **B: build a PowerShell judge in this feature**
+  - About 6 more tasks in the Codex pull request: the write cmdlets and their aliases, path arguments,
+    pipelines into `Out-File`, and a refusal for what cannot be resolved, each with cases in
+    `test/hook.test.mjs`.
+- **C: refuse shell commands the judge cannot read as read-only, for lane-restricted roles on PowerShell**
+  - test-writer and implementer could then run only an allowlist (`npm test`, `node --test`, `git diff`),
+    and a project whose tests need another command would stop. No added parser.
+
+### D3: Measuring Antigravity 1.5.19 before its pull request relies on the table
+
+Answer (2026-11-29): A, as recommended
+
+The Antigravity column was measured on 1.4.12 with 3 prompts; 1.5.19 is installed now, and it has no
+fake API, so each probe is a real prompt on the owner's Antigravity login (spec, Session 2026-11-29).
+
+- **A (recommended): one probe session of about 10 small prompts at the start of pull request C (T028)**
+  - Covers the rows the design depends on: per-agent `hooks:` in a global agent file, the `tools:` list's
+    enforcement, an explicit `deny`, `overwrite`, a refused stop, `injectSteps` at a role's start, the
+    quoted path on Windows, and `node` in a role's shell. Each recorded payload becomes a fixture.
+  - Cost: about 10 short turns on a small model; not estimated in dollars, since the plan's price per
+    turn is not known here.
+- **B: build from the 1.4.12 measurements and the 1.5.19 docs, and measure only in the live check (T036)**
+  - No prompts before the build. A row that changed between the releases is found at the end, and its
+    slice is redone.
+
+### D4: On Antigravity, may the typed implement gate have an always-on prompt entry?
+
+Answer (2026-11-29): decided by measurement, the owner's ruling on audit finding H2
+
+FR-012 asks that a typed implement command be refused before the audit passed; on Antigravity that needs
+an always-on `PreInvocation` entry, and FR-017 limits always-on entries to launching team roles because a
+failed hook blocks there (R13).
+
+- T028 measures what a failed `PreInvocation` hook does on the installed release. If the turn goes on,
+  the entry is installed and FR-012 holds; if the turn stops, no entry, and `GUARDRAILS` lists the typed
+  gate as not held on Antigravity. FR-012 and FR-017 were reworded to say so.

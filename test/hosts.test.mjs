@@ -1,0 +1,207 @@
+// Run: npm test (or node tools/test.mjs test/hosts.test.mjs)
+// Feature 011: the host edge. The hook decides on Claude Code's payloads; a `--host <name>` ahead of the
+// mode says which assistant sent the payload and reads the answer, and hooks/speckit-hosts.mjs translates
+// both ways. With no `--host`, or `--host claude`, nothing may change and that module is not read.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HOOK, repo } from './hook-helpers.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const HOSTS_FILE = path.join(ROOT, 'hooks', 'speckit-hosts.mjs');
+const hosts = () => import(pathToFileURL(HOSTS_FILE).href);
+
+// The hook as a child, raw text in, raw text out: an answer for another host is not always JSON the helpers parse.
+function raw(dir, args, text, hook = HOOK) {
+  const r = spawnSync(process.execPath, [hook, ...args], { input: text, encoding: 'utf8', cwd: dir });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+const payload = (dir, p) => JSON.stringify({ cwd: dir, ...p });
+const writeOf = (dir, rel) => ({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(dir, rel) }, agent_id: 'a1', agent_type: 'test-writer' });
+
+// Every mode a hook entry names, as test/hook.test.mjs lists them for its own robustness cases.
+const MODES = [['scope', 'no-tests'], ['scope', 'tests'], ['scope', 'protected'], ['scope', 'only', 'specs/'], ['scope', 'none'], ['scope', 'load'],
+  ['gate'], ['gate', 'retries'], ['gate', 'scope', 'tests'], ['verdict'], ['result'], ['ends', '--record', 'APPROVED', 'REJECTED'], ['ends', 'RED', 'BLOCKED'],
+  ['lane', 'no-tests'], ['lane', 'tests'], ['lane', 'only', 'specs/'], ['lane', 'load'], ['lane', 'none'], ['start'], ['patch'], ['relay']];
+
+// 011 T002, US3-2, SC-003: Claude Code's path is byte for byte what it was. Two fresh repos per mode get the same
+// payloads in the same order, one through the plain command and one through `--host claude`; the answers match once
+// each repo's own folder name is taken out. Run from a copy of hooks/ that has no speckit-hosts.mjs, so a hook
+// that read the module for Claude Code would fail here.
+test('011 T002 US3-2: no host flag and --host claude answer alike in every mode, without the hosts module', () => {
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'skhosts-'));
+  fs.mkdirSync(path.join(copy, 'hooks'));
+  for (const f of ['speckit-team.mjs', 'speckit-drift.mjs']) fs.copyFileSync(path.join(ROOT, 'hooks', f), path.join(copy, 'hooks', f));
+  const hook = path.join(copy, 'hooks', 'speckit-team.mjs');
+  const inputs = (dir) => [
+    payload(dir, writeOf(dir, 'src/main/App.java')),
+    payload(dir, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo x > src/main/New.java' }, agent_id: 'a1', agent_type: 'implementer' }),
+    payload(dir, { hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'spec-auditor', last_assistant_message: 'Checked.\n\nVERDICT: PASS' }),
+    payload(dir, { hook_event_name: 'SubagentStart', agent_id: 'a2', agent_type: 'architect' }),
+    payload(dir, { hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'architect', prompt: 'go' }, session_id: 's1' }),
+    '', 'not json', payload(dir, { hook_event_name: 'NoSuchEvent' }),
+  ];
+  const norm = (dir, s) => s.split(dir).join('<repo>').split(dir.replace(/\\/g, '/')).join('<repo>').split(JSON.stringify(dir).slice(1, -1)).join('<repo>');
+  for (const mode of MODES) {
+    const a = repo(); const b = repo();
+    const ia = inputs(a.dir); const ib = inputs(b.dir);
+    for (let i = 0; i < ia.length; i++) {
+      const plain = raw(a.dir, mode, ia[i], hook);
+      const flagged = raw(b.dir, ['--host', 'claude', ...mode], ib[i], hook);
+      assert.equal(flagged.status, plain.status, `${mode.join(' ')} input ${i}: exit`);
+      assert.equal(norm(b.dir, flagged.stdout), norm(a.dir, plain.stdout), `${mode.join(' ')} input ${i}: stdout`);
+      assert.equal(plain.stderr, '', `${mode.join(' ')} input ${i}: the plain command wrote to stderr`);
+      assert.equal(flagged.stderr, '', `${mode.join(' ')} input ${i}: --host claude wrote to stderr`);
+    }
+  }
+});
+
+// 011 T003, FR-006, contracts/hosts.md section 3: what the hook emits, as each host reads it.
+test('011 T003 FR-006: toHost gives Claude Code and Codex the hook\'s JSON, and Antigravity its own decisions', async () => {
+  const { toHost, HOSTS } = await hosts();
+  assert.deepEqual(Object.keys(HOSTS).sort(), ['antigravity', 'claude', 'codex']);
+  const deny = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'not your lane' } };
+  const rewrite = { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { command: 'export X=1\nls' } } };
+  const stop = { decision: 'block', reason: 'end with RED' };
+  const start = { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: 'Project: demo' } };
+  // No objection: nothing for the two hosts that read silence as allow.
+  for (const h of ['claude', 'codex']) {
+    assert.equal(toHost(h, 'PreToolUse', null), '');
+    assert.deepEqual(JSON.parse(toHost(h, 'PreToolUse', deny)), deny);
+    assert.deepEqual(JSON.parse(toHost(h, 'SubagentStop', stop)), stop);
+    assert.deepEqual(JSON.parse(toHost(h, 'SubagentStart', start)), start);
+    assert.deepEqual(JSON.parse(toHost(h, 'PreToolUse', { systemMessage: 'note' })), { systemMessage: 'note' });
+  }
+  assert.deepEqual(JSON.parse(toHost('claude', 'PreToolUse', rewrite)), rewrite);
+  // Codex ignores a rewritten command (research.md R5): an answer that only rewrites says nothing there.
+  assert.equal(toHost('codex', 'PreToolUse', rewrite), '');
+  assert.deepEqual(JSON.parse(toHost('codex', 'PreToolUse', { ...rewrite, systemMessage: 'note' })), { systemMessage: 'note' });
+  // Antigravity: an explicit answer on every path.
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', null)), { decision: 'allow' });
+  assert.deepEqual(JSON.parse(toHost('antigravity', undefined, null)), { decision: 'allow' }, 'an event that cannot be read may be a tool call');
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'PostToolUse', null)), {});
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', deny)), { decision: 'deny', reason: 'not your lane' });
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', { ...deny, systemMessage: 'note' })), { decision: 'deny', reason: 'not your lane\nnote' });
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', rewrite)), { decision: 'allow', overwrite: { command: 'export X=1\nls' } });
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', { systemMessage: 'note' })), { decision: 'allow', reason: 'note' });
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'SubagentStop', stop)), { decision: 'continue', reason: 'end with RED' });
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'Stop', null)), {});
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'SubagentStart', start)), { injectSteps: [{ systemMessage: { systemMessage: 'Project: demo' } }] });
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'SubagentStart', null)), {});
+});
+
+// 011 T003, FR-013: a host that reads an empty answer as a refusal gets an explicit allow on every path the hook
+// has no objection on, the unusable inputs among them, and a refusal in its own words.
+test('011 T003 FR-013: through the hook, --host antigravity answers allow explicitly and refuses in its own form', () => {
+  const { dir } = repo();
+  const allow = (r, what) => { assert.equal(r.status, 0, `${what}: ${r.stderr}`); assert.equal(JSON.parse(r.stdout).decision, 'allow', `${what}: ${r.stdout}`); };
+  for (const mode of [['scope', 'tests'], ['scope', 'no-tests'], ['gate'], ['patch'], ['scope', 'none']]) {
+    const args = ['--host', 'antigravity', ...mode];
+    allow(raw(dir, args, ''), `${mode.join(' ')} on empty input`);
+    allow(raw(dir, args, 'not json'), `${mode.join(' ')} on malformed input`);
+    allow(raw(dir, args, '[]'), `${mode.join(' ')} on an array`);
+    const unknown = raw(dir, args, payload(dir, { hook_event_name: 'NoSuchEvent' }));
+    assert.equal(unknown.status, 0, unknown.stderr);
+    assert.doesNotThrow(() => JSON.parse(unknown.stdout), `${mode.join(' ')} on an unknown event answers JSON: ${unknown.stdout}`);
+    assert.notEqual(JSON.parse(unknown.stdout).decision, 'deny');
+  }
+  allow(raw(dir, ['--host', 'antigravity', 'scope', 'tests'], payload(dir, writeOf(dir, 'test/app.test.js'))), 'a write inside the lane');
+  const refused = raw(dir, ['--host', 'antigravity', 'scope', 'tests'], payload(dir, writeOf(dir, 'src/main/App.java')));
+  const out = JSON.parse(refused.stdout);
+  assert.equal(out.decision, 'deny', refused.stdout);
+  const claude = JSON.parse(raw(dir, ['scope', 'tests'], payload(dir, writeOf(dir, 'src/main/App.java'))).stdout);
+  assert.equal(out.reason, claude.hookSpecificOutput.permissionDecisionReason, 'the same reason as on Claude Code');
+  assert.equal(out.hookSpecificOutput, undefined);
+});
+
+test('011 T003 FR-006: through the hook, --host codex answers as Claude Code does', () => {
+  const { dir } = repo();
+  for (const mode of [['scope', 'tests'], ['gate'], ['patch'], ['verdict']]) {
+    for (const text of ['', 'not json', payload(dir, { hook_event_name: 'NoSuchEvent' }), payload(dir, writeOf(dir, 'src/main/App.java')), payload(dir, writeOf(dir, 'test/app.test.js'))]) {
+      const plain = raw(dir, mode, text);
+      const codex = raw(dir, ['--host', 'codex', ...mode], text);
+      assert.equal(codex.status, plain.status);
+      assert.equal(codex.stdout, plain.stdout, `${mode.join(' ')}: ${text.slice(0, 60)}`);
+    }
+  }
+});
+
+// 011 T003, constitution II: a host the hook does not know is a wiring fault, said once, never a throw.
+test('011 T003: an unknown host name gets one message and no decision, and a missing hosts module the same', () => {
+  const { dir } = repo();
+  const r = raw(dir, ['--host', 'nosuch', 'scope', 'tests'], payload(dir, writeOf(dir, 'src/main/App.java')));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  const out = JSON.parse(r.stdout);
+  assert.match(out.systemMessage, /speckit-team: unknown host "nosuch"/);
+  assert.equal(out.hookSpecificOutput, undefined);
+  const cli = raw(dir, ['--host', 'nosuch', 'check'], '');
+  assert.equal(cli.status, 1);
+  assert.match(cli.stdout, /unknown host "nosuch"/);
+  // The module gone from beside the hook: the same, naming the reinstall.
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'skhosts-'));
+  fs.mkdirSync(path.join(copy, 'hooks'));
+  fs.copyFileSync(HOOK, path.join(copy, 'hooks', 'speckit-team.mjs'));
+  const gone = raw(dir, ['--host', 'codex', 'scope', 'tests'], payload(dir, writeOf(dir, 'src/main/App.java')), path.join(copy, 'hooks', 'speckit-team.mjs'));
+  assert.equal(gone.status, 0, gone.stderr);
+  assert.match(JSON.parse(gone.stdout).systemMessage, /speckit-hosts\.mjs.*reinstall/i);
+});
+
+// ---- 011 T007, FR-014, FR-018, SC-001: what holds on which host ----------------------------------------
+const unescapedCells = (line) => { const out = []; let cur = ''; for (let i = 1; i < line.length; i++) { if (line[i] === '\\' && line[i + 1] === '|') { cur += '\\|'; i++; } else if (line[i] === '|') { out.push(cur.trim()); cur = ''; } else cur += line[i]; } return out; };
+const tableAfter = (text, heading) => {
+  const at = text.indexOf(`\n${heading}\n`);
+  assert.ok(at >= 0, `${heading} is in the document`);
+  const lines = []; let on = false;
+  for (const l of text.slice(at + heading.length + 2).split(/\r?\n/)) { if (l.startsWith('|')) { on = true; lines.push(l); } else if (on) break; else if (/^#{1,6} /.test(l)) break; }
+  return lines;
+};
+// A test a cell names: "<file>: <title>" must be a test( of that file with exactly that title.
+function assertTestExists(evidence, where) {
+  const m = /^(test\/[\w.-]+\.test\.mjs): (.+)$/.exec(evidence);
+  assert.ok(m, `${where}: evidence is "<test file>: <test name>" or "live: <heading>", got ${evidence}`);
+  const src = fs.readFileSync(path.join(ROOT, m[1]), 'utf8');
+  const titles = [...src.matchAll(/^test\((['"`])((?:\\.|(?!\1).)*)\1/gm)].map((x) => x[2].replace(/\\(['"`\\])/g, '$1'));
+  assert.ok(titles.includes(m[2]), `${where}: ${m[1]} has no test named "${m[2]}"`);
+}
+test('011 T007 FR-014 SC-001: GUARDRAILS has one entry per row of README\'s guardrail table, each host held with evidence or not with a reason', async () => {
+  const { GUARDRAILS } = await hosts();
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const rows = tableAfter(readme, '### Guardrails').slice(2).map((l) => unescapedCells(l)[0]);
+  assert.ok(rows.length >= 30, `README's guardrail table was read: ${rows.length} rows`);
+  assert.deepEqual(GUARDRAILS.map((g) => g.rule), rows, 'the same rows in the same order');
+  const docs = fs.readFileSync(path.join(ROOT, 'docs', 'hosts.md'), 'utf8');
+  for (const g of GUARDRAILS) {
+    for (const host of ['claude', 'codex', 'antigravity']) {
+      const c = g[host];
+      const where = `${g.rule} on ${host}`;
+      assert.ok(c && ['held', 'weaker', 'not held'].includes(c.status), `${where}: a status`);
+      if (c.status === 'held') {
+        assert.ok(typeof c.evidence === 'string' && c.evidence, `${where}: held needs evidence`);
+        if (c.evidence.startsWith('live: ')) assert.ok(docs.includes(`\n## ${c.evidence.slice(6)}\n`) || docs.includes(`\n### ${c.evidence.slice(6)}\n`), `${where}: docs/hosts.md has the heading "${c.evidence.slice(6)}"`);
+        else assertTestExists(c.evidence, where);
+      } else {
+        assert.ok(typeof c.reason === 'string' && c.reason.length > 10, `${where}: ${c.status} needs a reason`);
+      }
+    }
+    assert.equal(g.claude.status, 'held', `${g.rule}: Claude Code is the reference host`);
+  }
+});
+test('011 T007 FR-014 FR-018: docs/hosts.md shows the table the data renders, and each measured row names its test or live check', async () => {
+  const { renderGuardrails } = await hosts();
+  const docs = fs.readFileSync(path.join(ROOT, 'docs', 'hosts.md'), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(tableAfter(docs, '## Guardrails by host').join('\n'), renderGuardrails(), 'docs/hosts.md, "Guardrails by host", equals renderGuardrails()');
+  // A cell's text can hold a pipe or a backslash; neither may end the cell early (CodeQL js/incomplete-sanitization).
+  for (const row of renderGuardrails().split('\n').slice(2)) assert.equal(unescapedCells(row).length, 4, row);
+  const measured = tableAfter(docs, '## Measured behaviour').slice(2).map(unescapedCells);
+  assert.ok(measured.length >= 3, 'the measured rows the code depends on are listed');
+  for (const cells of measured) {
+    const heldBy = cells.at(-1).replace(/\\\|/g, '|');
+    if (heldBy.startsWith('live: ')) assert.ok(docs.includes(`\n## ${heldBy.slice(6)}\n`) || docs.includes(`\n### ${heldBy.slice(6)}\n`), `a heading "${heldBy.slice(6)}"`);
+    else assertTestExists(heldBy, `measured row "${cells[1]}"`);
+  }
+});

@@ -1191,6 +1191,10 @@ there takes 68 ms. Both were 14 to 15 ms slower with two git processes before (3
 alternating old and new, 2026-10-11). A `start` call takes 48 ms outside a Spec Kit repo, 73 ms inside
 without a project record, and 74 ms with one (mean of 20 runs each, p90 51 ms, 76 ms and 77 ms, 2026-10-15).
 
+Each row holds on Claude Code. Which hold on another assistant is in [docs/hosts.md](docs/hosts.md): none
+yet, since feature 011's installs for Codex and Antigravity are not built. A row added here needs an entry
+in `GUARDRAILS` ([`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs)), or `test/hosts.test.mjs` fails.
+
 | Mode | Wired to | What it stops |
 |---|---|---|
 | `scope only <prefixes>` | product-owner, architect: PreToolUse `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash` | writing outside their prefixes, with a write tool or a Bash command that names the file ([What a scope rule reads in a Bash command](#what-a-scope-rule-reads-in-a-bash-command)) |
@@ -1832,12 +1836,13 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 857 tests:
+`npm test` runs 868 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 321 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch` |
-| [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 85 | the same for the fast track's `patch` mode |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 323 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch` |
+| [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 87 | the same for the fast track's `patch` mode |
+| [`test/hosts.test.mjs`](test/hosts.test.mjs) | 7 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 17 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)) |
 | [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 169 tests under `claude plugin test` |
@@ -2777,6 +2782,7 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 |---|---|
 | [`agents/`](agents/) | the nine subagent definitions; the installer replaces `{{HOOK}}` in them with the installed hook's absolute path |
 | [`hooks/speckit-team.mjs`](hooks/speckit-team.mjs) | every guardrail, in one script with the hook modes `scope`, `gate`, `verdict`, `result`, `ends`, `start`, `lane` and `patch`, and `project`, which the skills run from Bash |
+| [`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs) | the host edge of feature 011: another assistant's hook payloads and answers translated to and from the form the hook decides on, and `GUARDRAILS`, what holds on which host ([docs/hosts.md](docs/hosts.md)). Read only when a hook command starts with `--host`; not installed for Claude Code |
 | [`skills/`](skills/) | the `/speckit-team` pipeline skill, the `/speckit-patch` fast-track skill and the advisory `/speckit-triage` skill, each in `<name>/SKILL.md` |
 | [`install.mjs`](install.mjs) | the installer; [`setup.sh`](setup.sh) and [`setup.ps1`](setup.ps1) only check for Node 22 or newer and call it |
 | [`mods/speckit-board/`](mods/speckit-board/) | the experimental [board mod](#board-mod-experimental) and its own tests |
@@ -2790,6 +2796,7 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | [`test/`](test/) | the `node:test` suites ([Test suite](#test-suite)) |
 | [`docs/media/`](docs/media/) | this README's GIFs, screenshot and diagram, the vhs tapes, `record.mjs` and the demo feature |
 | [`docs/measurements.md`](docs/measurements.md), [`docs/live-results.md`](docs/live-results.md) | the record behind this README: what runs cost and what each finding changed; what was seen in a real session, by date |
+| [`docs/hosts.md`](docs/hosts.md) | which assistants the team installs for, the guardrail table by host, and what was measured about each host |
 | [`docs/spec-kit-and-speckit-agents.html`](docs/spec-kit-and-speckit-agents.html) | the presentation on Spec Kit and this team, one self-contained HTML file ([Publications](#publications)) |
 | [`.specify/`](.specify/), [`specs/`](specs/) | this repo's own Spec Kit setup: its [constitution](.specify/memory/constitution.md) and features 001 to 009 |
 | [`.claude/settings.json`](.claude/settings.json) | turns fork subagents off for sessions in this repo, so the team's agents run in the foreground ([Foreground launches](#foreground-launches)) |
