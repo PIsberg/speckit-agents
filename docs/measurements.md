@@ -619,6 +619,22 @@ repo, 2 rounds of 30, old and new interleaved:
 | A write (two processes before, one after) | 216 to 218 ms | 144 ms |
 | Any other call | 155 to 157 ms | 144 ms |
 
+The skip has one condition, checked 2026-11-29 on Claude Code 2.1.332 against the e2e fake API at $0
+([#449](https://github.com/PIsberg/speckit-agents/issues/449)): a read's hook must not measure a tree that a
+Bash call of the same message is still changing. With one hook start and end logged per call, `patcher` sent
+60 messages of one Bash command and one `Read`.
+
+| Claude Code ran the command | Commands | Which |
+|---|--:|---|
+| beside the read (hooks started 0 to 11 ms apart) | 12 | `git status --short`, `git grep`, `git log`, `git diff --stat`, `git stash list`, `ls -la`, `cd specs && ls`, `head`, `wc`, `grep -rn`, `find -name -newer`, `sort <file>`: none writes |
+| alone (the read's hook started 217 to 2,565 ms after the command's) | 48 | all 43 that write, among them `>`, `>>`, `2>`, `>|`, a heredoc, `tee`, `touch`, `cp`, `sed -i`, `sed "w f"`, `awk` printing to a file, `find -delete`, `-exec rm`, `-fprint` and `-fls`, `sort -o`, `uniq in out`, `dd of=`, `git diff --output=`, `git add -A`, `git branch`, `git tag`, `git config`, `xargs touch`, `$(touch f)` and backticks, `ls && touch f`; `mktemp`; and 5 that do not (`node -e "1"`, `git -C . status`, `echo $(cat f)`, `awk "{print}"`, `sed "s/a/b/"`) |
+
+So a Bash call runs beside a read only when Claude Code judges its command read-only, and of the 60 it
+misjudged none that writes; it was strict on 5 that do not. In that parallel case the read's hook did write the
+mark after the command's hook removed it, which is harmless for a command that changes nothing. A writing
+command Claude Code misjudged would be measured at the next call that is not a read, or by the end check.
+`test/e2e.test.mjs` pins one writing command in both orders. One release, 60 commands: a count, not a proof.
+
 ## Roles as skills against roles as agents
 
 The same fixture request built twice on 2026-10-25 with real models (plan D4, FR-014): once with the

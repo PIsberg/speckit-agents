@@ -4163,6 +4163,10 @@ if (mode === 'patch') {
   // #444: a read-only tool right after a read-only tool that passed every check changes nothing the checks
   // measure, so it skips them (about 60 ms of git on Windows). Any other call removes the mark first, so what a
   // Bash or write call changed is measured at the next call; the end check always measures.
+  // #449: that holds while a call that writes runs alone in its message. Claude Code runs a Bash call beside
+  // reads only when it judges the command read-only, and then a read's hook can write the mark after the
+  // command's hook removed it. A writing command it misjudged would be measured at the next call that is not a
+  // read, or at the end. Pinned in test/e2e.test.mjs; the commands tried are in docs/measurements.md.
   const readOnly = !isEnd && ['Read', 'Grep', 'Glob', 'LS'].includes(input.tool_name);
   const cleanFile = path.join(stateDir, 'patch-clean', path.basename(f));
   if (readOnly && fs.existsSync(cleanFile) && fs.existsSync(f)) letThrough();
