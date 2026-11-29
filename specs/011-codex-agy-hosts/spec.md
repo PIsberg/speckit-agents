@@ -24,6 +24,8 @@
 - Q2: What is Antigravity's support called while CI cannot run it live? → A: experimental, until FR-021's real-model run is recorded (FR-020).
 - Q: How is the work run? → A: as answered on 2026-11-03, confirmed: in the main session, without launching subagents.
 - Q: What changed on main between 2026-11-03 and 2026-11-29 that this spec has to follow? → A: a ninth agent, load-tester, with `--load-test`; the team presets `--team build` and `--team lite`; `--team hybrid`; `install.mjs --models`; the hook's `phase` command, from which product-owner, architect and spec-auditor take Spec Kit's phase text; what the hook hands a starting role (the project block, the repository's commands, its assigned tasks, the previous role's report); a second hook script for the drift check; 856 tests where there were 554. FR-025 to FR-027, the Scope lists and the counts below follow from these. FR numbers are labels: the three new ones sit under "Holding the rules" out of order so that no existing number moves.
+- Q: The plan's decision D2 holds a PowerShell shell write only at the role's stop, and FR-008 said the scope rules see every route. Which stands? → A: D2, as answered; FR-008 and US1-2 now state the exception (constitution VII), and FR-008 names a route measured on 2026-11-29: a patch sent through Codex's shell tool reaches the hook as a shell command.
+- Q: On Antigravity FR-012 needs an always-on prompt hook, which FR-017 forbids. Which gives way? → A: decided by measurement: the entry is installed only if a failed prompt hook does not stop the turn; otherwise the typed implement command is listed as not held there. FR-012 and FR-017 say so.
 - Q: Are the measured host versions still the installed ones? → A: Codex CLI is still 0.166.0. Antigravity is 1.5.19, so its column below describes 1.4.12 and is measured again before the plan relies on a row (FR-018); the cost of those prompts is confirmed with the owner first.
 
 ## Measured Host Behaviour
@@ -65,7 +67,7 @@ A developer who uses Codex installs the team for Codex, opens a repository set u
 **Acceptance Scenarios**:
 
 1. **Given** a clean machine with Codex, **When** the user installs with the Codex host selected, **Then** the nine agents, the skills and the hook scripts are in Codex's own locations and the user's existing Codex hooks and settings are unchanged.
-2. **Given** the test-writer role is active, **When** it tries to change a production file by any write route, **Then** the action is refused with the same reason as on Claude Code.
+2. **Given** the test-writer role is active, **When** it tries to change a production file by any write route, **Then** the action is refused with the same reason as on Claude Code, or, for a shell write the check cannot read, the role is sent back at its stop (FR-008).
 3. **Given** the implementer role, **When** the audit has not passed, **Then** every tool call is refused until it has, and reporting back is not blocked.
 4. **Given** spec-auditor ends with `VERDICT: PASS`, **When** its stop is processed, **Then** the verdict is recorded with the same fingerprint rule as on Claude Code, and a later change to the spec invalidates it.
 5. **Given** a read-only role, **When** it tries any tool that can write, including a third-party tool server, **Then** the call is refused.
@@ -185,11 +187,11 @@ A user installs for one host, then a second, then removes one. Each uninstall re
 
 - **FR-006**: Every guardrail in README.md's guardrail table MUST have one decision logic shared across hosts, with each host's payloads and answers translated at the edge, so a rule changed once changes everywhere.
 - **FR-007**: On a host with no per-agent hooks, the hook MUST apply each role's rules by the acting agent's identity in the payload, and those rules MUST come from the same source as the role's Claude Code frontmatter.
-- **FR-008**: The scope rules MUST see every route to a write on each host, including an edit tool call that changes several files, whose paths MUST all be checked.
+- **FR-008**: The scope rules MUST see every route to a write on each host, including an edit tool call that changes several files and a patch sent through the shell tool, whose paths MUST all be checked. Where a role's shell is PowerShell (both new hosts on Windows), a shell write that the check before the command cannot read MUST be caught by the lane check at the role's stop, and FR-014's table MUST list the earlier check as weaker there.
 - **FR-009**: On a host with no per-agent tool list, a role MUST be refused any tool outside its lane's allowed tools, including third-party tool servers.
 - **FR-010**: The main session's launch of a role MUST be refused on a host where the launch can hand over the parent's conversation, if it asks for that.
 - **FR-011**: The audit gate, the retry limit, the lane checks at a role's stop, the report checks and the drift check at `APPROVED` MUST hold on both new hosts, or be listed under FR-014 with the reason.
-- **FR-012**: A user typing the implement command in the main session before the audit passed MUST be refused on both new hosts, unless the user asked for the no-agents mode.
+- **FR-012**: A user typing the implement command in the main session before the audit passed MUST be refused on both new hosts, unless the user asked for the no-agents mode. On Antigravity this holds only when a failed prompt hook is measured not to stop the turn (FR-017); otherwise FR-014's table lists it as not held.
 - **FR-013**: The hook's answer MUST be valid for the host on every path, including no objection, empty input, malformed input and an internal error, so a host that reads empty output as a refusal never refuses an ordinary call and a host that reads a crash as approval is covered by FR-015.
 - **FR-025**: A role that takes its Spec Kit phase text from the hook's `phase` command on Claude Code (product-owner, architect, spec-auditor) MUST get the same text on each new host. Where the role's shell cannot run the command, the run MUST stop with the reason, so an audit never runs without Spec Kit's detection passes unnoticed. *(added 2026-11-29)*
 - **FR-026**: What the hook hands a starting role on Claude Code (the project block, the repository's commands, its assigned tasks, the previous role's report) MUST reach the role on each new host by a route measured there, or be listed item by item in FR-014's table as not held; the role then reads the files itself. *(added 2026-11-29)*
@@ -200,7 +202,7 @@ A user installs for one host, then a second, then removes one. Each uninstall re
 - **FR-014**: The docs MUST include a table of every guardrail against every host, each cell one of held, weaker with the reason, or not held with the reason, and each held cell MUST name the test or live check behind it. A test MUST fail if the table and the installed guardrails disagree.
 - **FR-015**: The first step of `/speckit-team` and `/speckit-patch` MUST stop the run if the hooks of the current host are not in force: untrusted, trusted for an older version, switched off, or not installed.
 - **FR-016**: That first step MUST tell the user which rules are weaker on this host before any work is done, and MUST warn when the host's version is newer than the version the team was last checked on.
-- **FR-017**: On Antigravity, the team's always-on entries MUST be limited to launching team roles, so a broken hook or a missing Node cannot block a user's ordinary tool calls in every repository.
+- **FR-017**: On Antigravity, the team's always-on entries MUST be limited to launching team roles, so a broken hook or a missing Node cannot block a user's ordinary tool calls in every repository. An always-on entry on the user's prompt MAY be added only when a failed prompt hook is measured not to stop the turn.
 
 **Proving it**
 

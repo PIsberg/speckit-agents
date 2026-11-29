@@ -47,9 +47,9 @@ call")
 (SC-003); skill and agent authoring limits (`test/skills.test.mjs`) hold for every host's rendering;
 versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
 
-**Scale/Scope**: 1 new hook module (`hooks/speckit-hosts.mjs`), 3 changed sources
-(`hooks/speckit-team.mjs`, `install.mjs`, the three `skills/*/SKILL.md` and nine `agents/*.md` for host
-blocks), 3 new test files, 1 new reference doc (`docs/hosts.md`), CI's `test` job, the constitution
+**Scale/Scope**: 1 new hook module (`hooks/speckit-hosts.mjs`); changed: `hooks/speckit-team.mjs`,
+`install.mjs`, the three `skills/*/SKILL.md` and the nine `agents/*.md` (host blocks); 3 new test files,
+1 new reference doc (`docs/hosts.md`), CI's `test` job, the constitution
 
 ### Design
 
@@ -72,16 +72,20 @@ blocks), 3 new test files, 1 new reference doc (`docs/hosts.md`), CI's `test` jo
   to the host's names (contracts/hosts.md section 2), is refused before any other rule. On Antigravity the
   agent file's own `tools:` list holds it (read, R14: enforcement measured again by T028).
 - **Every route to a write** (FR-008). The scope rules take a list of paths: `writePaths(input)` returns
-  `file_path` or `notebook_path` and the new `file_paths`, which the Codex edge fills from an
-  `apply_patch` call's `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines.
-  Shell writes are judged as today where the shell is POSIX; under PowerShell see D2.
+  `file_path` or `notebook_path` and the new `file_paths`, which the Codex edge fills from a patch's
+  `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines. A patch reaches the hook
+  two ways: as the `apply_patch` tool (read, R2b) and as a shell command that starts with `apply_patch`
+  (measured, R2c); the edge reads both. A patch it cannot read is refused for a team role, never passed.
+  Other shell writes are judged as today where the shell is POSIX; under PowerShell see D2.
 - **Launches** (FR-010, FR-027). The edge turns Codex's `spawn_agent` (`agent_type`, `message`) and
   Antigravity's `invoke_subagent` (`TypeName`, `Prompt`) into the `Agent` call the gate already reads, so
   `Team:`, `Unbuilt:` and `Project:` lines work unchanged. A Codex launch of a team role with
   `fork_context: true`, or with no `agent_type` (a full-history fork, R6), is refused.
-- **Typed commands** (FR-012, FR-027). Codex's `UserPromptSubmit` and Antigravity's `PreInvocation` carry
-  the user's text; the edge turns a typed `$speckit-implement` or `$speckit-team ...` into the
-  `UserPromptExpansion` the gate and `typedRoles` read.
+- **Typed commands** (FR-012, FR-027). Codex's `UserPromptSubmit` carries the user's text (measured, R1);
+  the edge turns a typed `$speckit-implement` or `$speckit-team ...` into the `UserPromptExpansion` the
+  gate and `typedRoles` read. Antigravity's `PreInvocation` could do the same, but it would be an
+  always-on entry: it is installed only if T028 measures that a failed prompt hook does not stop the turn
+  (D4, FR-017); otherwise the typed gate is `not held` there.
 - **Hooks in force** (FR-015, FR-016). On Codex, the first step of both pipeline skills is a shell call of
   `check`, and that call passes the always-on `PreToolUse` entry when hooks are trusted and on: the entry
   writes an armed record, and `check` exits 1 with the trust step when no fresh record of this build
@@ -107,8 +111,8 @@ blocks), 3 new test files, 1 new reference doc (`docs/hosts.md`), CI's `test` jo
   their bytes and order. On Antigravity the always-on group matches `invoke_subagent` only.
 - **Phase text and start context** (FR-025, FR-026). The `phase` command is host-neutral already; a role
   on a new host runs it from its shell, and its prompt block for those hosts says to stop and report when
-  the command cannot run. Start context is the `start` mode's `additionalContext`: Codex's
-  `SubagentStart` answer has that field (read, R5; T022 measures that it reaches the model), Antigravity's
+  the command cannot run. Start context is the `start` mode's `additionalContext`: on Codex it
+  reaches the role's first request as a developer message (measured 2026-11-29, R5); Antigravity's
   per-agent `SessionStart` answers with `injectSteps` (read, R12; T028).
 
 ## Constitution Check
@@ -119,7 +123,7 @@ blocks), 3 new test files, 1 new reference doc (`docs/hosts.md`), CI's `test` jo
 |---|---|---|
 | I. Test-First | every slice | test tasks precede each implementation task and are seen failing |
 | II. Guardrails Never Fail Silently: no throw on any input | T003, T010, T029 | the edge and `role` on empty, malformed and unknown payloads |
-| II. A wiring change is verified live | T022, T023, T036 | Codex in CI against the fake API; Antigravity by the written live check |
+| II. A wiring change is verified live | T022, T023, T026, T036 | Codex in CI against the fake API and by quickstart.md's hand check before merge; Antigravity by the written live check |
 | II. Quoted, absolute, forward-slash hook path | T001, T031 | amended: unquoted where a host mangles a quoted path, and then a path with a space is refused |
 | IV. Zero Runtime Dependencies | T017, T032 | no parser added; the installer writes TOML and JSON itself |
 | V. Versioned Public Contracts | T016, T017 | install record gains `host`; a record without it reads as `claude` |
@@ -205,6 +209,8 @@ Windows both hosts run a role's commands in PowerShell (R9), where `New-Item`, `
   - `GUARDRAILS` marks "a shell write outside the lane is refused before it runs" as weaker on Windows for
     both hosts, and the run's first step says so (FR-016). A follow-up issue asks for a PowerShell judge
     (T037).
+  - Applied to the spec on 2026-11-29 after the audit found FR-008 said otherwise: FR-008 and US1-2 state
+    the exception.
 - **B: build a PowerShell judge in this feature**
   - About 6 more tasks in the Codex pull request: the write cmdlets and their aliases, path arguments,
     pipelines into `Out-File`, and a refusal for what cannot be resolved, each with cases in
@@ -229,3 +235,15 @@ fake API, so each probe is a real prompt on the owner's Antigravity login (spec,
 - **B: build from the 1.4.12 measurements and the 1.5.19 docs, and measure only in the live check (T036)**
   - No prompts before the build. A row that changed between the releases is found at the end, and its
     slice is redone.
+
+### D4: On Antigravity, may the typed implement gate have an always-on prompt entry?
+
+Answer (2026-11-29): decided by measurement, the owner's ruling on audit finding H2
+
+FR-012 asks that a typed implement command be refused before the audit passed; on Antigravity that needs
+an always-on `PreInvocation` entry, and FR-017 limits always-on entries to launching team roles because a
+failed hook blocks there (R13).
+
+- T028 measures what a failed `PreInvocation` hook does on the installed release. If the turn goes on,
+  the entry is installed and FR-012 holds; if the turn stops, no entry, and `GUARDRAILS` lists the typed
+  gate as not held on Antigravity. FR-012 and FR-017 were reworded to say so.

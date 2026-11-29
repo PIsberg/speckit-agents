@@ -31,7 +31,7 @@ node install.mjs [--host claude|codex|antigravity] [--codex-dir <dir>] [--antigr
 | Agents | `agents/<role>.md` | `agents/<role>.toml`: marker comment, `name`, `description`, `developer_instructions` (the body), no `model` (R7, FR-005) | `agents/<role>.md`: `name`, `description`, `tools`, `mainAgent: false`, `hooks: [./<role>-hooks.json]`, no `model`; and `agents/<role>-hooks.json` (R13, R14) |
 | Skills | `skills/<name>/SKILL.md` | the same path under the Codex folder (R8) | the same path under `~/.gemini/config` (R11) |
 | Hook scripts | `hooks/speckit-team.mjs`, `speckit-drift.mjs` | those and `speckit-hosts.mjs`, `speckit-roles.json` | those and `speckit-hosts.mjs` |
-| Always-on entries | `settings.json`, from `SETTINGS_GATES` | `hooks.json`: `PreToolUse` (`.*`, D1), `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `PostToolUse` on the wait tool, each `node "<hook>" --host codex role` | `hooks.json`, one group `speckit-agents`: `PreToolUse` on `invoke_subagent` and `PreInvocation`, each `node <hook> --host antigravity <mode>` (FR-017) |
+| Always-on entries | `settings.json`, from `SETTINGS_GATES` | `hooks.json`: `PreToolUse` (`.*`, D1), `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `PostToolUse` on the wait tool, each `node "<hook>" --host codex role` | `hooks.json`, one group `speckit-agents`: `PreToolUse` on `invoke_subagent`, as `node <hook> --host antigravity gate`; and a `PreInvocation` entry only if a failed prompt hook does not stop the turn (plan D4, FR-017) |
 | Hook path | quoted | quoted (R5) | unquoted on Windows; a config path with a space is refused before anything is written (R13, US4-3) |
 | Install record | `hooks/speckit-agents.install.json` | the same name in the Codex folder | the same name in `~/.gemini/config/hooks/` |
 
@@ -42,7 +42,7 @@ The hook decides on Claude Code's tool names. The edge maps a host's name before
 | Claude Code | Codex (R2, R2b, R6) | Antigravity (R12, R13) |
 |---|---|---|
 | `Bash` (`command`) | `Bash` (`command`) | `run_command` (`CommandLine`) |
-| `Write`, `Edit` (`file_path`) | `apply_patch`: every path of the patch, as `file_paths` | the file tools T028 records, each with its path argument |
+| `Write`, `Edit` (`file_path`) | the `apply_patch` tool, or a `Bash` command that starts with `apply_patch` (R2b, R2c): every path of the patch, as `file_paths`; a patch that cannot be read is refused for a team role | the file tools T028 records, each with its path argument |
 | `Read` | the read tools T012 records | `view_file` and the search tools T028 records |
 | `Agent` (`subagent_type`, `prompt`) | `spawn_agent` (`agent_type`, `message`) | `invoke_subagent` (`TypeName`, `Prompt`) |
 
@@ -70,7 +70,8 @@ argument the installer writes into each per-agent command, and `agent_id` from `
 
 Events: Codex's `SubagentStop` reaches a role's `Stop` commands; its `UserPromptSubmit` whose `prompt`
 starts with `$speckit-implement` or `$speckit-team` becomes the `UserPromptExpansion` the gate reads
-(FR-012, FR-027). Antigravity's `PreInvocation` does the same from `lastUserInput`; its per-agent `Stop`
+(FR-012, FR-027). Antigravity's `PreInvocation` does the same from `lastUserInput` where that entry is
+installed (plan D4); its per-agent `Stop`
 is a role's stop, with the report read from the transcript's last message when the payload carries none.
 
 A Codex `spawn_agent` for a team role with `fork_context: true`, or with no `agent_type` while a team

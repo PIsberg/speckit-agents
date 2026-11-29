@@ -8,7 +8,7 @@ description: "Tasks for 011: Codex and Antigravity as hosts for the team"
 
 **Tests**: required (constitution I). Each slice's test tasks come first and are seen failing.
 
-Written as plan.md's recommended options make them (D1 A, D2 A, D3 A).
+Written as plan.md's decisions make them (D1 A, D2 A, D3 A, D4 by measurement).
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -115,12 +115,16 @@ and every case fails with the installed hook replaced by one that does nothing.
   in research.md R1 to R6). Covers FR-006, FR-008, FR-010, FR-012, FR-027, US1-6, contracts/hosts.md
   sections 2 and 3. `spawn_agent` becomes the `Agent` launch whose `Team:`, `Unbuilt:` and `Project:`
   lines the gate records (`agentLaunch`, `teamRecord`, test/hook.test.mjs:1786); a team role launched
-  with `fork_context: true` or with no `agent_type` is refused; an `apply_patch` call adding, updating,
-  deleting and moving files yields each path; `SubagentStop` reaches `verdict`, `result` and `ends` with
-  the report; a `UserPromptSubmit` of `$speckit-implement` is stopped before an audit PASS and one of
+  with `fork_context: true` or with no `agent_type` is refused; a patch adding, updating, deleting and
+  moving files yields each path, as the `apply_patch` tool and as a `Bash` command that starts with
+  `apply_patch` (R2c); a patch that cannot be read, and a write tool's payload with no readable path, are
+  refused for a team role with a reason naming the shape (the edge case "a host upgrade changes a payload
+  shape"); `SubagentStop` reaches `verdict`, `result` and `ends` with the report; a `PostToolUse` of the
+  wait tool reaches `relay`; a `UserPromptSubmit` of `$speckit-implement` is stopped before an audit PASS and one of
   `$speckit-team --team test-writer,implementer x` records the typed roles (`typedTeam` :1826).
 - [ ] T013 [US1] Implement `HOSTS.codex` in `hooks/speckit-hosts.mjs`: its `fromHost` branch and
-  `export function patchPaths(patch: string): string[]`.
+  `export function patchPaths(patch: string): string[] | null` (`null` for a patch it cannot read), used
+  for the tool and for a shell command that starts with `apply_patch`.
 
 **Slice C3**: tools outside the lane, and a role with no identity (FR-009)
 
@@ -143,8 +147,9 @@ and every case fails with the installed hook replaced by one that does nothing.
   order; a second run changes nothing; an unknown host, an unparseable `hooks.json`, and `--board` or
   `--models` with `codex` exit 1 with nothing written; uninstall leaves the folder byte-equal to its
   state before, and leaves a Claude Code install in another folder working; the printed next steps put
-  the trust step first. With no `--host`, the files written into a `--claude-dir` and their bytes equal
-  a list generated from `main`'s installer (US3-1).
+  the trust step first. With no `--host`, the paths written into a `--claude-dir` and the entries
+  added to its `settings.json` equal the list committed as `test/fixtures/hosts/claude-install.json`,
+  taken from `main` at `3738215` (US3-1; the bytes are T020's).
 - [ ] T017 [US1] Implement in `install.mjs`: `--host`, `--codex-dir` in `FLAGS` (:114); `const
   HOST_WRITERS: Record<string, { dir(): string, files(): Array<{ rel: string, text: string }>,
   entries(): object[], next: string[] }>`; `tomlAgent(role: string, text: string): string`;
@@ -186,8 +191,8 @@ and every case fails with the installed hook replaced by one that does nothing.
   write through `apply_patch` and through a shell redirection; implementer before an audit PASS; the
   auditor's verdict recorded at its stop and void after `spec.md` changes; a read-only role's
   tool-server call; a launch with `fork_context`; without the trust bypass flag, `check` exits 1 and no
-  role is launched; a role's first request carries the project block (FR-026), or the case records that
-  it does not and `GUARDRAILS` lists it; a role's shell runs the `phase` command (FR-025). Skipped without
+  role is launched; a role's first request carries the project block (FR-026; R5 measured that a start
+  hook's context arrives); a role's shell runs the `phase` command (FR-025). Skipped without
   `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`.
 - [ ] T023 [US1] Wire CI: `.github/workflows/ci.yml`'s `test` job installs `@openai/codex` at
   `package.json`'s `config.codex` on Linux, macOS and Windows and sets `SPECKIT_REQUIRE_CODEX=1`;
@@ -213,7 +218,9 @@ and every case fails with the installed hook replaced by one that does nothing.
   README.md (the first lines, Requirements, Install, Quick start, Guardrails, Known limits,
   Troubleshooting for the trust step, Test suite, CI), CLAUDE.md, `docs/hosts.md`, `docs/architecture.md`,
   `install.mjs --help`. Until T027's run is recorded they call Codex experimental; no figure of
-  `docs/measurements.md` is given as Codex's.
+  `docs/measurements.md` is given as Codex's. Before the pull request is handed over, run quickstart.md's
+  "Codex: from a clean install to a guarded run" by hand and state what was observed in its body
+  (constitution II).
 - [ ] T027 [US1] One real-model `$speckit-team` run on Codex, recorded in `docs/live-results.md`
   (FR-021 (No test: a recorded run), SC-007 (No test: a recorded run)), after the owner confirms its
   cost; then README.md calls Codex supported.
@@ -227,7 +234,8 @@ call is never refused by a missing answer. **Independent test**: the hook's deci
 Antigravity payloads, in CI; the written live check on a real login.
 
 - [ ] T028 [US4] Measure Antigravity on the installed release (D3 A), after the owner confirms the
-  prompts: the rows research.md lists as to measure. Record each payload under new
+  prompts: the rows research.md lists as to measure, among them what a failed `PreInvocation` hook does
+  to the turn (D4). Record each payload under new
   `test/fixtures/hosts/antigravity/`, update research.md and `docs/hosts.md`'s measured rows, and move
   `package.json`'s `config.antigravity` to the version measured (FR-018 (No test: the measurement the
   tests of T029 to T033 run on)).
@@ -240,9 +248,10 @@ Antigravity payloads, in CI; the written live check on a real login.
   `{"decision":"allow"}` to a test write; `invoke_subagent` becomes the launch the gate reads; a role's
   `Stop` with a report lacking its last line answers `{"decision":"continue",...}` once, and `verdict`,
   `result` and `ends` judge the report as on Claude Code; a role's `SessionStart` answers with the project
-  block as `injectSteps`; a `PreInvocation` whose `lastUserInput` is the typed implement command is
-  stopped before an audit PASS. Then, for every `GUARDRAILS` entry `held` on Antigravity, the named case
-  exists in this file.
+  block as `injectSteps`; where T028 found that a failed prompt hook does not stop the turn, a
+  `PreInvocation` whose `lastUserInput` is the typed implement command is stopped before an audit PASS,
+  and otherwise `GUARDRAILS` lists the typed gate as `not held` on Antigravity with that reason (D4). Then,
+  for every `GUARDRAILS` entry `held` on Antigravity, the named case exists in this file.
 - [ ] T030 [US4] Implement `HOSTS.antigravity` in `hooks/speckit-hosts.mjs`: `fromHost`, `toHost`, the
   `--role <role>` argument read in `hooks/speckit-team.mjs` beside `--host`.
 
@@ -253,9 +262,10 @@ Antigravity payloads, in CI; the written live check on a real login.
   Into a throwaway `--antigravity-dir`: nine `agents/<role>.md` with `tools` in Antigravity's names (each
   one a name T028 recorded), `hooks: [./<role>-hooks.json]`, no `model`, and the hooks file beside each
   with the role's commands and `--role`; the `speckit-agents` group in `hooks.json` holds a `PreToolUse`
-  on `invoke_subagent` and a `PreInvocation` and nothing that matches another tool; the user's other
-  groups keep their bytes and order; the hook path is unquoted on Windows and a folder with a space is
-  refused before anything is written; uninstall leaves the folder byte-equal.
+  on `invoke_subagent`, a `PreInvocation` only under D4's condition, and nothing that matches another
+  tool; the user's other groups keep their bytes and order; an unparseable `hooks.json` stops the install
+  with nothing written; the hook path is unquoted on Windows and a folder with a space is refused before
+  anything is written; uninstall leaves the folder byte-equal.
 - [ ] T032 [US4] Implement `HOST_WRITERS.antigravity` and `agyAgent(role: string, text: string): string`
   in `install.mjs`, `--antigravity-dir` in `FLAGS`.
 
