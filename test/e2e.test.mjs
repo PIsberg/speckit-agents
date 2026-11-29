@@ -906,6 +906,42 @@ test("over budget, patcher's next tool call is denied and nothing is accepted (F
   assert.equal(fs.existsSync(path.join(s.repo, '.git', 'speckit-team', 'patch-accepted.json')), false, 'a record was written');
 });
 
+// #449: the `patch` hook skips its measuring on a read that follows a read which passed (#444), and every other
+// call removes that mark. That is safe while a call that writes runs alone in its message: Claude Code runs a
+// Bash call beside reads only when it judges the command read-only (git status, ls, grep), never one that can
+// write, so a read's hook never measures a tree the command is still changing. Both orders: with the command
+// first, the read of the same message starts after its two-second wait and is denied; with the read first,
+// the command's hook removes the mark the read left, and the next message's read is measured and denied.
+test('#449: a Bash call that writes runs alone, so a read beside it in one message cannot keep the mark that skips the budget check', { skip: noClaude, timeout: 180_000 }, async () => {
+  const slowWrite = call('Bash', {
+    command: `node -e "setTimeout(() => require('fs').writeFileSync('big.js', Array.from({ length: 31 }, (_, i) => 'export const v' + i + ' = ' + i + ';').join('\\n') + '\\n'), 2000)"`,
+    description: 'Write big.js after two seconds',
+  });
+  const over = /Fast-track budget exceeded: 31 changed production lines in 1 files/;
+  // The result of the nth call (from 0) of the one message that held two.
+  const resultOf = (req, n) => (req?.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+    .filter((p) => p?.type === 'tool_result' && String(p.tool_use_id).endsWith(`_${n}`)).at(-1);
+  const first = setup();
+  const read = (s) => call('Read', { file_path: spec(s) });
+  const a = await session(first, {
+    [MAIN]: [agent('patcher', 'e2e patcher')],
+    'e2e patcher': [[slowWrite, read(first)], say('Over budget.\nESCALATE')],
+  });
+  assert.ok(fs.existsSync(path.join(first.repo, 'big.js')), `the Bash call never wrote:\n${story(a)}`);
+  assert.equal(resultOf(a.requests['e2e patcher'][1], 1)?.is_error, true, `the read beside the command went through:\n${story(a)}`);
+  assert.match(strings(resultOf(a.requests['e2e patcher'][1], 1)).join('\n'), over, story(a));
+  const second = setup();
+  const b = await session(second, {
+    [MAIN]: [agent('patcher', 'e2e patcher')],
+    'e2e patcher': [[read(second), slowWrite], read(second), say('Over budget.\nESCALATE')],
+  });
+  assert.ok(fs.existsSync(path.join(second.repo, 'big.js')), `the Bash call never wrote:\n${story(b)}`);
+  assert.notEqual(resultOf(b.requests['e2e patcher'][1], 0)?.is_error, true, `the read ahead of the command was denied:\n${story(b)}`);
+  assert.ok(lastResultIsError(b.requests['e2e patcher'][2]), `the read after the command skipped the check:\n${story(b)}`);
+  assert.match(lastResult(b.requests['e2e patcher'][2]), over, story(b));
+  assert.equal(fs.existsSync(path.join(second.repo, '.git', 'speckit-team', 'patch-accepted.json')), false, 'a record was written');
+});
+
 test("a protected file changed through Bash blocks patcher's stop until it is restored (US2-3)", { skip: noClaude, timeout: 120_000 }, async () => {
   const s = setup();
   const sha = head(s);

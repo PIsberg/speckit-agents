@@ -51,7 +51,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   when it builds features here.
 
 ## Verify
-- `npm test`: every suite, no network beyond localhost, 856 tests (the files and what each runs:
+- `npm test`: every suite, no network beyond localhost, 857 tests (the files and what each runs:
   README.md, "Test suite"), through `tools/test.mjs`, which takes `node --test` options and files
   (`node tools/test.mjs --test-name-pattern=x test/hook.test.mjs`). Tests that need `claude` skip
   without it. `SPECKIT_E2E_CONCURRENCY=1` runs the e2e tests one by one; `SPECKIT_E2E_TIME_SCALE=3`
@@ -125,7 +125,8 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   agents that run tests, and the agent body lengths README.md states are held together by
   `test/install.test.mjs`. The skill's rule to commit with the next launch relies on Claude Code running
   one message's calls in order, its side-by-side slices on calls in one message running together and on
-  a worktree starting from the last commit; `test/e2e.test.mjs` pins all three.
+  a worktree starting from the last commit; `test/e2e.test.mjs` pins all three. patcher's skip of a read after a
+  read (#444) relies on Claude Code running a Bash call that writes alone in its message, pinned there too (#449).
 
 The SPECKIT block below is Spec Kit's: `speckit-plan` rewrites it to name the plan of the feature it
 planned last. Read that plan only when you work on that feature.
