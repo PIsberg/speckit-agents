@@ -237,6 +237,24 @@ test('drift (#371): a requirement bolded with its colon, a plain list item, four
     ['specs/001-sum/tasks.md T001: FR-1001 is in none of test/sum.test.js'], 'the task level cites them too');
 });
 
+// #543: every reader of tasks.md takes a task ID as T and digits. A line numbered T002b was read as more text of
+// T001, and its "No test:" then excused the last ID of T001, so a requirement with no test passed (seen on feature
+// 011: T026b excused FR-025 of T026). Such a line is reported, ticked or not, so it is renumbered before any check
+// reads round it.
+test('drift (#543): a task numbered with a letter is reported, since every check would read it as part of the task before it', () => {
+  const tasks = '- [X] T001 [US1] Tests for FR-001 in `test/sum.test.js`, and the edge of FR-002.\n'
+    + '- [ ] T001b [US1] Time the run by hand (SC-004 (No test: timed by hand)).\n'
+    + '- [X] T002 [US1] Implement `sum` in `src/math.js`\n';
+  const r = drift(repo(tasks, { 'test/sum.test.js': '// FR-001\n' }));
+  assert.ok(r.problems.some((p) => /^specs\/001-sum\/tasks\.md T001b: a task ID is T and digits/.test(p)), JSON.stringify(r.problems));
+  // Renumbered, the excuse is T003's own and FR-002 is owed its test again.
+  const fixed = drift(repo(tasks.replace('T001b', 'T003'), { 'test/sum.test.js': '// FR-001\n' }));
+  assert.deepEqual(fixed.problems, ['specs/001-sum/tasks.md T001: FR-002 is in none of test/sum.test.js']);
+  // An ID in the text of a task, or a requirement with a letter, is no task line.
+  const plain = '- [X] T001 [US1] Tests for FR-001a in `test/sum.test.js` (see T001b in the old plan)\n';
+  assert.deepEqual(drift(repo(plain, { 'test/sum.test.js': '// FR-001a\n' })).problems, []);
+});
+
 test('drift (#371): a spec that names FR IDs but defines none the check reads says so instead of passing', () => {
   const at = (spec) => drift(repo('- [X] T001 implement\n', { 'specs/001-sum/spec.md': spec, 'test/sum.test.js': '// none\n' }),
     { feature: 'specs/001-sum', spec: true });
