@@ -1,0 +1,16 @@
+{
+ "session_id": "01a22713-f85d-77d1-a1be-1768b07c22e6",
+ "turn_id": "01a22714-07d4-7ed2-b1d1-51878ec2c37a",
+ "agent_id": "01a22714-07bc-7d83-9d95-c4a85e6ae5a4",
+ "agent_type": "prober",
+ "transcript_path": "__HOME__\\sessions\\2026\\11\\29\\rollout-2026-11-29T12-32-33-01a22714-07bc-7d83-9d95-c4a85e6ae5a4.jsonl",
+ "cwd": "__REPO__",
+ "hook_event_name": "PreToolUse",
+ "model": "probe-model",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: a1.txt\n+hi\n*** End Patch\nEOF"
+ },
+ "tool_use_id": "call_8"
+}

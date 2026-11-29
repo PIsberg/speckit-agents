@@ -560,6 +560,17 @@ if (mode === 'role' && !inputProblem) {
   const usable = plain(manifest) && plain(manifest.roles) && (!selfBuild || manifest.build === selfBuild);
   const acting = str(input.agent_type);
   const teamAgents = [...TEAM_ROLES, 'patcher'];
+  if (event === 'PreToolUse' && teamAgents.includes(acting) && str(input.host_unreadable)) {
+    deny(`speckit-team: ${acting}'s call cannot be checked: ${input.host_unreadable} could not be read, so it was not run. `
+      + 'Make the change with one patch that names its files, or one file at a time.');
+  }
+  // FR-010: a team role reviews or builds from its prompt alone. A launch that hands it this conversation is refused.
+  if (event === 'PreToolUse' && input.tool_name === 'Agent') {
+    const launching = str(input.tool_input?.subagent_type);
+    if ((teamAgents.includes(launching) && input.tool_input?.fork_context === true) || (!launching && teamAgents.includes(acting))) {
+      deny(`speckit-team: ${launching ?? acting} starts from its prompt, not from this conversation: launch it with its agent type and without fork_context.`);
+    }
+  }
   if (!usable) {
     // Without the manifest a team role would run with no rule at all: its calls and its launch are refused.
     const launched = input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;

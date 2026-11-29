@@ -1,0 +1,16 @@
+{
+ "session_id": "01a22713-f85d-77d1-a1be-1768b07c22e6",
+ "turn_id": "01a22713-f994-7442-959f-559e8761de5b",
+ "transcript_path": "__HOME__\\sessions\\2026\\11\\29\\rollout-2026-11-29T12-32-29-01a22713-f85d-77d1-a1be-1768b07c22e6.jsonl",
+ "cwd": "__REPO__",
+ "hook_event_name": "PreToolUse",
+ "model": "probe-model",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "spawn_agent",
+ "tool_input": {
+  "agent_type": "prober",
+  "message": "PROBE-SUBTASK run it",
+  "task_name": "prober_one"
+ },
+ "tool_use_id": "call_2"
+}

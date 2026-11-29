@@ -14,9 +14,67 @@ export const HOSTS = {
   antigravity: { explicitAllow: true, rewrites: true },
 };
 
-// A host's payload in Claude Code's shape. Identity until each host's translation lands (011 T013, T030).
-export function fromHost(host, raw) {
+// The files a Codex patch names: every `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:`
+// line. Null for text that is no patch or names no file, which the caller never reads as nothing to check.
+const PATCH_FILE = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$/;
+export function patchPaths(patch) {
+  if (typeof patch !== 'string' || !/^\*\*\* Begin Patch\s*$/m.test(patch)) return null;
+  const out = [];
+  for (const line of patch.split(/\r?\n/)) {
+    const m = PATCH_FILE.exec(line);
+    if (m && !out.includes(m[1])) out.push(m[1]);
+  }
+  return out.length ? out : null;
+}
+// The patch text of a shell command that is one apply_patch call (research.md R2c: Codex applies it and the hook
+// sees a Bash command). Undefined for any other command, which stays the shell judge's; null for an apply_patch
+// call this cannot read as one patch and nothing after it.
+function shellPatch(command) {
+  if (typeof command !== 'string' || !/^\s*apply_patch(\s|<|$)/.test(command)) return undefined;
+  const here = /^\s*apply_patch\s*<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\r?\n([\s\S]*?)\r?\n\2[ \t]*\s*$/.exec(command);
+  if (here) return here[3];
+  const quoted = /^\s*apply_patch\s+(['"])([\s\S]*)\1\s*$/.exec(command);
+  if (quoted && !quoted[2].includes(quoted[1])) return quoted[2];
+  return null;
+}
+const isObject = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
+// A patch as a write of the files it names. `host_unreadable` says what could not be read: the hook refuses that
+// call for a team role and leaves it alone for anyone else.
+const asPatch = (raw, text, what) => {
+  const paths = patchPaths(text);
+  return paths ? { ...raw, tool_name: 'Edit', tool_input: { file_paths: paths } } : { ...raw, tool_name: 'Edit', tool_input: {}, host_unreadable: what };
+};
+function fromCodex(raw) {
+  const event = raw.hook_event_name;
+  const name = raw.tool_name;
+  const ti = raw.tool_input;
+  if ((event === 'PreToolUse' || event === 'PostToolUse') && typeof name === 'string') {
+    // A launch: the Agent call the gate reads its Team:, Unbuilt: and Project: lines from. Its return is not where
+    // the agent's work comes back; the wait is, so the wait is the Agent call that `relay` answers.
+    if (name === 'spawn_agent' && event === 'PreToolUse' && isObject(ti)) {
+      return { ...raw, tool_name: 'Agent', tool_input: { ...ti, subagent_type: ti.agent_type, prompt: ti.message, description: ti.task_name } };
+    }
+    if (event === 'PostToolUse' && /(^|[^a-z])wait(_agent)?$/.test(name)) return { ...raw, tool_name: 'Agent' };
+    if (name === 'apply_patch') {
+      const text = typeof ti === 'string' ? ti : isObject(ti) ? [ti.input, ti.patch, ti.command, ti.cmd].find((v) => typeof v === 'string') : undefined;
+      return asPatch(raw, text, 'the patch of an apply_patch call');
+    }
+    if (name === 'Bash' && isObject(ti)) {
+      const text = shellPatch(ti.command ?? ti.cmd);
+      if (text !== undefined) return asPatch(raw, text, 'a shell command that calls apply_patch');
+    }
+  }
+  // A command typed by the user in the main session. A role's first prompt is its launch message, never one.
+  if (event === 'UserPromptSubmit' && !raw.agent_type && typeof raw.prompt === 'string') {
+    const m = /^\s*[$/](speckit[-.](?:implement|team))(?=\s|$)[ \t]*([\s\S]*)$/.exec(raw.prompt);
+    if (m) return { ...raw, hook_event_name: 'UserPromptExpansion', command_name: m[1], command_args: m[2].trim() };
+  }
   return raw;
+}
+
+// A host's payload in Claude Code's shape. Antigravity's translation lands with its pull request (011 T030).
+export function fromHost(host, raw) {
+  return host === 'codex' && isObject(raw) ? fromCodex(raw) : raw;
 }
 
 const joined = (...parts) => parts.filter((p) => typeof p === 'string' && p).join('\n');

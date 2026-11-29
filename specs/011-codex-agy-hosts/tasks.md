@@ -112,9 +112,9 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C2**: Codex's payloads (FR-006, FR-008, FR-010, FR-012, FR-027)
 
-- [ ] T012 [US1] Test Codex's translation in `test/hosts.test.mjs` on recorded payloads under new
-  `test/fixtures/hosts/codex/` (record them with the fake API harness of T024; the 2026-11-03 shapes are
-  in research.md R1 to R6). Covers FR-006, FR-008, FR-010, FR-012, FR-027, US1-6, contracts/hosts.md
+- [X] T012 [US1] Test Codex's translation in `test/hosts.test.mjs` on recorded payloads under new
+  `test/fixtures/hosts/codex/` (recorded 2026-11-29 with the fake API harness that T022 grows into a test
+  file; the shapes are research.md R1 to R8). Covers FR-006, FR-008, FR-010, FR-012, FR-027, US1-6, contracts/hosts.md
   sections 2 and 3. `spawn_agent` becomes the `Agent` launch whose `Team:`, `Unbuilt:` and `Project:`
   lines the gate records (`agentLaunch`, `teamRecord`, test/hook.test.mjs:1786); a team role launched
   with `fork_context: true` or with no `agent_type` is refused; a patch adding, updating, deleting and
@@ -124,7 +124,7 @@ and every case fails with the installed hook replaced by one that does nothing.
   shape"); `SubagentStop` reaches `verdict`, `result` and `ends` with the report; a `PostToolUse` of the
   wait tool reaches `relay`; a `UserPromptSubmit` of `$speckit-implement` is stopped before an audit PASS and one of
   `$speckit-team --team test-writer,implementer x` records the typed roles (`typedTeam` :1826).
-- [ ] T013 [US1] Implement `HOSTS.codex` in `hooks/speckit-hosts.mjs`: its `fromHost` branch and
+- [X] T013 [US1] Implement `HOSTS.codex` in `hooks/speckit-hosts.mjs`: its `fromHost` branch and
   `export function patchPaths(patch: string): string[] | null` (`null` for a patch it cannot read), used
   for the tool and for a shell command that starts with `apply_patch`.
 
