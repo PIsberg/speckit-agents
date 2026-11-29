@@ -79,15 +79,15 @@ pane and team view unchanged); Installation Constraints (no output unasked outsi
 |---|---|---|
 | I. Test-first, observable behaviour | T002, T004, T005, T007, T009, T011 | each slice's tests precede its implementation and assert pane, band, command answers and the file written |
 | II. Hook entry points handle all input | T004 | `prompt.submit` with malformed or empty input reaches `next(e)` without throwing |
-| II. Wiring verified live | T005 | the new `prompt.submit` registration runs in a real headless Claude Code session |
+| II. Wiring verified live | T005, T013, T014 | the new `prompt.submit` registration runs in a real headless Claude Code session; the memory pane's `ui.render` and `ui.scroll` matcher in a real interactive one, `tools/live-board.mjs memory` (D6) |
 | III. Observers never block, budget stated | T004 | prompt unchanged and undelayed with the memory unreadable, locked or refused; 50 ms budget measured |
 | IV. Zero runtime dependencies, plugin API only | T006 | `No test:` a rule of how the work is done; `$.fs` and `$.process` only |
-| V. Versioned public contracts | T002, T009, T013 | file carries `version` (FR-017); command arguments only added; README lists them |
+| V. Versioned public contracts | T002, T009, T015 | file carries `version` (FR-017); command arguments only added; README lists them |
 | VI. Local and private by default | T004 | prompt text opt-in, off by default (SC-003); kept in `.git/`, sent nowhere (FR-010) |
 | VII. Every supported platform | T005 | the end-to-end case runs in CI on Linux, macOS and Windows |
-| VIII. Docs in the same change | T013 | README board sections and counts, CLAUDE.md count, plugin description |
+| VIII. Docs in the same change | T015 | README board sections and counts, CLAUDE.md count, plugin description |
 | Installation Constraints: cost nothing without `.specify/` | T004 | no toast, band, write or poll there until the user runs a memory command (D2) |
-| Workflow gate 3: live check for plugin events | T005 | as II |
+| Workflow gate 3: live check for plugin events | T005, T014 | as II; CI's `live-board` job runs the memory variant |
 
 Not applicable: installer idempotence, `--force`, validate-before-write and `--uninstall` (no
 installer change); Authoring Skills and Agents (no skill or agent changes); II quoted hook paths (no
@@ -120,6 +120,7 @@ mods/speckit-board/
     ├── memory-model.test.ts  # new: the pure rules
     └── board.test.tsx        # plugin-level cases, its `world` extended
 test/e2e.test.mjs             # one headless case
+tools/live-board.mjs, test/live-board.test.mjs, .github/workflows/test.yml   # the memory variant (D6)
 README.md, CLAUDE.md, mods/speckit-board/.claude-plugin/plugin.json   # docs
 ```
 
@@ -226,14 +227,37 @@ Answer (2026-11-29): A, as recommended
   notes is refused with the same reason.
   Spec: FR-012: "- **FR-012**: The memory MUST hold at most 200 prompts, 200 tips and 50 notes per repository; at the limit the oldest `done`, `dropped`, `tried` or `skipped` entry goes first, and an open one goes only when nothing else can." becomes "- **FR-012**: The memory MUST hold at most 200 prompts, 200 tips and 50 notes per repository; at the limit the oldest `done`, `dropped`, `tried` or `skipped` entry goes first, and when every entry is open the new one is not kept and a toast says so."
 
-### D6: Add a memory-pane check to `tools/live-board.mjs`?
+### D6: How is the memory pane's new matcher verified live?
 
 Answer (2026-11-29): A, as recommended
 
-- **A (recommended): no.** No FR or MUST asks for an interactive check: T005 runs the new
-  `prompt.submit` registration in a real session, and the pane is held by unit tests. CLAUDE.md's
-  "run `node tools/live-board.mjs` after changing what the board draws" still applies: the board pane
-  and band it checks are unchanged. README's "Verified" says the memory pane was not seen live (T013).
-- **B: yes.** One more check in `tools/live-board.mjs` (send a prompt with the history on, open the
-  memory pane, press `done`), its case in `test/live-board.test.mjs`, and a docs line; one more task
-  after T012, and about 30 s more per CI `live-board` job.
+Reopened after audit finding C1. The earlier answer (2026-11-29, "no live-board check") left
+constitution II's second rule unheld: T008 registers `ui.render` and `ui.scroll` on a new matcher,
+`{ component: 'Pane', requestId: 'speckit-memory' }`, and II (`.specify/memory/constitution.md` :118)
+and Workflow gate 3 (:212) require a change to plugin events to be seen in a live session before
+merge. T005's headless `claude -p` draws no pane, so it holds `prompt.submit` only. Each option
+below holds the constitution; the earlier answer does not, so it is not offered again.
+
+- **A (recommended): a `memory` variant of `tools/live-board.mjs`, run in CI.** T013 and T014: the
+  variant seeds a memory file, types a prompt, opens the memory pane and scrolls it; M1 reads the
+  pane's row of that prompt off the screen (`prompt.submit` and `ui.render` fired), M2 a row the
+  scroll brought in (`ui.scroll` fired). Its verdicts are unit-tested on hand-written screens; CI's
+  `live-board` job runs it on Linux and macOS after the pane step, one more vhs session per leg (its time not
+  measured; the tape is about as long as the pane variant's), and keeps
+  its screens on failure like the others. Windows is not run, as for the band and pane variants. No
+  dependency: vhs is already the job's. Pressing a row's `[ done ]` is left out: a button press is
+  the same `ui.render` registration (P-4, C-4's change is unit-tested in T007). T015's "Verified"
+  line says the memory pane was seen live and the resume row was not (the resume row draws through
+  the band's existing matcher, so II does not ask for it). Changes T013, T014, T015 and Round 3;
+  no FR, SC or scenario changes.
+- **B: one hand check before merge.** A `quickstart.md` with the steps (`--plugin-dir`, history on,
+  a prompt, `/speckit-board memory`, a scroll key) and what each screen shows; whoever opens the
+  pull request runs it and the PR body says what was seen (II's "the PR MUST say what was
+  observed"). No code and no CI time, but nothing catches a later Claude Code that stops firing the
+  matcher: the next check is whoever next runs it by hand. Replaces T013 and T014 with one task
+  writing `quickstart.md` (No test: a check a person runs), Round 3 drops the `[P]` slice, and
+  plan.md's `quickstart.md` line names it.
+- **C: amend the constitution.** Through `/speckit-constitution`, a MINOR or PATCH bump exempting a
+  plugin pane registration whose component the board already registers on from II's live check.
+  Outside this feature's lane (the constitution is not under `specs/`), it needs its own pull request
+  first, and it weakens a rule for every later feature. T013 and T014 go; T015 keeps "not seen live".

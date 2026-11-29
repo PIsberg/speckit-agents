@@ -54,12 +54,14 @@ Shared references:
 
 - [ ] T004 [US1] Tests in `tests/board.test.tsx`. Extend `world` :35 with an `fs.write` answer that
   stores into `files` and logs each write (with a way to refuse it or hold it unanswered), and a third
-  git root `PLAIN = '/plain'` whose `.specify` does not exist. Cover FR-001, FR-002 (off: no write;
+  git root `GIT_ONLY = '/gitonly'` whose `.specify` does not exist. Not `/plain`: the #94 walk-up test
+  :1257 and the 005 US4-2 test :1382 use it as a Spec Kit folder with no git, and `process.run` must go
+  on refusing git there. Cover FR-001, FR-002 (off: no write;
   turning it off keeps the entries), FR-010 (the file is `/repo/.git/speckit-team/board-memory.json`,
-  and `/plain/.git/...` in `PLAIN`), FR-012 (the M-7 toast), FR-013 (a file changed by another session
+  and `/gitonly/.git/...` in `GIT_ONLY`), FR-012 (the M-7 toast), FR-013 (a file changed by another session
   between two prompts keeps both sessions' entries: each change re-reads, D4), FR-014, FR-017 (a
   version 2 file is never written), US1-1, US1-4, US1-6, SC-003, SC-005, SC-006, M-3 (toasted once),
-  D2 (in `PLAIN` with no memory file: no toast, no band row, no write; `history on` works there), and
+  D2 (in `GIT_ONLY` with no memory file: no toast, no band row, no write; `history on` works there), and
   constitution II (a `prompt.submit` with no text, a non-string text or no origin reaches `next`). The
   budget, constitution III: with 200 prompts kept and `fs.read` and `fs.write` held unanswered, the
   hook returns `next(e)`'s answer, `e` unchanged, in under 50 ms. Existing read counts (`#95` :1273)
@@ -120,7 +122,7 @@ Shared references:
 - [ ] T011 [US3] Tests in `tests/board.test.tsx` through `mountBand` :693 at several `bodyColumns`:
   contracts R-1 to R-4; FR-007, FR-008, FR-015 (after the first prompt the band draws what it draws
   without the feature), US3-1 to US3-3 as plan D1 rewords them, SC-007 (one row, never wider than the
-  band), the row with no board (no feature, and `PLAIN`), and the row gone after the first
+  band), the row with no board (no feature, and `GIT_ONLY`), and the row gone after the first
   `prompt.submit`.
 - [ ] T012 [US3] Implement: `resumeLine(view: SpeckitMemoryView, feature: string | undefined, step:
   string | undefined): string | undefined` in `hooks/memory.ts` (R-1 to R-4), and in
@@ -128,20 +130,46 @@ Shared references:
   `prompt.submit`) and the band `ui.render` :518 drawing it above the band's own row, or alone with no
   board, with `nextStep` for the step. Depends on T010.
 
-### Phase 6: Docs (constitution VIII)
+### Phase 6: The memory pane seen live (constitution II, plan D6)
 
-- [ ] T013 Docs, constitution VIII (No test: docs): `README.md` "Board mod (experimental)": "What it draws" (the
+Repository-root paths. `tools/live-board.mjs`: `screens` :40, `verdicts` :51 (its `variant` option),
+`setup` :91, `tape` :207 (the pane variant's keys give a pane the keyboard), `main` :230 (the variant
+list and usage line :232). `test/live-board.test.mjs`: `SCREENS` :16, `HASHES` :26, `join` :27,
+`failed` :28, the pane variant's test :55. `.github/workflows/test.yml`: the `live-board` job's pane step :155.
+
+- [ ] T013 [P] Tests in `test/live-board.test.mjs`: `verdicts(text, { variant: 'memory' })` on screens
+  written by hand returns only M1 and M2 and passes them on screens that show each; each fails on screens
+  that break it. M1: after `/speckit-board memory` the memory pane shows `MEMORY` and the prompt typed
+  in the session as an open row (the new `prompt.submit` and the pane's `ui.render` fired). M2: after a
+  scroll key over that pane, it shows a prompt row the screen before did not (the pane's `ui.scroll`
+  fired). Constitution II (the new matcher verified live), D6.
+- [ ] T014 [P] Implement in `tools/live-board.mjs`: a `memory` variant. `setup` also writes
+  `.git/speckit-team/board-memory.json` (`data-model.md`) with `history: true` and enough `done`
+  prompts that the pane's list does not fit at the tape's height; `tape` types a prompt, then
+  `/speckit-board memory`, gives the pane the keyboard as the pane variant does, and presses a scroll
+  key; `verdicts` gives M1 and M2 for it; `main` takes `memory`; the header comment names it. In
+  `.github/workflows/test.yml`'s `live-board` job, a step after the pane step running
+  `node tools/live-board.mjs memory "$RUNNER_TEMP/live-memory"` (the screens step's `live-*` already
+  keeps its screens). Run it once and say what it showed. Depends on T008.
+
+### Phase 7: Docs (constitution VIII)
+
+- [ ] T015 Docs, constitution VIII (No test: docs): `README.md` "Board mod (experimental)": "What it draws" (the
   memory pane and the resume row), "Commands" (C-1 to C-8), "Where it reads its state" (the memory
   file, D3; not in `$.store`), "Verified" (the mod's test count, now from `claude plugin test`; the
-  memory pane and the resume row not seen live, D6), and "Known limits" (no tips, D1; the
-  same-millisecond collision, D4; no memory outside git, D3); the "Test suite" table's counts;
-  `CLAUDE.md` "Verify" test count (`npm test`'s, one more e2e test);
+  memory pane seen live by `tools/live-board.mjs memory`, the resume row not seen live, D6), and
+  "Known limits" (no tips, D1; the same-millisecond collision, D4; no memory outside git, D3); the
+  live-board usage at README :1963 and :2850 (the `memory` variant); the "Test suite" table's counts
+  (`test/live-board.test.mjs` among them);
+  `CLAUDE.md` "Verify" test count (`npm test`'s, one more e2e test and T013's);
   `.claude-plugin/plugin.json` `description`. The installer's help names the mod only, so it is
-  unchanged. Depends on T012.
+  unchanged. Depends on T012 and T014.
 
 ## Dependencies and order
 
 - Round 1: T001, then T002 and T004 and T005 (red), then T003, then T006.
 - Round 2: T007 and T009 (red), then T008, then T010.
-- Round 3: T011 (red), then T012, then T013.
-- Every slice writes `hooks/register.tsx` or `tests/board.test.tsx`, so none is `[P]`.
+- Round 3: T011 and T013 (red), then T012 and T014, then T015.
+- T013 and T014 touch only `tools/live-board.mjs`, `test/live-board.test.mjs` and
+  `.github/workflows/test.yml`, so they are `[P]` beside T011 and T012. Every other slice writes
+  `hooks/register.tsx` or `tests/board.test.tsx`, so none is `[P]`.
