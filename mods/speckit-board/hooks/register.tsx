@@ -9,7 +9,7 @@ import {
   ancestors, clearFailedText, clearText, noticeText, roleColor, since, spinnerAt, statusLine, taskSections, taskWindow, teamRole, toneOf,
 } from './model'
 import type { TaskSection } from './model'
-import { addPrompt, isRecorded, memoryNoticeText, parseMemory, setHistory } from './memory'
+import { TIPS_LINE, addPrompt, forgetAll, isRecorded, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, setHistory, setStatus } from './memory'
 import type { Change } from './memory'
 
 const PANE = 'speckit-board'
@@ -33,6 +33,9 @@ const stats = atom({ plugin: 'speckit-board', key: 'stats' } as const, NO_STATS)
 // 013: the board's memory between runs, as the file was last read; session state, the file is the store.
 const NO_MEMORY: SpeckitMemoryView = { memory: null, notice: '', progress: {} }
 const memory = atom({ plugin: 'speckit-board', key: 'memory' } as const, NO_MEMORY)
+// The first row of the memory pane's list the person scrolled to; null shows the newest.
+const memoryOffset = atom({ plugin: 'speckit-board', key: 'memoryOffset' } as const, null)
+const MEMORY_PANE = 'speckit-memory'
 
 // `stateDir` is the team hook's record folder, which only a git repository has.
 type Repo = { root: string; stateDir?: string }
@@ -335,6 +338,7 @@ async function measure($: EngineInterface) {
 async function poll($: EngineInterface) {
   await settleEnded($)
   await refresh($)
+  await readProgress($).catch(() => undefined)
   void measure($)
   if ((await read($, agents)).length) $.ui.invalidate('ui.render')
 }
@@ -411,6 +415,44 @@ async function openPane($: EngineInterface) {
   return $.ui.open({ id: PANE, title: 'Spec Kit', rows })
 }
 
+// Per feature folder the kept prompts name: its tasks.md now. Read-only; a missing file shows none.
+async function readProgress($: EngineInterface) {
+  const view = await read($, memory)
+  if (!repo || !view.memory) return
+  const features = [...new Set(view.memory.prompts.map(p => p.feature).filter((f): f is string => !!f))]
+  const progress: SpeckitMemoryView['progress'] = {}
+  for (const f of features) {
+    const text = await readText($, `${repo.root}/${f}/tasks.md`)
+    if (typeof text !== 'string') continue
+    const tasks = parseTasks(text)
+    if (tasks.length > 0) progress[f] = { done: tasks.filter(t => t.isDone).length, total: tasks.length }
+  }
+  if (JSON.stringify(progress) === JSON.stringify(view.progress)) return
+  await update($, memory, v => ({ ...v, progress }))
+  $.ui.invalidate('ui.render')
+}
+
+// Each memory row costs at most 3 elements (its text and two buttons); the title, the tips line and the
+// close button are 3 more, and the paging row up to 2.
+function memoryView(view: SpeckitMemoryView, now: number, bodyRows: number | undefined, offset: number | null) {
+  const rows = memoryRows(view, now)
+  const room = bodyRows === undefined ? rows.length : Math.max(2, Math.floor((bodyRows - 5) / 3) + 1)
+  const clamp = (target: number) => taskWindow(rows.length, room, 0, target).start
+  return { rows, clamp, ...taskWindow(rows.length, room, 0, offset) }
+}
+
+// C-1: re-reads the file, opens the pane and answers its lines. M-6 outside git: the notice, no pane.
+async function showMemory($: EngineInterface): Promise<string> {
+  const result = await readMemory($)
+  if (!memoryFile) return 'notice' in result ? result.notice : ''
+  await readProgress($)
+  const view = await read($, memory)
+  const now = await $.clock.now()
+  await update($, memoryOffset, () => null)
+  await $.ui.open({ id: MEMORY_PANE, title: 'Memory', rows: memoryRows(view, now).length + 5 })
+  return memoryText(view, now)
+}
+
 // A board, and neither hidden nor cleared.
 async function isBandDrawn($: EngineInterface): Promise<boolean> {
   return !!(await read($, board)) && !(await read($, isBandHidden)) && !(await read($, isCleared))
@@ -463,7 +505,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'speckit-board',
       description: "Show the Spec Kit board: the feature's phases, tasks and next step",
-      argumentHint: '[status|refresh|band|clear]',
+      argumentHint: '[status|refresh|band|clear|memory|history|mark|note|unpin|forget]',
       // /speckit-team runs its agents in the foreground, so a whole pipeline is one turn: without
       // this, the command waited for the turn to end, and opened the board once the run was over.
       immediate: true,
@@ -496,6 +538,16 @@ export const register: Register = on => {
       if (!repo && !memoryFile) return { text: noticeText('not-set-up') }
       return { text: await changeMemory($, m => setHistory(m, arg === 'history on')) }
     }
+    const marked = /^mark\s+(\S+)\s+(\S+)$/.exec(arg)
+    const unpinned = /^unpin\s+(\S+)$/.exec(arg)
+    if (arg === 'memory' || arg === 'forget' || arg === 'note' || arg.startsWith('note ') || marked || unpinned) {
+      if (!repo && !memoryFile) return { text: noticeText('not-set-up') }
+      if (arg === 'memory') return { text: await showMemory($) }
+      if (marked) return { text: await changeMemory($, m => setStatus(m, marked[1]!, marked[2]!)) }
+      if (unpinned) return { text: await changeMemory($, m => removeNote(m, unpinned[1]!)) }
+      if (arg === 'forget') return { text: await changeMemory($, m => forgetAll(m), () => forgetAll(null)) }
+      return { text: await changeMemory($, (m, now) => pinNote(m, arg.slice(4), now)) }
+    }
     if (!repo) return { text: noticeText('not-set-up') }
     if (arg === 'band') {
       const hidden = await toggleBand($)
@@ -505,7 +557,7 @@ export const register: Register = on => {
       try { return { text: await clear($) } } catch (err) { return { text: clearFailedText(err) } }
     }
     // Any other argument opened the pane, so a typo looked as if it had worked.
-    if (arg && arg !== 'refresh' && arg !== 'status') return { text: `unknown argument "${arg}": use status, refresh, band or clear.` }
+    if (arg && arg !== 'refresh' && arg !== 'status') return { text: `unknown argument "${arg}": use status, refresh, band, clear, memory, history, mark, note, unpin or forget.` }
     if (arg === 'refresh') {
       await refreshAsked($)
       return { text: 'refreshed.' }
@@ -657,6 +709,66 @@ export const register: Register = on => {
     if (view.above + view.below === 0) return next(e)
     await update($, taskOffset, () => view.clamp(view.start + e.by))
     return {}
+  })
+
+  on('ui.scroll', { component: 'Pane', requestId: MEMORY_PANE }, async ($, e, next) => {
+    const view = memoryView(await read($, memory), await $.clock.now(), e.bodyRows, await read($, memoryOffset))
+    if (view.above + view.below === 0) return next(e)
+    await update($, memoryOffset, () => view.clamp(view.start + e.by))
+    return {}
+  })
+
+  on('ui.render', { component: 'Pane', requestId: MEMORY_PANE }, async ($, e) => {
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const data = await read($, memory)
+    const close = <Button key="close" label="close" role="dismiss" onPress={() => $.ui.close({ id: MEMORY_PANE })} />
+    if (!data.memory) {
+      return (
+        <Box flexDirection="column">
+          <Text bold color="claude">MEMORY</Text>
+          <Text dimColor wrap="truncate-end">{data.notice}</Text>
+          <Box flexDirection="row">{close}</Box>
+        </Box>
+      )
+    }
+    const view = memoryView(data, await $.clock.now(), e.props.scroll?.bodyRows, await read($, memoryOffset))
+    const change = (fn: Parameters<typeof changeMemory>[1]) => async () => {
+      await changeMemory($, fn)
+      $.ui.invalidate('ui.render')
+    }
+    const buttons = (r: { id: string; kind: string; status: string }) => {
+      const set = (label: string, status: string) =>
+        <Button key={`${label}:${r.id}`} label={label} dimColor onPress={change(m => setStatus(m, r.id, status))} />
+      const first = r.status === 'open' ? set('done', 'done') : set('reopen', 'open')
+      return r.kind === 'note'
+        ? [first, <Button key={`unpin:${r.id}`} label="unpin" dimColor onPress={change(m => removeNote(m, r.id))} />]
+        : [first, ...(r.status === 'dropped' ? [] : [set('drop', 'dropped')])]
+    }
+    const page = Math.max(1, view.end - view.start - 1)
+    return (
+      <Box flexDirection="column">
+        <Text bold color="claude">MEMORY</Text>
+        {view.above + view.below > 0 && (
+          <Box flexDirection="row" columnGap={1}>
+            {view.above > 0 && <Button key="memory-up" label={`↑ ${view.above} more`} dimColor onPress={async () => { await update($, memoryOffset, () => view.clamp(view.start - page)) }} />}
+            {view.below > 0 && <Button key="memory-down" label={`↓ ${view.below} more`} dimColor onPress={async () => { await update($, memoryOffset, () => view.clamp(view.start + page)) }} />}
+          </Box>
+        )}
+        {view.rows.slice(view.start, view.end).map(r => {
+          if (r.kind === 'section') return <Text key={`sec:${r.text}`} bold>{r.text}</Text>
+          if (r.kind === 'line') return <Text key={`line:${r.text}`} dimColor wrap="truncate-end">{r.text}</Text>
+          if (!('id' in r)) return null
+          return (
+            <Box key={`${r.kind}:${r.id}`} flexDirection="row" columnGap={1}>
+              <Box flexShrink={1}><Text dimColor={r.status !== 'open'} wrap="truncate-end">{r.text}</Text></Box>
+              {buttons(r)}
+            </Box>
+          )
+        })}
+        <Text dimColor wrap="truncate-end">{TIPS_LINE}</Text>
+        <Box flexDirection="row">{close}</Box>
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

@@ -103,7 +103,7 @@ Shared references:
   than `bodyColumns`). Plan D2 in T004's `GIT_ONLY`: after `history on` and a prompt, `memory` opens
   the pane with that prompt and no progress, and `mark` changes it; in `/plain` (`.specify/`, no git)
   `memory` and `mark` answer M-6 and write nothing.
-- [ ] T008 [US1] Implement in `hooks/register.tsx`: `memory` in `command.run` (C-1: re-read, open, answer
+- [X] T008 [US1] Implement in `hooks/register.tsx`: `memory` in `command.run` (C-1: re-read, open, answer
   text); `mark` (C-4) through `changeMemory` and `setStatus`; both beside T006's `history on|off`,
   ahead of the N-1 return (D2), and answering M-6 where T006 found no memory file; the `speckit-memory` pane's `ui.render`
   and `ui.scroll` as the board pane's :559 and :568 do, paging through `taskWindow` and the
@@ -121,7 +121,7 @@ Shared references:
   Update the unknown-argument test :659 and `test/e2e.test.mjs`'s `foo` answer :568 to C-9. Plan D2
   in T004's `GIT_ONLY`: `note`, `unpin` and `forget` work, and after `forget` the file there holds no
   prompt's or note's text (FR-011); in `/plain` all three answer M-6 and write nothing.
-- [ ] T010 [US4] Implement in `hooks/register.tsx`: `note`, `unpin` and `forget` in `command.run`,
+- [X] T010 [US4] Implement in `hooks/register.tsx`: `note`, `unpin` and `forget` in `command.run`,
   beside T008's `memory` and `mark` ahead of the N-1 return (D2) and answering M-6 as they do, through `changeMemory` with `pinNote`, `removeNote` and `forgetAll` (C-8 writes over M-1 only); the
   pane's note rows and their buttons (P-3); C-9's text and the `argumentHint`. Depends on T008.
 

@@ -1,4 +1,5 @@
-import type { SpeckitMemory, SpeckitNote, SpeckitPrompt } from '../types'
+import type { SpeckitMemory, SpeckitMemoryView, SpeckitNote, SpeckitPrompt } from '../types'
+import { since } from './model'
 
 // 013-board-standalone-memory: the board's memory as pure functions on the memory just read. The file
 // is read and written in register.tsx; nothing here touches it.
@@ -127,4 +128,43 @@ export function setHistory(m: SpeckitMemory, isOn: boolean): Change {
       ? 'history on: the first line of each prompt is kept in <file>.'
       : 'history off: no more prompts are kept; /speckit-board forget deletes the ones that are.',
   }
+}
+
+export const TIPS_LINE = 'tips: Claude Code passes its tips to no plugin, so the board keeps none.'
+export const HISTORY_OFF_LINE = 'history is off: /speckit-board history on keeps the first line of each prompt here.'
+export const NO_PROMPT_LINE = 'no prompt kept yet'
+
+export type MemoryRow =
+  | { kind: 'section' | 'line'; text: string }
+  | { kind: 'prompt' | 'note'; id: string; status: string; text: string }
+
+const GLYPH: Record<string, string> = { open: '○', done: '✓', dropped: '–' }
+
+// The rows between the title and the tips line (M-4, M-5), newest first; empty for an unusable memory.
+// A prompt's feature progress is drawn after its text when the poll has read that feature's tasks.md.
+export function memoryRows(view: SpeckitMemoryView, now: number): MemoryRow[] {
+  const m = view.memory
+  if (!m) return []
+  const rows: MemoryRow[] = []
+  if (m.notes.length > 0) {
+    rows.push({ kind: 'section', text: 'Notes' })
+    for (const n of [...m.notes].reverse()) {
+      rows.push({ kind: 'note', id: n.id, status: n.status, text: `${GLYPH[n.status]} ${n.id}  ${n.text}` })
+    }
+  }
+  rows.push({ kind: 'section', text: 'Prompts' })
+  if (!m.history) rows.push({ kind: 'line', text: HISTORY_OFF_LINE })
+  else if (m.prompts.length === 0) rows.push({ kind: 'line', text: NO_PROMPT_LINE })
+  for (const p of [...m.prompts].reverse()) {
+    const tasks = p.feature ? view.progress[p.feature] : undefined
+    const after = p.feature && tasks ? `  ${p.feature.split('/').pop()} ${tasks.done}/${tasks.total}` : ''
+    rows.push({ kind: 'prompt', id: p.id, status: p.status, text: `${GLYPH[p.status]} ${p.id}  ${since(now - p.at)} ago  ${p.text}${after}` })
+  }
+  return rows
+}
+
+// C-1's answer: the pane's lines, one a line; the notice alone for an unusable memory.
+export function memoryText(view: SpeckitMemoryView, now: number): string {
+  if (!view.memory) return view.notice
+  return ['MEMORY', ...memoryRows(view, now).map(r => r.text), TIPS_LINE].join('\n')
 }
