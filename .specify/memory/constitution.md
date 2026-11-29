@@ -1,5 +1,22 @@
 <!--
 Sync Impact Report
+- Version change: 1.5.0 -> 1.6.0 (MINOR, 2026-11-29)
+- Principles modified: II. Guardrails Never Fail Silently: its three rules name hosts, not only Claude Code
+  (feature 011, FR-022). A crashed hook lets the action through on Claude Code and Codex and blocks it on
+  Antigravity, so a hook must also answer in the form its host reads as no objection; a wiring change is
+  verified live on the host it is wired for; a hook path is unquoted where a host mangles a quoted one
+  (Antigravity on Windows, measured on 1.4.12), and the installer then refuses a path that needs quoting.
+- Modified sections: Installation Constraints, the "cost nothing without .specify/" bullet: on a host whose
+  hooks are global to every session (Codex), the installed entries MAY start one hook process per tool
+  call and per prompt, which exits with no output (46 ms measured on Windows for the hook's shortest
+  path). Owner decision 2026-11-29, plan D1 of feature 011.
+  Proposed in the first pull request of feature 011; the amendment stands only once the owner merges it.
+- Added sections: none
+- Removed sections: none
+- Templates: .specify/templates/plan-template.md (OK), spec-template.md (OK), tasks-template.md (OK)
+- Deferred TODOs: none
+
+Previous report (1.5.0):
 - Version change: 1.4.0 -> 1.5.0 (MINOR, 2026-10-31)
 - Modified sections: Installation Constraints, the "cost nothing without .specify/" bullet: a settings
   gate MAY also start one hook process after each Agent call (PostToolUse), which exits with no output
@@ -93,13 +110,17 @@ failing test or a live run exposed.
 
 ### II. Guardrails Never Fail Silently
 
-- A Claude Code hook that crashes is a non-blocking error: the action proceeds and nobody is told.
+- A hook that crashes fails differently by host. On Claude Code and Codex it is a non-blocking error:
+  the action proceeds and nobody is told. On Antigravity it blocks the action, as an empty answer does.
   Every hook entry point MUST therefore handle all input, including empty, malformed and unknown
-  events, without throwing. Any code path that can throw MUST have a test.
-- A change to how a hook is wired (command string, event name, matcher, frontmatter) MUST be
-  verified in a live Claude Code session before merge, and the PR MUST say what was observed.
-  Unit tests cannot prove that Claude Code fires a hook.
+  events, without throwing, and MUST answer in the form its host reads as no objection when it has
+  none. Any code path that can throw MUST have a test.
+- A change to how a hook is wired (command string, event name, matcher, frontmatter, a host's hooks
+  file) MUST be verified in a live session of the host it is wired for before merge, and the PR MUST
+  say what was observed. Unit tests cannot prove that a host fires a hook.
 - Installed hook commands MUST use a quoted, absolute, forward-slash path. Never `$HOME` or `~`.
+  Where a host mangles a quoted path (Antigravity on Windows), the path is unquoted and the installer
+  MUST refuse a path that needs quoting.
 
 ### III. Observers Never Block
 
@@ -156,7 +177,10 @@ failing test or a live run exposed.
 - Installed components MUST cost nothing in repositories without `.specify/`: no blocking and no
   output. A settings gate MAY start one hook process per gated tool call or per start of a subagent
   its matcher names, which exits with no output (148 ms measured on Windows), and one more after each
-  Agent call, to relay what a subagent's hooks said to the main session (98 ms, #231).
+  Agent call, to relay what a subagent's hooks said to the main session (98 ms, #231). On a host
+  whose hooks are global to every session and cannot be tied to an agent (Codex), the installed
+  entries MAY start one hook process per tool call and per prompt, which exits with no output outside
+  a repository with `.specify/` and for an agent the team does not know (46 ms on Windows).
 - `--uninstall` MUST remove every file and settings entry the installer added, and nothing else.
 
 ## Authoring Skills and Agents
@@ -200,4 +224,4 @@ Review criteria, checked by the reviewer and not counted as enforced:
   redefining a principle, MINOR for adding one, PATCH for wording. Each amendment updates the
   Sync Impact Report above.
 
-**Version**: 1.5.0 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-10-31
+**Version**: 1.6.0 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-11-29
