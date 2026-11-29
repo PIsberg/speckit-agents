@@ -588,11 +588,19 @@ if (mode === 'role' && !inputProblem) {
         fs.writeFileSync(runningFile(agentId), JSON.stringify({ role: acting, at: new Date().toISOString() }));
       }
       if (event === 'SubagentStop' && agentId) fs.rmSync(runningFile(agentId), { force: true });
-      if (event === 'PostToolUse' && input.tool_name === 'Agent' && Array.isArray(input.tool_input?.targets)) {
-        for (const id of input.tool_input.targets) if (str(id)) fs.rmSync(runningFile(id), { force: true });
+      // Only the main session's wait, and only for a target its answer gives as completed: a timeout, another
+      // agent's result or an answer that cannot be read leaves the record, which then goes at the role's stop.
+      if (event === 'PostToolUse' && !acting && input.tool_name === 'Agent' && Array.isArray(input.tool_input?.targets)) {
+        let status = null;
+        try { const res = typeof input.tool_response === 'string' ? JSON.parse(input.tool_response) : input.tool_response; status = plain(res) && plain(res.status) ? res.status : null; } catch { /* unreadable: nothing is dropped */ }
+        for (const id of input.tool_input.targets) {
+          if (str(id) && status && plain(status[id]) && Object.hasOwn(status[id], 'completed')) fs.rmSync(runningFile(id), { force: true });
+        }
       }
     } catch { /* the record is a second line of defence, never a reason to stop */ }
-    if (event === 'PreToolUse' && !acting && ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(input.tool_name)) {
+    // Refused by default: only launching, waiting for, messaging and closing an agent pass, by the name the host sent.
+    const AGENT_TOOLS = /(^|[^a-z])(spawn_agent|wait(_agent)?|send_input|send_message|close_agent|resume_agent|list_agents|interrupt_agent)$/;
+    if (event === 'PreToolUse' && !acting && !AGENT_TOOLS.test(sentTool ?? '')) {
       let live = [];
       try { live = fs.readdirSync(runningDir).map((f) => readState(path.join(runningDir, f))?.role).filter((r) => teamAgents.includes(r)); } catch { /* none */ }
       if (live.length) {

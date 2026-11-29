@@ -533,8 +533,16 @@ test('011 T014 FR-009 US1-5: role refuses a team role any tool that is not on it
   assert.match(deniedBy(call(implementer, 'mcp__files__write_file', { path: 'src/x.js' })) ?? '', /implementer may not use mcp__files__write_file: its tools are Bash, Edit, Read, Write/);
   assert.equal(call(implementer, 'apply_patch', { input: PATCH('*** Add File: src/main/New.java', '+x') }), null);
   assert.equal(call(implementer, 'Bash', { command: 'npm test' }), null);
-  // Polling a running command is the shell tool's own continuation.
+  // Polling a running command is the shell tool's own continuation. What is typed into one is a command like any
+  // other, so the shell rules read it (security review, 2026-11-29): a read-only role may not write through it.
   assert.equal(call(implementer, 'write_stdin', { session_id: 3, chars: '' }), null);
+  assert.equal(call(auditor, 'write_stdin', { session_id: 3, chars: '' }), null);
+  assert.equal(call(implementer, 'write_stdin', { session_id: 3, chars: 'npm test\n' }), null);
+  const typedIn = call(auditor, 'write_stdin', { session_id: 3, chars: 'echo x > src/main/App.java\n' });
+  const asCommand = call(auditor, 'Bash', { command: 'echo x > src/main/App.java\n' });
+  assert.ok(deniedBy(asCommand), 'precondition: the same text as a command is refused for a read-only role');
+  assert.deepEqual(typedIn, asCommand);
+  assert.match(deniedBy(call(implementer, 'write_stdin', { session_id: 3, chars: 'echo x > test/app.test.js\n' })) ?? '', /may not change tests/);
   // Before the audit passed the tool refusal still comes first, and names the tool, not the gate.
   const b = repo();
   const early = json(raw(b.dir, ROLE, JSON.stringify(fixture('PreToolUse-Bash-sub', b.dir, { ...implementer, tool_name: 'mcp__files__write_file', tool_input: {} })), hook));
@@ -551,19 +559,33 @@ test('011 T014: while a team role runs, a shell or write call that names no agen
   const sub = (name, over = {}) => raw(dir, ROLE, JSON.stringify(fixture(name, dir, { agent_type: 'implementer', ...over })), hook);
   assert.equal(main('Bash', { command: 'git status' }), null, 'nothing runs yet');
   sub('SubagentStart-sub');
-  for (const [tool, input] of [['Bash', { command: 'git status' }], ['apply_patch', { input: PATCH('*** Add File: notes.md', '+x') }]]) {
+  // Everything that could act is refused, not only the shell and the patch (security review, 2026-11-29).
+  for (const [tool, input] of [['Bash', { command: 'git status' }], ['apply_patch', { input: PATCH('*** Add File: notes.md', '+x') }],
+    ['mcp__files__write_file', { path: 'x' }], ['write_stdin', { session_id: 3, chars: 'rm -rf src\n' }], ['web_search', { query: 'x' }], ['some_new_tool', {}]]) {
     assert.match(deniedBy(main(tool, input)) ?? '', /implementer is running.*names no agent/s, tool);
   }
+  // Talking to the role, looking at it and launching another are not its work.
+  for (const tool of ['multi_agent_v1send_input', 'multi_agent_v1close_agent', 'multi_agent_v1resume_agent']) assert.equal(main(tool, { target: 'x' }), null, tool);
   // The role's own calls, which do name it, are judged by its rules as before.
   assert.equal(json(sub('PreToolUse-Bash-sub', { tool_name: 'Bash', tool_input: { command: 'npm test' } })), null);
   // Waiting for it is not work.
   assert.equal(main('multi_agent_v1wait_agent', { targets: ['x'], timeout_ms: 1000 }), null);
   sub('SubagentStop-sub', { last_assistant_message: 'Done.\nRESULT: GREEN' });
   assert.equal(main('Bash', { command: 'git status' }), null, 'after the stop the main session works again');
-  // A record whose stop never came is dropped when the wait for that agent returns.
+  // A record whose stop never came is dropped when the wait for that agent returns it as finished, and only then:
+  // a wait that timed out, one that names another agent, and one a role itself made leave it (security review).
   sub('SubagentStart-sub');
-  const started = fixture('SubagentStart-sub', dir);
-  const wait = fixture('PostToolUse-multi_agent_v1wait_agent-main', dir, { tool_input: { targets: [started.agent_id], timeout_ms: 1000 } });
-  raw(dir, ROLE, JSON.stringify(wait), hook);
-  assert.equal(main('Bash', { command: 'git status' }), null, 'the wait returned for that agent');
+  const id = fixture('SubagentStart-sub', dir).agent_id;
+  const waited = (response, over = {}) => raw(dir, ROLE, JSON.stringify(fixture('PostToolUse-multi_agent_v1wait_agent-main', dir, { tool_input: { targets: [id], timeout_ms: 1000 }, tool_response: JSON.stringify(response), ...over })), hook);
+  const blocked = () => /is running/.test(deniedBy(main('Bash', { command: 'git status' })) ?? '');
+  waited({ status: {}, timed_out: true });
+  assert.ok(blocked(), 'a wait that timed out');
+  waited({ status: { someone_else: { completed: 'x' } }, timed_out: false });
+  assert.ok(blocked(), 'a wait that another agent finished');
+  waited({ status: { [id]: { completed: 'Done.' } }, timed_out: false }, { agent_type: 'implementer', agent_id: 'other' });
+  assert.ok(blocked(), 'a wait a team role made');
+  raw(dir, ROLE, JSON.stringify(fixture('PostToolUse-multi_agent_v1wait_agent-main', dir, { tool_input: { targets: [id] }, tool_response: 'not json' })), hook);
+  assert.ok(blocked(), 'a wait whose answer cannot be read');
+  waited({ status: { [id]: { completed: 'Done.\nRESULT: GREEN' } }, timed_out: false });
+  assert.equal(main('Bash', { command: 'git status' }), null, 'the wait returned that agent as finished');
 });

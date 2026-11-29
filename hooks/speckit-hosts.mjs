@@ -80,8 +80,12 @@ function fromCodex(raw) {
       if (text !== undefined) return asPatch(raw, text, 'a shell command that calls apply_patch');
     }
   }
-  // Polling or feeding a running command belongs to the shell tool, for a role's tools line (FR-009).
-  if (event === 'PreToolUse' && name === 'write_stdin') return { ...raw, tool_family: 'Bash' };
+  // Polling or feeding a running command is the shell tool's continuation. What is typed into the command is read
+  // as a command, every string of the call, so the shell rules judge it as they judge one; an empty poll is none.
+  if (event === 'PreToolUse' && name === 'write_stdin') {
+    const typed = isObject(ti) ? Object.values(ti).filter((v) => typeof v === 'string' && v.trim()) : null;
+    return typed ? { ...raw, tool_name: 'Bash', tool_input: { ...ti, command: typed.join('\n') } } : { ...raw, tool_name: 'Bash', tool_input: {}, host_unreadable: 'the input of a write_stdin call' };
+  }
   // A command typed by the user in the main session. A role's first prompt is its launch message, never one.
   if (event === 'UserPromptSubmit' && !raw.agent_type && typeof raw.prompt === 'string') {
     const m = /^\s*[$/](speckit[-.](?:implement|team))(?=\s|$)[ \t]*([\s\S]*)$/.exec(raw.prompt);
