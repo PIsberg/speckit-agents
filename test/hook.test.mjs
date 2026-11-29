@@ -5056,13 +5056,80 @@ test('#428: a writer role report with no end word denies the gate launch once, t
     say(t, 'Worked on it.');
     const first = launchAs(dir, 'spec-gatekeeper', 'verify', { transcript_path: t });
     assert.ok(denied(first), `${role}: ${JSON.stringify(first)}`);
-    assert.match(reasonOf(first), new RegExp(`^The ${role} role's report has no final line that is exactly one of: .*Write the report now as a message of its own whose last line is that word, then make the launch again\\.$`), role);
+    assert.match(reasonOf(first), new RegExp(`^The ${role} role's report has no final line that is exactly one of: .*Start this launch's prompt with the report's last line, that word, on a line of its own, and make the launch again\\.$`), role);
     assert.equal(roleRec(dir).role, role, `${role}: the role still acts`);
     const again = launchAs(dir, 'spec-gatekeeper', 'verify', { transcript_path: t });
     assert.ok(!denied(again), `${role}, again: ${JSON.stringify(again)}`);
     assert.ok(!hasRole(dir), `${role}: closed`);
     if (role === 'implementer') assert.equal(redCountOf(dir), 1, 'counted as RED, as at a role call');
   }
+});
+
+// #510: the report and the gate's launch can share one response (1 of 3 hybrid runs on 2026-11-27, though the skill
+// asked for the report in a message of its own), and that response is not in the transcript when the launch's hook
+// runs. So the launch prompt's first line carries the writer role's word, as the next Skill call's `args` does, and
+// the hook takes the line out: a gate starts on what it started on before, not on the writer's claim.
+const gateLaunch = (dir, t, prompt, type = 'spec-gatekeeper') => launchAs(dir, type, prompt, { transcript_path: t });
+const writerRole = (role) => {
+  const { dir } = repo();
+  hybridTeam(dir);
+  pass(dir);
+  const t = transcriptIn(dir, [userRow('typed')]);
+  assert.ok(!decided(skillCall(dir, `speckit-role-${role}`, { transcript_path: t })), `${role}: its call`);
+  say(t, 'Worked on it.');
+  return { dir, t };
+};
+test("#510: a gate launch whose prompt starts with the writer role's word closes the role on it and hands the gate the rest", () => {
+  for (const [role, first] of [['implementer', 'RESULT: GREEN'], ['implementer', '**RESULT: GREEN**'], ['implementer', 'RESULT: STUB'], ['test-writer', 'RED']]) {
+    const { dir, t } = writerRole(role);
+    const out = gateLaunch(dir, t, `${first}\n\n${FEAT}\nProject: billing`);
+    assert.ok(!denied(out), `${role} ${first}: ${JSON.stringify(out)}`);
+    assert.deepEqual(out.hookSpecificOutput.updatedInput, { subagent_type: 'spec-gatekeeper', prompt: `${FEAT}\nProject: billing` }, 'the word is for the hook; the gate gets its Inputs');
+    assert.ok(!hasRole(dir), `${role}: closed`);
+    assert.equal(redCountOf(dir), 0, 'nothing counted as RED');
+    assert.doesNotMatch(msg(out), /ended without a final line/);
+  }
+});
+
+test("#510: the implementer role's RESULT: RED on a gate launch's first line is counted, once", () => {
+  const { dir, t } = writerRole('implementer');
+  const out = gateLaunch(dir, t, `RESULT: RED\n${FEAT}`);
+  assert.ok(!denied(out), JSON.stringify(out));
+  assert.equal(out.hookSpecificOutput.updatedInput.prompt, FEAT);
+  assert.equal(redCountOf(dir), 1);
+});
+
+test("#510: a gate launch's prompt is left as it is when its first line is not the acting writer role's word", () => {
+  // The word is in the transcript, as the skill asked before: nothing to take out.
+  const { dir, t } = writerRole('implementer');
+  say(t, 'Built T002.\n\nRESULT: GREEN');
+  const out = gateLaunch(dir, t, FEAT);
+  assert.ok(!denied(out), JSON.stringify(out));
+  assert.equal(out?.hookSpecificOutput?.updatedInput, undefined);
+  // Another role's word, or the word further down, is not this role's first line.
+  for (const prompt of [`RED\n${FEAT}`, `VERDICT: PASS\n${FEAT}`, `${FEAT}\nRESULT: GREEN`]) {
+    const w = writerRole('implementer');
+    const first = gateLaunch(w.dir, w.t, prompt);
+    assert.ok(denied(first), `${JSON.stringify(prompt)}: ${JSON.stringify(first)}`);
+    assert.match(reasonOf(first), /^The implementer role's report has no final line that is exactly one of: RESULT: STUB, RESULT: GREEN, RESULT: RED\. Start this launch's prompt with the report's last line, that word, on a line of its own, and make the launch again\.$/);
+  }
+  // A role with no end word (architect before the audit) changes no prompt.
+  const { dir: d2 } = repo();
+  hybridTeam(d2);
+  assert.ok(!decided(skillCall(d2, 'speckit-role-architect')));
+  const audit = launchAs(d2, 'spec-auditor', `RESULT: GREEN\n${FEAT}`);
+  assert.ok(!denied(audit));
+  assert.equal(audit?.hookSpecificOutput?.updatedInput, undefined);
+});
+
+test('#510: after the refusal, the launch made again with the word first is let through and counts no RED', () => {
+  const { dir, t } = writerRole('implementer');
+  assert.ok(denied(gateLaunch(dir, t, FEAT)));
+  const again = gateLaunch(dir, t, `RESULT: GREEN\n${FEAT}`);
+  assert.ok(!denied(again), JSON.stringify(again));
+  assert.equal(again.hookSpecificOutput.updatedInput.prompt, FEAT);
+  assert.equal(redCountOf(dir), 0, 'the word was given, so the role did not end without one');
+  assert.ok(!hasRole(dir));
 });
 
 // #429: with the team installed as `--models fast`, the main session's launch of a stub pass (implementer, a `stub` line)

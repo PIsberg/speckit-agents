@@ -1185,10 +1185,23 @@ function missingTestModule(text) {
 }
 
 // Close the acting role (contract section 6) at a Skill call ('skill': denies on a lane violation, else
-// returns), at a gate's Agent launch in a hybrid request ('agent', #428: as 'skill', with no `args` to read) or at
+// returns), at a gate's Agent launch in a hybrid request ('agent', #428: as 'skill', with the launch prompt's first line where `args` has its own, #510) or at
 // Stop ('stop': blocks on one, else removes the record and ends the hook).
 // `gate`, given at a Skill call, runs once the record is known live and before its lane is judged: a spec,
 // plan or tasks edit made inside the role is then named by the audit gate (tests/hook.test.mjs, T007).
+// What the call that closes a role adds to the transcript's texts: the first line of the next Skill call's `args`, or
+// (#510) of a gate's launch prompt in a hybrid request, since the response that holds the call is not in the transcript
+// when its hook runs; at Stop, the last message.
+const handedOver = (at) => (at === 'skill' ? str(input.tool_input?.args)?.split('\n')[0]
+  : at === 'agent' ? str(input.tool_input?.prompt)?.split('\n')[0] : str(input.last_assistant_message)) ?? null;
+// #510: a gate's launch prompt without the acting writer role's word on its first line, or null when that line is not
+// one (or nothing would be left). The word is for this hook: the gate starts on its Inputs, not on the writer's claim.
+function withoutWord(rec, prompt) {
+  if (!rec || typeof rec !== 'object' || !Object.hasOwn(END_WORDS, rec.role) || typeof prompt !== 'string') return null;
+  const [first, ...rest] = prompt.split('\n');
+  const left = rest.join('\n').replace(/^\s+/, '');
+  return END_WORDS[rec.role].includes(lastWord(first)) && left ? left : null;
+}
 function closeRole(rec, at, gate = null) {
   const id = str(input.session_id);
   const drop = () => { if (id && SESSION_ID.test(id)) dropRoleFiles(id); };
@@ -1198,7 +1211,7 @@ function closeRole(rec, at, gate = null) {
     return done();
   }
   if (roleEnded(rec)) { addNote(dropRole(rec)); return at === 'stop' ? finish() : undefined; }
-  recordReport(rec, at === 'skill' ? str(input.tool_input?.args)?.split('\n')[0] ?? null : str(input.last_assistant_message), at);
+  recordReport(rec, handedOver(at), at);
   if (gate) gate();
   const [rule, ...prefixes] = ROLE_LANES[rec.role];
   {
@@ -1287,7 +1300,7 @@ function noWordWhy(role, at) {
   const words = { 'spec-auditor': ['VERDICT: PASS', 'VERDICT: FAIL'], 'spec-gatekeeper': ['APPROVED', 'REJECTED'], ...END_WORDS }[role];
   return `The ${role} role's report has no final line that is exactly one of: ${words.join(', ')}. `
     + (at === 'skill' ? "Start the `args` of this Skill call with the report's last line, that word, and make the call again."
-      : at === 'agent' ? 'Write the report now as a message of its own whose last line is that word, then make the launch again.' : 'End the report with that line.');
+      : at === 'agent' ? "Start this launch's prompt with the report's last line, that word, on a line of its own, and make the launch again." : 'End the report with that line.');
 }
 function refuseOnce(rec, at, key, why) {
   if (at === 'stop') { if (sendBackOnce(rec, key)) block(why); return; }
@@ -1300,7 +1313,7 @@ function refuseOnce(rec, at, key, why) {
 // ends on one of its words, and that word; { text: '', word: undefined } without one.
 function roleReport(rec, at) {
   const texts = [...((rec.offset === null ? null : roleTexts(rec.transcript, rec.offset)) ?? []),
-    at === 'skill' ? str(input.tool_input?.args)?.split('\n')[0] : str(input.last_assistant_message)].filter(Boolean);
+    handedOver(at)].filter(Boolean);
   const text = [...texts].reverse().find((t) => END_WORDS[rec.role].includes(lastWord(t))) ?? '';
   return { text, word: text ? lastWord(text) : undefined };
 }
@@ -1772,6 +1785,9 @@ if (mode === 'gate') {
       const live = readState(roleFile(id));
       if (live !== undefined) closeRole(live, 'agent');
       dropRoleFiles(id);
+      // #510: the role's word on the prompt's first line was read above; the gate is launched without it.
+      const rest = withoutWord(live, input.tool_input.prompt);
+      if (rest !== null) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, prompt: rest } } });
       finish();
     }
     const team = parseTeam(input.tool_input.prompt);
