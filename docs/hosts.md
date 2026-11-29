@@ -72,6 +72,9 @@ byte for byte.
 
 On Codex the payload is translated too: a launch (`spawn_agent`) becomes the launch the gate reads, a patch
 becomes a write of every file it names, a typed `$speckit-implement` or `$speckit-team` the typed command.
+What the edge cannot read with certainty it marks unreadable, and the hook refuses that call for a team role: a
+shell command that names `apply_patch` in any form but one patch alone, a call run from a folder outside the
+session's, text typed into a running command.
 Codex has no hooks of an agent's own, so all its entries run `role`, which finds the acting role in the
 payload and runs the commands of that role's Claude Code frontmatter, from `speckit-roles.json`. A host name
 the hook does not know, or the module missing from beside the hook, gets one message and no decision.
@@ -134,6 +137,7 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Codex CLI 0.166.0 | A refused stop gives the agent another turn | measured 2026-11-03 and 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell |
 | Codex CLI 0.166.0 | A skill under `skills/<name>/SKILL.md` is listed, and a prompt that starts with `$<name>` puts its body in the request | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T022 FR-002: Codex finds the installed skills, and a typed $speckit-team puts the skill with its Codex section in the request |
 | Codex CLI 0.166.0 | A `decision: "block"` answer to a typed prompt stops it before any request to the model | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T026: on Codex, a typed $speckit-team --team hybrid is stopped at the prompt, before any request to the model |
+| Codex CLI 0.166.0 | A role's shell (PowerShell on Windows) runs `node "<hook>" --host codex phase analyze`, and its output is in the role's next request | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T022 FR-025: on Codex, a role's shell runs the hook's phase command and gets Spec Kit's skill from .agents/skills |
 | Spec Kit 1.2.5 | `specify init --integration codex` lays the phase skills in `.agents/skills/<name>/SKILL.md`, the text of Claude Code's but for the `$` prefix and three frontmatter lines | measured 2026-11-29 | test/hook-phase.test.mjs: 011 FR-025: with --host codex, phase reads the skills Spec Kit laid for Codex, then Claude Code's, and names the Codex integration when neither is there |
 | Antigravity CLI 1.4.12 | An empty answer refuses a tool call | measured 2026-11-03, 3 prompts | test/hosts.test.mjs: 011 T003 FR-013: through the hook, --host antigravity answers allow explicitly and refuses in its own form |
 | Antigravity CLI 1.5.19 | A tool call is refused with `decision: "deny"`, a stop with `decision: "continue"`, and context is injected with `injectSteps` | read 2026-11-29, bundled docs | test/hosts.test.mjs: 011 T003 FR-006: toHost gives Claude Code and Codex the hook's JSON, and Antigravity its own decisions |

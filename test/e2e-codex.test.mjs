@@ -240,6 +240,23 @@ test('011 T026: on Codex, a typed $speckit-team --team hybrid is stopped at the 
   assert.equal(r.requests[MAIN].length, 0, `the prompt reached the model: ${story(r)}`);
 });
 
+// 011 FR-025: the phase text reaches a role on Codex through its own shell (PowerShell on Windows), from the skills
+// Spec Kit's Codex integration lays in .agents/skills.
+test('011 T022 FR-025: on Codex, a role\'s shell runs the hook\'s phase command and gets Spec Kit\'s skill from .agents/skills', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  fs.mkdirSync(path.join(s.repo, '.agents', 'skills', 'speckit-analyze'), { recursive: true });
+  fs.writeFileSync(path.join(s.repo, '.agents', 'skills', 'speckit-analyze', 'SKILL.md'), ['---', 'name: "speckit-analyze"', '---', '', '## Outline', '', '1. E2E-ANALYZE-STEP: read the three artifacts.', ''].join('\n'));
+  const hook = path.join(s.home, 'hooks', 'speckit-team.mjs').replaceAll('\\', '/');
+  const r = await session(s, {
+    [MAIN]: [launch('spec-auditor', 'e2e auditor'), waitFor(), say('Main done.')],
+    'e2e auditor': [shell(`node "${hook}" --host codex phase analyze`), say('Read it.\n\nVERDICT: FAIL')],
+  });
+  assert.ok(r.requests['e2e auditor'].length >= 2, story(r));
+  const got = shown(r.requests['e2e auditor'][1]);
+  assert.match(got, /speckit-team: phase analyze: speckit-analyze, as Spec Kit installed it/, story(r));
+  assert.match(got, /E2E-ANALYZE-STEP/, story(r));
+});
+
 // research.md R4, pinned (FR-018): what makes the first step's check necessary. Without trust Codex runs no hook
 // and says nothing, so the very patch the first case sees refused is written.
 test('011 T022 R4: without trust, Codex runs none of the team\'s hooks and gives no sign of it', { skip: noCodex, timeout: 180_000 }, async () => {

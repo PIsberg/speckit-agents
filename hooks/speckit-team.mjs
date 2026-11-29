@@ -614,8 +614,8 @@ if (mode === 'role' && !inputProblem) {
       }
     } catch { /* the record is a second line of defence, never a reason to stop */ }
     // Refused by default: only launching, waiting for, messaging and closing an agent pass, by the name the host sent.
-    const AGENT_TOOLS = /(^|[^a-z])(spawn_agent|wait(_agent)?|send_input|send_message|close_agent|resume_agent|list_agents|interrupt_agent)$/;
-    if (event === 'PreToolUse' && !acting && !AGENT_TOOLS.test(sentTool ?? '')) {
+    // The names are exact (`isAgentTool`): a tool whose name only ends like one is refused with the rest.
+    if (event === 'PreToolUse' && !acting && !hostEdge?.isAgentTool?.(sentTool)) {
       let live = [];
       try { live = fs.readdirSync(runningDir).map((f) => readState(path.join(runningDir, f))?.role).filter((r) => teamAgents.includes(r)); } catch { /* none */ }
       if (live.length) {

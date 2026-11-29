@@ -6,6 +6,8 @@
 // claude, so a Claude Code install neither has nor needs this file. What each host does, with its source:
 // specs/011-codex-agy-hosts/research.md; both directions: specs/011-codex-agy-hosts/contracts/hosts.md section 3.
 
+import path from 'node:path';
+
 // explicitAllow: the host reads an empty answer as a refusal, so every path with no objection must say allow.
 // rewrites: the host runs a command a PreToolUse answer rewrote; where it does not, such an answer is dropped.
 // skillHooks: a skill may declare hooks of its own, which is where --team skill-agents and --team hybrid keep a
@@ -40,13 +42,15 @@ export function patchPaths(patch) {
   return begun && out.length ? out : null;
 }
 // The patch text of a shell command that is one apply_patch call (research.md R2c: Codex applies it and the hook
-// sees a Bash command). Undefined for any other command, which stays the shell judge's. Null for an apply_patch
-// call that is not provably one patch and nothing else, since a shell could run the rest: only a here-document with
-// a quoted delimiter is read (its body is copied as written, with no expansion), whose delimiter is the command's
-// last line and no line before it; or one single-quoted argument.
+// sees a Bash command). Undefined for a command that names no patch command, which stays the shell judge's. Null
+// for one that names it anywhere and is not provably one patch and nothing else: Codex applies a patch from more
+// forms than this reads (after a cd, inside a shell wrapper), a shell could run the rest, and the shell judge does
+// not know the command writes files. Read: a here-document with a quoted delimiter (its body is copied as written,
+// with no expansion), whose delimiter is the command's last line and no line before it; or one single-quoted
+// argument. Both under either name Codex accepts.
 function shellPatch(command) {
-  if (typeof command !== 'string' || !/^\s*apply_patch(\s|<|$)/.test(command)) return undefined;
-  const here = /^\s*apply_patch\s*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\r?\n([\s\S]*)$/.exec(command);
+  if (typeof command !== 'string' || !/apply[_-]?patch/i.test(command)) return undefined;
+  const here = /^\s*apply_?patch\s*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\r?\n([\s\S]*)$/.exec(command);
   if (here) {
     const lines = here[3].split(/\r?\n/);
     while (lines.length && lines.at(-1) === '') lines.pop();
@@ -54,16 +58,33 @@ function shellPatch(command) {
     if (lines.at(-1) !== here[2] || body.includes(here[2])) return null;
     return body.join('\n');
   }
-  const quoted = /^\s*apply_patch\s+'([^']*)'\s*$/.exec(command);
+  const quoted = /^\s*apply_?patch\s+'([^']*)'\s*$/.exec(command);
   return quoted ? quoted[1] : null;
+}
+// The folder a call names for itself (`workdir`), which its relative paths start from. `dir` when it is the
+// session's folder or one inside it; `unreadable` when it is anywhere else, is not text, or is named twice: the hook
+// finds its repository from the folder, so a call run from outside it would be judged against nothing.
+function folderOf(raw, ti) {
+  if (!isObject(ti)) return {};
+  const named = ['workdir', 'cwd', 'dir'].filter((k) => ti[k] !== undefined && ti[k] !== null && ti[k] !== '');
+  if (!named.length) return {};
+  const base = typeof raw.cwd === 'string' && raw.cwd ? path.resolve(raw.cwd) : null;
+  if (named.length > 1 || typeof ti[named[0]] !== 'string' || !base) return { unreadable: true };
+  const dir = path.resolve(base, ti[named[0]]);
+  const rel = path.relative(base, dir);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return { unreadable: true };
+  return rel === '' ? {} : { dir };
 }
 const isObject = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
 // A patch as a write of the files it names. `host_unreadable` says what could not be read: the hook refuses that
 // call for a team role and leaves it alone for anyone else.
-const asPatch = (raw, text, what) => {
+const asPatch = (raw, text, what, dir) => {
   const paths = patchPaths(text);
-  return paths ? { ...raw, tool_name: 'Edit', tool_input: { file_paths: paths } } : { ...raw, tool_name: 'Edit', tool_input: {}, host_unreadable: what };
+  return paths ? { ...raw, tool_name: 'Edit', tool_input: { file_paths: dir ? paths.map((p) => path.resolve(dir, p)) : paths } } : { ...raw, tool_name: 'Edit', tool_input: {}, host_unreadable: what };
 };
+// The agent tools by the exact names Codex sends: bare, or with the namespace of its multi-agent tools in front.
+const AGENT_TOOL_NAMES = ['spawn_agent', 'wait_agent', 'wait', 'send_input', 'send_message', 'close_agent', 'resume_agent', 'list_agents', 'interrupt_agent'];
+export const isAgentTool = (name, only = AGENT_TOOL_NAMES) => typeof name === 'string' && only.includes(name.startsWith('multi_agent_v1') ? name.slice('multi_agent_v1'.length) : name);
 function fromCodex(raw) {
   const event = raw.hook_event_name;
   const name = raw.tool_name;
@@ -74,14 +95,19 @@ function fromCodex(raw) {
     if (name === 'spawn_agent' && event === 'PreToolUse' && isObject(ti)) {
       return { ...raw, tool_name: 'Agent', tool_input: { ...ti, subagent_type: ti.agent_type, prompt: ti.message, description: ti.task_name } };
     }
-    if (event === 'PostToolUse' && /(^|[^a-z])wait(_agent)?$/.test(name)) return { ...raw, tool_name: 'Agent' };
+    if (event === 'PostToolUse' && isAgentTool(name, ['wait', 'wait_agent'])) return { ...raw, tool_name: 'Agent' };
     if (name === 'apply_patch') {
+      const folder = folderOf(raw, ti);
+      if (folder.unreadable) return { ...raw, tool_name: 'Edit', tool_input: {}, host_unreadable: 'the folder an apply_patch call runs in (it is outside the session\'s)' };
       const text = typeof ti === 'string' ? ti : isObject(ti) ? [ti.input, ti.patch, ti.command, ti.cmd].find((v) => typeof v === 'string') : undefined;
-      return asPatch(raw, text, 'the patch of an apply_patch call');
+      return asPatch(raw, text, 'the patch of an apply_patch call', folder.dir);
     }
     if (name === 'Bash' && isObject(ti)) {
+      const folder = folderOf(raw, ti);
+      if (folder.unreadable) return { ...raw, host_unreadable: 'the folder a shell command runs in (it is outside the session\'s)' };
       const text = shellPatch(ti.command ?? ti.cmd);
-      if (text !== undefined) return asPatch(raw, text, 'a shell command that calls apply_patch');
+      if (text !== undefined) return asPatch(raw, text, 'a shell command that names apply_patch and is not one patch alone', folder.dir);
+      if (folder.dir) return { ...raw, cwd: folder.dir };
     }
   }
   // write_stdin continues a command the shell tool started. A poll (no text) belongs to that tool, for a role's tools
