@@ -77,7 +77,10 @@ shell command that names `apply_patch` in any form but one patch alone, a shell 
 than the one the role started in, text typed into a running command. Codex puts the folder a call names for itself
 in the payload's `cwd`, which is where the hook finds its repository, so the hook notes where each team agent
 started (`hooks/speckit-agents.starts/` beside the hook, removed by `--uninstall`) and judges every later call of
-that agent from there: a role cannot pick the repository it is judged in.
+that agent from there: a role cannot pick the repository it is judged in. A team role the hook did not see
+start (its hooks were not in force then, or the note is gone) has every tool call refused until it is launched
+again. The notes are as safe as the hook script beside them, no safer: a role that can write into that folder
+needs no other way round, on Codex as on Claude Code.
 Codex has no hooks of an agent's own, so all its entries run `role`, which finds the acting role in the
 payload and runs the commands of that role's Claude Code frontmatter, from `speckit-roles.json`. A host name
 the hook does not know, or the module missing from beside the hook, gets one message and no decision.

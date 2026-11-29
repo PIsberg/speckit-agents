@@ -179,38 +179,55 @@ if (HOST !== 'claude') {
     }
   }
 }
+// The team of a /speckit-team run, recorded at the main session's Agent launch (contracts/team-choice.md, 7).
+const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
+const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
+const SESSION_ID = /^[\w-]{1,128}$/;
 // 011, security review 2026-11-29: Codex puts the folder a call names for itself (its workdir) in the payload's
 // `cwd` (measured on 0.166.0, test/e2e-codex.test.mjs), and the hook finds its repository from `cwd`. A role could so
 // pick the repository it is judged in: a nested one with no audit record and no lane, or a folder that is none. So
 // `role` notes the folder a team agent starts in, beside the hook and outside every repository, and judges each
 // later call of that agent from it. A patch's relative paths are resolved against the folder the call named first; a
-// shell command from another folder is marked unreadable, since its relative paths are the shell's to resolve.
-if (hostEdge && mode === 'role' && !inputProblem && /^[A-Za-z0-9_-]{1,128}$/.test(String(input.agent_id ?? ''))) {
+// shell command from another folder is marked unreadable, since its relative paths are the shell's to resolve. A
+// team role with no note that can be read (the hooks were not in force when it started, or the note is gone) has
+// every tool call refused: `startUnknown`, answered below once the answer can be written. The note is as safe as
+// this script, which sits in the same folder: a role that can write there needs no other way round.
+let startUnknown = null;
+if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].includes(input.agent_type) && SESSION_ID.test(String(input.agent_id ?? ''))) {
   try {
     const starts = path.join(path.dirname(fileURLToPath(import.meta.url)), 'speckit-agents.starts');
     const mine = path.join(starts, `${input.agent_id}.json`);
     const sent = typeof input.cwd === 'string' && input.cwd ? path.resolve(input.cwd) : null;
-    if (input.hook_event_name === 'SubagentStart' && sent) {
-      fs.mkdirSync(starts, { recursive: true });
-      fs.writeFileSync(mine, JSON.stringify({ cwd: sent, at: new Date().toISOString() }));
-      for (const f of fs.readdirSync(starts)) {
-        const old = path.join(starts, f);
-        try { if (Date.now() - fs.statSync(old).mtimeMs > 2 * 86_400_000) fs.rmSync(old, { force: true }); } catch { /* gone already */ }
-      }
-    } else if (sent) {
-      let home = null;
-      try { home = JSON.parse(fs.readFileSync(mine, 'utf8'))?.cwd; } catch { /* an agent the hook did not see start */ }
-      if (typeof home === 'string' && home && path.relative(home, sent) !== '') {
-        const ti = input.tool_input;
-        if (input.tool_name === 'Edit' && Array.isArray(ti?.file_paths)) {
-          input = { ...input, tool_input: { ...ti, file_paths: ti.file_paths.map((p) => (typeof p === 'string' ? path.resolve(sent, p) : p)) } };
-        } else if ((input.tool_name === 'Bash' || input.tool_family === 'Bash') && !input.host_unreadable) {
-          input = { ...input, host_unreadable: "a shell command run from another folder than the session's (run it from the repository's folder)" };
+    if (input.hook_event_name === 'SubagentStart') {
+      if (sent) {
+        fs.mkdirSync(starts, { recursive: true });
+        fs.writeFileSync(mine, JSON.stringify({ cwd: sent, at: new Date().toISOString() }));
+        // Notes no call has touched for two days belong to sessions long over.
+        for (const f of fs.readdirSync(starts)) {
+          const old = path.join(starts, f);
+          try { if (Date.now() - fs.statSync(old).mtimeMs > 2 * 86_400_000) fs.rmSync(old, { force: true }); } catch { /* gone already */ }
         }
-        input = { ...input, cwd: home };
+      }
+    } else {
+      let home = null;
+      try { home = JSON.parse(fs.readFileSync(mine, 'utf8'))?.cwd; } catch { /* no note, or not one */ }
+      if (typeof home !== 'string' || !home) startUnknown = `the team's hooks did not see ${input.agent_type} start, so the folder it runs in cannot be told`;
+      else {
+        try { const now = new Date(); fs.utimesSync(mine, now, now); } catch { /* the note still reads */ }
+        if (sent && path.relative(home, sent) !== '') {
+          const ti = input.tool_input;
+          if (input.tool_name === 'Edit' && Array.isArray(ti?.file_paths)) {
+            input = { ...input, tool_input: { ...ti, file_paths: ti.file_paths.map((p) => (typeof p === 'string' ? path.resolve(sent, p) : p)) } };
+          } else if ((input.tool_name === 'Bash' || input.tool_family === 'Bash') && !input.host_unreadable) {
+            input = { ...input, host_unreadable: "a shell command run from another folder than the session's (run it from the repository's folder)" };
+          }
+        }
+        if (sent) input = { ...input, cwd: home };
       }
     }
-  } catch { /* a second line of defence, never a reason to stop: the call is judged from the folder it named */ }
+  } catch (e) {
+    startUnknown = `where ${input.agent_type} started could not be read (${e?.message ?? e})`;
+  }
 }
 const event = input.hook_event_name;
 // What the hook answers with, as its host reads it: Claude Code's JSON unless another host was named.
@@ -221,6 +238,15 @@ if (hostEdge?.HOSTS[HOST].explicitAllow && !CLI) {
     if (hostAnswered || code !== 0) return;
     try { fs.writeSync(1, hostEdge.toHost(HOST, event, null)); } catch { /* nothing left to answer with */ }
   });
+}
+// A team role's tool call from a folder that cannot be checked against where the role started: refused here, before
+// the hook looks for a repository in a folder the role chose. Its report (a stop) is not a tool call and goes on.
+if (startUnknown && event === 'PreToolUse') {
+  const text = answerText({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+    permissionDecisionReason: `speckit-team: ${input.agent_type}'s call cannot be checked: ${startUnknown}, so it was not run. Launch the role again.` } });
+  hostAnswered = true;
+  try { fs.writeSync(1, text); } catch { /* nothing left to answer with */ }
+  process.exit(0);
 }
 // Fields used as paths must be strings; any other type is treated as absent.
 const str = (v) => (typeof v === 'string' && v ? v : null);
@@ -578,10 +604,6 @@ function readState(f) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
-// The team of a /speckit-team run, recorded at the main session's Agent launch (contracts/team-choice.md, 7).
-const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
-const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
-const SESSION_ID = /^[\w-]{1,128}$/;
 
 // 011 FR-007: `role`, the one command of a host whose hooks are global to every session and cannot be tied to an
 // agent (Codex). It finds the acting role in the payload's agent_type and runs the commands that role's Claude Code

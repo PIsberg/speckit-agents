@@ -100,6 +100,8 @@ test('011 T016: the installed Codex hook holds a role to its lane through the in
   const r = repo();
   const run = (args, p) => { const x = spawnSync(process.execPath, [hook, ...args], { input: JSON.stringify({ cwd: r.dir, ...p }), encoding: 'utf8' }); assert.equal(x.status, 0, x.stderr); return x.stdout ? JSON.parse(x.stdout) : null; };
   run(['verdict'], { hook_event_name: 'SubagentStop', last_assistant_message: 'ok\n\nVERDICT: PASS' });
+  // Codex fires SubagentStart before an agent's first call; without it the hook refuses the role (hosts.test.mjs).
+  run(['--host', 'codex', 'role'], { hook_event_name: 'SubagentStart', agent_type: 'implementer', agent_id: 'i1', session_id: 's1' });
   const call = (rel) => run(['--host', 'codex', 'role'], { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', agent_type: 'implementer', agent_id: 'i1', session_id: 's1',
     tool_input: { input: `*** Begin Patch\n*** Add File: ${rel}\n+x\n*** End Patch\n` } });
   assert.match(call('test/app.test.js')?.hookSpecificOutput?.permissionDecisionReason ?? '', /may not change tests/);

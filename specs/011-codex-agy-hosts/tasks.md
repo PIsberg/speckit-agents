@@ -233,6 +233,7 @@ and every case fails with the installed hook replaced by one that does nothing.
   unreadable from outside the session's; the agent tools pass by exact name (`isAgentTool`). Then, measured
   in `test/e2e-codex.test.mjs` (R18): Codex sends that folder as the payload's `cwd`, so `role` notes where each
   team agent starts and judges its later calls from there; a shell command from another folder is refused.
+  A team role with no such note has every tool call refused.
 - [ ] T039 [US1] Run quickstart.md's "Codex: from a clean install to a guarded run" by hand, in an interactive
   Codex session with `/hooks`, and record what was observed and the time (SC-004 (No test: timed by hand)).
   Not run in pull request B: it needs a logged-in Codex at the screen; the same steps run in

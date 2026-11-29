@@ -2410,6 +2410,12 @@ it skips one. Start `codex`, type `/hooks`, trust the speckit-agents entries, an
 ([docs/hosts.md](docs/hosts.md#codex-install-and-first-run)). Whether Codex asks for the trust again after an update of
 the team was not measured: if a run stops here after one, trust the entries again.
 
+### "the team's hooks did not see <role> start" (Codex)
+
+On Codex the hook judges a role from the folder it started in, which it notes at the role's start. A role that
+started while the hooks were not in force (not yet trusted, or switched off) has no note, so every tool call of
+it is refused. Launch the role again.
+
 ### "--team hybrid is not available on codex"
 
 `--team skill-agents` and `--team hybrid` keep each role's rules in a skill's own hooks, which Codex does not

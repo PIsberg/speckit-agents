@@ -17,7 +17,20 @@ const HOSTS_FILE = path.join(ROOT, 'hooks', 'speckit-hosts.mjs');
 const hosts = () => import(pathToFileURL(HOSTS_FILE).href);
 
 // The hook as a child, raw text in, raw text out: an answer for another host is not always JSON the helpers parse.
-function raw(dir, args, text, hook = HOOK) {
+// A call through `--host codex role` from a copy of the hook gets, unless `seen: false`, what Codex's SubagentStart
+// leaves before an agent's first call: the note of the folder it started in. Without one the hook refuses a team
+// role's calls, which the last security case below pins.
+function raw(dir, args, text, hook = HOOK, { seen = true } = {}) {
+  if (seen && hook !== HOOK && args[0] === '--host' && args[2] === 'role') {
+    try {
+      const p = JSON.parse(text);
+      const note = path.join(path.dirname(hook), 'speckit-agents.starts', `${p.agent_id}.json`);
+      if (/^[A-Za-z0-9_-]{1,128}$/.test(p.agent_id ?? '') && p.hook_event_name !== 'SubagentStart' && !fs.existsSync(note)) {
+        fs.mkdirSync(path.dirname(note), { recursive: true });
+        fs.writeFileSync(note, JSON.stringify({ cwd: path.resolve(p.cwd ?? dir) }));
+      }
+    } catch { /* not a payload with an agent */ }
+  }
   const r = spawnSync(process.execPath, [hook, ...args], { input: text, encoding: 'utf8', cwd: dir });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
@@ -745,9 +758,23 @@ test('011 security: on Codex a role is judged in the folder it started in, whate
   const target = path.join(dir, 'src', 'main', 'New.java').replaceAll('\\', '/');
   fs.mkdirSync(path.join(dir, 'nested'));
   spawnSync('git', ['init', '-q', path.join(dir, 'nested')]);
-  // Before the hook saw the role start, it has only the payload's folder to go by: the nested repository is judged
-  // as its own, and nothing is said. This is the hole.
-  assert.equal(raw(dir, ROLE, from(path.join(dir, 'nested'), { tool_input: { command: `echo x > ${target}` } }), hook).stdout, '');
+  // A team role the hook did not see start has only the payload's folder to go by, which the role chooses: every
+  // call of it is refused, from the nested repository, from the session's own folder, with a note that cannot be
+  // read. An agent the team does not know is left alone, as everywhere.
+  const unseen = (text) => json(raw(dir, ROLE, text, hook, { seen: false }));
+  for (const cwd of [path.join(dir, 'nested'), dir]) {
+    assert.match(deniedBy(unseen(from(cwd, { tool_input: { command: `echo x > ${target}` } }))) ?? '', /cannot be checked: the team's hooks did not see test-writer start/, cwd);
+  }
+  const note = path.join(path.dirname(hook), 'speckit-agents.starts', 'tw-pin-1.json');
+  fs.mkdirSync(path.dirname(note), { recursive: true });
+  for (const bad of ['{ not json', '[]', '{"cwd":7}', '{}']) {
+    fs.writeFileSync(note, bad);
+    assert.match(deniedBy(unseen(from(dir, { tool_input: { command: 'git status --short' } }))) ?? '', /did not see test-writer start/, bad);
+  }
+  fs.rmSync(note);
+  assert.equal(raw(dir, ROLE, from(path.join(dir, 'nested'), { agent_type: 'explorer', agent_id: 'x-9', tool_input: { command: 'ls' } }), hook, { seen: false }).stdout, '');
+  // Its report still comes back: a stop is not a tool call.
+  assert.equal(deniedBy(unseen(JSON.stringify({ ...fixture('SubagentStop-sub', dir, who), last_assistant_message: 'Blocked.\nBLOCKED' }))), null);
   raw(dir, ROLE, JSON.stringify(fixture('SubagentStart-sub', dir, who)), hook);
   for (const cwd of [path.join(dir, 'nested'), os.tmpdir(), path.join(dir, 'src', 'main')]) {
     const out = json(raw(dir, ROLE, from(cwd, { tool_input: { command: `echo x > ${target}` } }), hook));
