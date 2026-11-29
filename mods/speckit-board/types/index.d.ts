@@ -58,6 +58,15 @@ export type SpeckitAgent = {
   endedAt: number
 }
 
+// Stub (013 T001): fields are provisional until the memory tests and data-model pin them.
+export type SpeckitPrompt = { text: string; at: number }
+
+export type SpeckitNote = { text: string; at: number }
+
+export type SpeckitMemory = { prompts: SpeckitPrompt[]; notes: SpeckitNote[] }
+
+export type SpeckitMemoryView = { memory: SpeckitMemory | null; lines: string[] }
+
 declare module 'claude-code' {
   // SubagentHandback is the internal tool a backgrounded agent reports through. The tool list Claude
   // Code lays beside the mod (claude-code-tools) leaves it out, so a matcher naming it did not
@@ -85,6 +94,9 @@ declare module 'claude-code' {
       teamFeatures: string[]
       // The session's context, tokens and cost, as the band, the pane and the status answer show them.
       stats: SpeckitStats
+      memory: SpeckitMemoryView
+      isResumeShown: boolean
+      memoryOffset: number | null
     }
   }
 }
