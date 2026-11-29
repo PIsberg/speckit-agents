@@ -1550,6 +1550,10 @@ gatekeeper launch with no report (the case #467 aimed at) and a test-writer role
 the audit's `VERDICT: PASS` after a stub. No retry record either time, so no false `RED`. The reportless
 launch went from 2 of 2 runs (2026-11-23) to 1 of 3; the rest is #510.
 
+What it led to (2026-11-29, #510): the gate's launch prompt starts with the writer role's word, which the hook reads as
+it reads a Skill call's `args` and takes out before the gate is launched. No run has used it: the 2 hybrid runs of the
+second batch below had no reportless launch either, so the next ones can only show that it does no harm.
+
 ### patcher's draft after an ESCALATE (#502)
 
 `--case patch-escalate` ($0.25): patcher wrote 32 production lines of `mean()`, `median()` and `mode()`, the

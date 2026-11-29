@@ -1390,6 +1390,25 @@ test("009 T017 T026 FR-008 US3-5 plan D10 research R1: the auditor role's VERDIC
   assert.match(shown(r2.requests[MAIN][2]), /the spec-auditor role's report ends VERDICT: PASS, where \/speckit-team has no Stop\. Go on with the next step in this turn\./, story(r2));
 });
 
+// #510: in a hybrid request the gate's launch prompt starts with the writer role's word, which the hook reads and
+// takes out: Claude Code launches the gate on the rewritten prompt, so the word never reaches it. With the hook a
+// no-op (SPECKIT_E2E_NO_HOOK=1) the gate's first request carries the line and this fails.
+test("#510: in hybrid a gate launched with the writer role's word on its prompt's first line starts without it", { skip: noClaude, timeout: 240_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  const r = await session(s, {
+    [MAIN]: [roleSkill('implementer'),
+      { text: 'Built it.', ...call('Agent', { description: 'verify', subagent_type: 'spec-gatekeeper', prompt: 'RESULT: GREEN\ne2e gate words: go', run_in_background: false }) },
+      say('Handed over.')],
+    'e2e gate words': [say('All held.\n\nAPPROVED')],
+  }, { prompt: `/speckit-team --team hybrid ${MAIN}` });
+  assert.ok(r.requests['e2e gate words']?.length, `the gate was launched, not refused for a missing word:\n${story(r)}`);
+  const first = shown(r.requests['e2e gate words'][0]);
+  assert.match(first, /e2e gate words: go/, story(r));
+  assert.doesNotMatch(first, /RESULT: GREEN/, `the writer's word is the hook's to read, not the gate's:\n${story(r)}`);
+  assert.equal(state(s, 'team', `${sessionId(r)}.json`).hybrid, true, story(r));
+});
+
 // The 2026-11-08 skill-agents run waited for a typed "go on" after RESULT: STUB and RESULT: GREEN: those
 // roles were called in a turn the hook had already continued, and Claude Code sets stop_hook_active on
 // every later Stop of such a turn. The hand-on is counted per role record instead.
