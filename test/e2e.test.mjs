@@ -579,7 +579,7 @@ test('the board mod in a headless session sets its status line and toast, and it
   for (const [arg, answer] of [
     ['status', /^speckit-board: 001-x · .+\n.*spec .*plan .*tasks .*build/],
     ['clear', /^speckit-board: cleared the pane and the band\.$/],
-    ['foo', /^speckit-board: unknown argument "foo": use status, refresh, band or clear\.$/],
+    ['foo', /^speckit-board: unknown argument "foo": use status, refresh, band, clear, memory, history, mark, note, unpin or forget\.$/],
   ]) {
     const r = await boardCommand(s, arg);
     assert.equal(r.modelRequests, 0, seen(r));

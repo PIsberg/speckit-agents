@@ -664,7 +664,7 @@ for (const [word, glyph, color] of [['APPROVED', '✓', 'success'], ['REJECTED',
 test('/speckit-board is registered to run at once, during a turn', async ($, on) => {
   const seen = await world(on)
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-  expect(seen.commands.find(c => c.name === 'speckit-board')).toMatchObject({ immediate: true, argumentHint: '[status|refresh|band|clear]' })
+  expect(seen.commands.find(c => c.name === 'speckit-board')).toMatchObject({ immediate: true, argumentHint: '[status|refresh|band|clear|memory|history|mark|note|unpin|forget]' })
 })
 
 test('/speckit-board status answers with the board as text', async ($, on) => {
@@ -678,11 +678,13 @@ test('/speckit-board status answers with the board as text', async ($, on) => {
 })
 
 // Any argument but refresh and band opened the pane, so a typo looked like it had worked.
+// 013 C-9 (T009): the answer names the memory's arguments too, as the argumentHint does.
+const C9 = (arg: string) => `unknown argument "${arg}": use status, refresh, band, clear, memory, history, mark, note, unpin or forget.`
 test('an unknown argument says which ones there are', async ($, on) => {
   await world(on)
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   expect(await $.command.run({ command: 'speckit-board', args: 'stauts' } as never))
-    .toMatchObject({ text: 'unknown argument "stauts": use status, refresh, band or clear.' })
+    .toMatchObject({ text: C9('stauts') })
 })
 
 // The board follows .specify/feature.json. When a new feature became the active one, the old board
@@ -2099,3 +2101,358 @@ for (const [name, text, notice, setup] of UNUSABLE) {
     // The band's one notice line (R-4) is T011's.
   })
 }
+
+
+// ---- 013-board-standalone-memory: the memory pane, marks, notes and forget (T007, T009) ----
+const MEMPANE = { component: 'Pane', requestId: 'speckit-memory' } as const
+const mountMem = ($: Engine, props: Record<string, unknown> = {}) =>
+  $.ui.mount({ plugin: 'speckit-board', surface: 'terminal', ...MEMPANE, ...pane, props: { ...pane.props, ...props } } as never)
+const memTexts = async ($: Engine, props: Record<string, unknown> = {}) => drawnTexts(await mountMem($, props))
+const memJoined = async ($: Engine) => (await memTexts($)).map(t => t.text).join('\n')
+const rowOf = async ($: Engine, id: string) => (await memTexts($)).find(t => new RegExp(`(^|\\s)${id}(\\s|$)`).test(t.text))?.text
+const labelsOf = async ($: Engine) => {
+  const ui = await mountMem($)
+  const labels = (await ui.findAll({ type: 'Button' })).map(b => b.props.label as string)
+  await ui.unmount()
+  return labels
+}
+// Presses the one button of the pane with this label (the tests keep one entry of a kind, so it is unambiguous).
+async function pressLabel($: Engine, label: string) {
+  const ui = await mountMem($)
+  const found = (await ui.findAll({ type: 'Button' })).filter(b => b.props.label === label)
+  expect(found.length, `one "${label}" button`).toBe(1)
+  await ui.press({ key: found[0]!.key as string })
+  await ui.unmount()
+}
+const memOpened = (seen: { opens: PaneOpenArgs[] }) => seen.opens.filter(o => o.id === 'speckit-memory')
+const FEATURE_13 = 'specs/013-board-standalone-memory'
+const tasksOf = (done: number, total: number) =>
+  '## Phase 1\n' + Array.from({ length: total }, (_, i) => `- [${i < done ? 'x' : ' '}] T${String(i + 1).padStart(3, '0')} Task ${i + 1}\n`).join('')
+const plainWorld = (on: On) => world(on, {
+  '/plain/.specify/feature.json': JSON.stringify({ feature_directory: FEATURE }),
+  [`/plain/${FEATURE}/spec.md`]: '**Status**: Approved',
+  [`/plain/${FEATURE}/plan.md`]: '# Plan',
+  [`/plain/${FEATURE}/tasks.md`]: UNTICKED,
+}, NO_RECORDS)
+
+test('013 C-1 P-1 P-4 US1-2 SC-001 /speckit-board memory opens the Memory pane with 3 prompts newest first and answers the same as text', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 4, prompts: [
+    { id: 'p1', at: 1_000_000 - 300_000, text: 'oldest prompt', status: 'open' },
+    { id: 'p2', at: 1_000_000 - 125_000, text: 'middle prompt', status: 'done' },
+    { id: 'p3', at: 1_000_000 - 5_000, text: 'newest prompt', status: 'dropped' },
+  ] }) }, NO_RECORDS)
+  await start($)
+  const out = await cmd($, 'memory')
+  expect(memOpened(seen).at(-1)).toMatchObject({ id: 'speckit-memory', title: 'Memory' })
+  const texts = await memTexts($)
+  const all = texts.map(t => t.text).join('\n')
+  expect(texts[0]).toMatchObject({ text: 'MEMORY', props: { bold: true } })
+  expect(all).toContain('Prompts')
+  expect(all.indexOf('newest prompt')).toBeLessThan(all.indexOf('middle prompt'))
+  expect(all.indexOf('middle prompt')).toBeLessThan(all.indexOf('oldest prompt'))
+  expect(await rowOf($, 'p3')).toMatch(/^\s*– p3\s+5s ago\s+newest prompt\s*$/)
+  expect(await rowOf($, 'p2')).toMatch(/^\s*✓ p2\s+2m 5s ago\s+middle prompt\s*$/)
+  expect(await rowOf($, 'p1')).toMatch(/^\s*○ p1\s+5m 0s ago\s+oldest prompt\s*$/)
+  // The text answer holds the pane's lines, one a line, with no buttons.
+  const lines = out.text.split('\n')
+  expect(lines.findIndex(l => /p3.*newest prompt/.test(l))).toBeGreaterThan(-1)
+  expect(lines.findIndex(l => /p3.*newest prompt/.test(l))).toBeLessThan(lines.findIndex(l => /p1.*oldest prompt/.test(l)))
+  expect(out.text).toContain('Prompts')
+  expect(out.text).not.toMatch(/\[ ?(done|drop|reopen|close) ?\]/)
+  expect(out.text).toContain('tips: Claude Code passes its tips to no plugin, so the board keeps none.')
+})
+
+test('013 P-5 P-6 M-5 FR-005 the pane says the board keeps no tips and ends with close; no file written holds a tip', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  await cmd($, 'memory')
+  expect(memOpened(seen).length).toBeGreaterThan(0)
+  const texts = (await memTexts($)).map(t => t.text)
+  expect(texts).toContain('tips: Claude Code passes its tips to no plugin, so the board keeps none.')
+  expect((await labelsOf($)).at(-1)).toBe('close')
+  await send($, 'a prompt')
+  await quiet(seen)
+  expect(seen.writes.every(w => !/tip/i.test(w.text))).toBe(true)
+})
+
+test('013 P-4 M-4 FR-002 US1-4 with the history off the title is followed by the history-is-off line; with it on and none kept, no prompt kept yet', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ history: false, next: 2, prompts: [{ id: 'p1', at: 1, text: 'kept before', status: 'open' }] }) }, NO_RECORDS)
+  await start($)
+  await cmd($, 'memory')
+  const off = (await memTexts($)).map(t => t.text)
+  const m4 = 'history is off: /speckit-board history on keeps the first line of each prompt here.'
+  expect(off.indexOf('Prompts') + 1).toBe(off.indexOf(m4))
+  expect(off.some(t => t.includes('kept before'))).toBe(true)
+  seen.files[MEM] = memFile({ history: true })
+  await cmd($, 'memory')
+  const on2 = (await memTexts($)).map(t => t.text)
+  expect(on2).toContain('no prompt kept yet')
+  expect(on2).not.toContain(m4)
+})
+
+test("013 FR-003 P-4 a prompt shows its feature's tasks now: ticking 2 tasks shows 6/10 after one poll; no feature or no tasks.md shows none", async ($, on) => {
+  const seen = await world(on, {
+    [MEM]: memFile({ next: 4, prompts: [
+      { id: 'p1', at: 1, text: 'with progress', status: 'open', feature: FEATURE_13 },
+      { id: 'p2', at: 2, text: 'no feature at all', status: 'open' },
+      { id: 'p3', at: 3, text: 'folder lost its tasks', status: 'open', feature: 'specs/099-gone' },
+    ] }),
+    [`${ROOT}/${FEATURE_13}/tasks.md`]: tasksOf(4, 10),
+  }, NO_RECORDS)
+  await start($)
+  await cmd($, 'memory')
+  const has = async (re: RegExp) => re.test((await rowOf($, 'p1')) ?? '')
+  await poll(seen.clock, POLL, () => has(/013-board-standalone-memory 4\/10/))
+  expect(await rowOf($, 'p1')).toMatch(/with progress\s+013-board-standalone-memory 4\/10\s*$/)
+  seen.files[`${ROOT}/${FEATURE_13}/tasks.md`] = tasksOf(6, 10)
+  await poll(seen.clock, POLL, () => has(/6\/10/))
+  expect(await rowOf($, 'p1')).toMatch(/013-board-standalone-memory 6\/10\s*$/)
+  expect(await rowOf($, 'p2')).toMatch(/no feature at all\s*$/)
+  expect(await rowOf($, 'p3')).toMatch(/folder lost its tasks\s*$/)
+  expect(seen.writes).toEqual([])
+})
+
+test('013 C-4 FR-004 US2-1 US2-2 mark answers per C-4 and keeps the status in the file across a new session', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 3, prompts: [{ id: 'p1', at: 1, text: 'one', status: 'open' }], notes: [{ id: 'n2', at: 2, text: 'a note', status: 'open' }] }) }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'mark p1 done')).text).toBe('p1 done.')
+  expect(keptIn(seen).prompts[0]?.status).toBe('done')
+  expect((await cmd($, 'mark p1 dropped')).text).toBe('p1 dropped.')
+  expect((await cmd($, 'mark n2 done')).text).toBe('n2 done.')
+  expect(keptIn(seen).notes).toMatchObject([{ id: 'n2', status: 'done' }])
+  expect((await cmd($, 'mark p9 done')).text).toBe('no entry p9.')
+  const before = seen.files[MEM]
+  expect((await cmd($, 'mark p1 finished')).text).toBe('a prompt takes open, done or dropped; a note takes open or done.')
+  expect((await cmd($, 'mark n2 dropped')).text).toBe('a prompt takes open, done or dropped; a note takes open or done.')
+  expect(seen.files[MEM]).toBe(before)
+  await start($)
+  await cmd($, 'memory')
+  expect(await rowOf($, 'p1')).toMatch(/^\s*– p1/)
+  expect(await rowOf($, 'n2')).toMatch(/^\s*✓ n2/)
+})
+
+test('013 P-4 US2-1 US2-2 US2-3 the pane buttons done, drop and reopen make the change mark would', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 2, prompts: [{ id: 'p1', at: 1, text: 'one', status: 'open' }] }) }, NO_RECORDS)
+  await start($)
+  await cmd($, 'memory')
+  expect(await labelsOf($)).toEqual(expect.arrayContaining(['done', 'drop', 'close']))
+  expect(await labelsOf($)).not.toContain('reopen')
+  await pressLabel($, 'done')
+  await until(seen.clock, async () => keptIn(seen).prompts[0]?.status === 'done')
+  await until(seen.clock, async () => (await labelsOf($)).includes('reopen'))
+  expect(await rowOf($, 'p1')).toMatch(/^\s*✓ p1/)
+  expect(await labelsOf($)).not.toContain('done')
+  await pressLabel($, 'reopen')
+  await until(seen.clock, async () => keptIn(seen).prompts[0]?.status === 'open')
+  await until(seen.clock, async () => (await labelsOf($)).includes('drop'))
+  await pressLabel($, 'drop')
+  await until(seen.clock, async () => keptIn(seen).prompts[0]?.status === 'dropped')
+  await until(seen.clock, async () => (await labelsOf($)).includes('reopen'))
+  expect(await rowOf($, 'p1')).toMatch(/^\s*– p1/)
+})
+
+test('013 US2-4 FR-006 an open prompt stays listed and open across a new session until it is marked, with no write', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 2, prompts: [{ id: 'p1', at: 1_000_000 - 7_200_000, text: 'still open', status: 'open' }] }) }, NO_RECORDS)
+  await start($)
+  await start($)
+  await cmd($, 'memory')
+  expect(await rowOf($, 'p1')).toMatch(/^\s*○ p1\s+2h 0m ago\s+still open\s*$/)
+  expect(seen.writes).toEqual([])
+})
+
+test('013 C-1 M-1 M-2 P-2 FR-017 SC-005 an unusable memory: the pane shows MEMORY, the notice and close only; memory and mark answer the notice and write nothing', async ($, on) => {
+  for (const [text, notice] of [['{not json', M1], [JSON.stringify({ version: 2, history: true, next: 1, prompts: [], notes: [] }), M2]] as const) {
+    const seen = await world(on, { [MEM]: text }, NO_RECORDS)
+    await start($)
+    expect((await cmd($, 'memory')).text).toBe(notice)
+    expect((await cmd($, 'mark p1 done')).text).toBe(notice)
+    expect((await memTexts($)).map(t => t.text)).toEqual(['MEMORY', notice])
+    expect(await labelsOf($)).toEqual(['close'])
+    await quiet(seen)
+    expect(seen.writes).toEqual([])
+    expect(seen.files[MEM]).toBe(text)
+  }
+})
+
+test('013 C-1 C-4 plan D2 in a git repository without .specify/ memory shows the prompt kept, with no progress, and mark changes it', async ($, on) => {
+  const seen = await world(on, {}, NO_RECORDS)
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  await cmd($, 'history on')
+  await send($, 'kept without a feature')
+  await until(seen.clock, async () => seen.writes.length > 1)
+  const out = await cmd($, 'memory')
+  expect(out.text).toContain('kept without a feature')
+  expect(memOpened(seen).at(-1)).toMatchObject({ id: 'speckit-memory', title: 'Memory' })
+  expect(await rowOf($, 'p1')).toMatch(/^\s*○ p1\s+\S+ ago\s+kept without a feature\s*$/)
+  expect((await cmd($, 'mark p1 done')).text).toBe('p1 done.')
+  expect(keptIn(seen, GIT_MEM).prompts[0]?.status).toBe('done')
+})
+
+test('013 M-6 FR-010 in a Spec Kit folder that is not a git repository memory, mark, note, unpin and forget answer M-6 and write nothing', async ($, on) => {
+  const seen = await plainWorld(on)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  for (const arg of ['memory', 'mark p1 done', 'note remember this', 'unpin n1', 'forget']) {
+    expect((await cmd($, arg)).text, arg).toBe(M6)
+  }
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+})
+
+test('013 FR-014 FR-015 the speckit-board pane draws the same rows with and without a memory', async ($, on) => {
+  const seen = await world(on, {}, NO_RECORDS)
+  await start($)
+  const bare = (await paneTexts($)).map(t => t.text)
+  expect(bare.length).toBeGreaterThan(0)
+  seen.files[MEM] = memFile({ next: 3, prompts: [{ id: 'p1', at: 1, text: 'secret prompt', status: 'open' }], notes: [{ id: 'n2', at: 2, text: 'secret note', status: 'open' }] })
+  await start($)
+  const kept = (await paneTexts($)).map(t => t.text)
+  expect(kept).toEqual(bare)
+  expect(kept.join('\n')).not.toContain('secret')
+})
+
+test('013 P-4 edge case a narrow terminal: more rows than the body pages by the task list rules, no row wider than the body', async ($, on) => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}`, at: 100 + i, text: `prompt number ${i + 1} ${'long '.repeat(20)}`, status: 'open' }))
+  const seen = await world(on, { [MEM]: memFile({ next: 31, prompts: many }) }, NO_RECORDS)
+  await start($)
+  await cmd($, 'memory')
+  const props = { bodyColumns: 30, scroll: { offset: 0, bodyRows: 12 } }
+  const ui = await mountMem($, props)
+  const texts = await ui.findAll({ type: 'Text' })
+  const buttons = await ui.findAll({ type: 'Button' })
+  await ui.unmount()
+  expect(texts.length + buttons.length).toBeLessThanOrEqual(12)
+  expect(texts.find(t => /prompt number 30 /.test(t.text))).toBeDefined()
+  expect(texts.find(t => /prompt number 1 /.test(t.text))).toBeUndefined()
+  expect(texts.filter(t => /prompt number/.test(t.text)).every(t => t.props.wrap === 'truncate-end')).toBe(true)
+  expect(buttons.some(b => /^↓ \d+ more$/.test(b.props.label as string))).toBe(true)
+  expect(buttons.some(b => b.props.label === 'close')).toBe(true)
+  const wheel = await $.ui.scroll({ component: 'Pane', requestId: 'speckit-memory', offset: 0, by: 5, bodyRows: 12, contentRows: 40, origin: { kind: 'person' } } as never)
+  expect(wheel).toEqual({})
+  const after = await mountMem($, props)
+  expect((await after.findAll({ type: 'Button' })).some(b => /^↑ \d+ more$/.test(b.props.label as string))).toBe(true)
+  await after.unmount()
+  expect(seen.writes).toEqual([])
+})
+
+// ---- T009: notes, unpin, forget ----
+test('013 C-5 FR-009 US4-1 SC-001 note pins a note with the next id; no text or over 200 characters it refuses; the pane lists notes newest first', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ history: false, next: 4 }) }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'note remember to rerun the load test')).text).toBe('pinned n4.')
+  expect(keptIn(seen).notes).toMatchObject([{ id: 'n4', text: 'remember to rerun the load test', status: 'open' }])
+  expect(keptIn(seen).next).toBe(5)
+  expect((await cmd($, 'note second note')).text).toBe('pinned n5.')
+  expect((await cmd($, 'note')).text).toBe('note what? /speckit-board note <text>')
+  const before = seen.files[MEM]
+  expect((await cmd($, `note ${'x'.repeat(201)}`)).text).toBe('a note is at most 200 characters; this one has 201.')
+  expect(seen.files[MEM]).toBe(before)
+  expect((await cmd($, `note ${'y'.repeat(200)}`)).text).toBe('pinned n6.')
+  await cmd($, 'unpin n6')
+  await cmd($, 'memory')
+  const texts = (await memTexts($)).map(t => t.text)
+  expect(texts).toContain('Notes')
+  expect(texts.indexOf('Notes')).toBeLessThan(texts.findIndex(t => t.includes('second note')))
+  expect(texts.findIndex(t => t.includes('second note'))).toBeLessThan(texts.findIndex(t => t.includes('rerun the load test')))
+  expect(await rowOf($, 'n4')).toMatch(/^\s*○ n4\s+remember to rerun the load test\s*$/)
+})
+
+test("013 P-3 with no note the Notes title is left out; a note's buttons are done or reopen, and unpin", async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 2 }) }, NO_RECORDS)
+  await start($)
+  await cmd($, 'memory')
+  expect((await memTexts($)).map(t => t.text)).not.toContain('Notes')
+  await cmd($, 'note pinned one')
+  await cmd($, 'memory')
+  expect(await labelsOf($)).toEqual(expect.arrayContaining(['done', 'unpin']))
+  await pressLabel($, 'done')
+  await until(seen.clock, async () => (keptIn(seen).notes as { status: string }[])[0]?.status === 'done')
+  await until(seen.clock, async () => (await labelsOf($)).includes('reopen'))
+  expect(await rowOf($, 'n2')).toMatch(/^\s*✓ n2/)
+  await pressLabel($, 'unpin')
+  await until(seen.clock, async () => keptIn(seen).notes.length === 0)
+  expect(seen.files[MEM]).not.toContain('pinned one')
+})
+
+test('013 C-6 FR-009 US4-2 unpin removes the note and its text from the file; an id not kept says so', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 3, notes: [{ id: 'n1', at: 1, text: 'gone soon', status: 'open' }, { id: 'n2', at: 2, text: 'stays', status: 'open' }] }) }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'unpin n1')).text).toBe('unpinned n1.')
+  expect(seen.files[MEM]).not.toContain('gone soon')
+  expect(keptIn(seen).notes).toMatchObject([{ id: 'n2' }])
+  expect((await cmd($, 'unpin n9')).text).toBe('no note n9.')
+  expect((await cmd($, 'unpin p1')).text).toBe('no note p1.')
+})
+
+test('013 C-7 FR-011 SC-004 forget deletes every prompt and note: the file holds none of their text, and keeps the history setting', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 5, prompts: [
+    { id: 'p1', at: 1, text: 'alpha prompt text', status: 'open' },
+    { id: 'p2', at: 2, text: 'bravo prompt text', status: 'done' },
+    { id: 'p3', at: 3, text: 'charlie prompt text', status: 'dropped' },
+  ], notes: [{ id: 'n4', at: 4, text: 'delta note text', status: 'open' }] }) }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'forget')).text).toBe('forgot 3 prompts and 1 notes.')
+  for (const word of ['alpha', 'bravo', 'charlie', 'delta']) expect(seen.files[MEM]).not.toContain(word)
+  expect(keptIn(seen)).toMatchObject({ version: 1, history: true, prompts: [], notes: [] })
+  expect((await cmd($, 'forget')).text).toBe('forgot 0 prompts and 0 notes.')
+})
+
+test('013 C-8 FR-017 forget on an unreadable memory writes the empty memory over it; on a newer version it leaves the file as it is', async ($, on) => {
+  const seen = await world(on, { [MEM]: '{not json' }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'forget')).text).toBe('forgot the unreadable memory.')
+  expect(keptIn(seen)).toEqual({ version: 1, history: false, next: 1, prompts: [], notes: [] })
+})
+
+test('013 C-8 M-2 forget on a memory of another version answers the notice and leaves the file as it is', async ($, on) => {
+  const v2 = JSON.stringify({ version: 2, history: true, next: 1, prompts: [], notes: [] })
+  const seen = await world(on, { [MEM]: v2 }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'forget')).text).toBe(M2)
+  await quiet(seen)
+  expect(seen.files[MEM]).toBe(v2)
+  expect(seen.writes).toEqual([])
+})
+
+test('013 FR-009 FR-011 M-1 note and unpin on an unusable memory answer the notice and write nothing', async ($, on) => {
+  const seen = await world(on, { [MEM]: '{not json' }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'note hello')).text).toBe(M1)
+  expect((await cmd($, 'unpin n1')).text).toBe(M1)
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+})
+
+test('013 plan D2 FR-011 in a git repository without .specify/ note, unpin and forget work, and forget leaves no text in the file', async ($, on) => {
+  const seen = await world(on, {}, NO_RECORDS)
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  await cmd($, 'history on')
+  await send($, 'a git only prompt')
+  await until(seen.clock, async () => seen.writes.length > 1)
+  expect((await cmd($, 'note a git only note')).text).toBe('pinned n2.')
+  expect((await cmd($, 'unpin n2')).text).toBe('unpinned n2.')
+  await cmd($, 'note another git only note')
+  expect((await cmd($, 'forget')).text).toBe('forgot 1 prompts and 1 notes.')
+  expect(seen.files[GIT_MEM] ?? '').not.toContain('git only')
+})
+
+test('013 FR-012 clear does not erase the memory: nothing is written and the pane still lists the entries', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ next: 3, prompts: [{ id: 'p1', at: 1, text: 'survives clear', status: 'open' }], notes: [{ id: 'n2', at: 2, text: 'note survives', status: 'open' }] }) })
+  await start($)
+  const before = seen.files[MEM]
+  await clearCmd($)
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+  expect(seen.files[MEM]).toBe(before)
+  await cmd($, 'memory')
+  expect(await memJoined($)).toContain('survives clear')
+  expect(await memJoined($)).toContain('note survives')
+})
+
+test('013 C-9 any other argument answers the list of arguments, and changes nothing', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'foo')).text).toBe(C9('foo'))
+  expect((await cmd($, 'memry')).text).toBe(C9('memry'))
+  expect(seen.writes).toEqual([])
+  expect(seen.commands.find(c => c.name === 'speckit-board')?.argumentHint).toBe('[status|refresh|band|clear|memory|history|mark|note|unpin|forget]')
+})

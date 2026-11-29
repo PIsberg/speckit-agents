@@ -92,7 +92,7 @@ Shared references:
 
 ### Phase 3: The memory pane and marks (US1, US2)
 
-- [ ] T007 [US1] Tests in `tests/board.test.tsx` with a pane mounted as `mountPane` :695 does, for
+- [X] T007 [US1] Tests in `tests/board.test.tsx` with a pane mounted as `mountPane` :695 does, for
   `{ component: 'Pane', requestId: 'speckit-memory' }`: contracts C-1, C-4, P-1 to P-6, M-1, M-2, M-4 to
   M-6; FR-002 (the M-4 line), FR-003 (ticking 2 tasks shows `6/10` after one poll, through `poll` :124;
   a prompt with no feature and one whose folder lost its tasks.md show none), FR-004 (pane buttons and
@@ -115,7 +115,7 @@ Shared references:
 
 ### Phase 4: Notes and forget (US4)
 
-- [ ] T009 [US4] Tests in `tests/board.test.tsx`: contracts C-5 to C-9, P-3, FR-009, FR-011, US4-1,
+- [X] T009 [US4] Tests in `tests/board.test.tsx`: contracts C-5 to C-9, P-3, FR-009, FR-011, US4-1,
   US4-2, SC-001 (1 note), SC-004 (after `forget`, the file's text holds none of 3 prompts' and 1
   note's text), the edge case "`/speckit-board clear` does not erase the memory", and `mark` on a note.
   Update the unknown-argument test :659 and `test/e2e.test.mjs`'s `foo` answer :568 to C-9. Plan D2
