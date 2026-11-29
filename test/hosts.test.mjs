@@ -151,3 +151,55 @@ test('011 T003: an unknown host name gets one message and no decision, and a mis
   assert.match(JSON.parse(gone.stdout).systemMessage, /speckit-hosts\.mjs.*reinstall/i);
 });
 
+// ---- 011 T007, FR-014, FR-018, SC-001: what holds on which host ----------------------------------------
+const unescapedCells = (line) => { const out = []; let cur = ''; for (let i = 1; i < line.length; i++) { if (line[i] === '\\' && line[i + 1] === '|') { cur += '\\|'; i++; } else if (line[i] === '|') { out.push(cur.trim()); cur = ''; } else cur += line[i]; } return out; };
+const tableAfter = (text, heading) => {
+  const at = text.indexOf(`\n${heading}\n`);
+  assert.ok(at >= 0, `${heading} is in the document`);
+  const lines = []; let on = false;
+  for (const l of text.slice(at + heading.length + 2).split(/\r?\n/)) { if (l.startsWith('|')) { on = true; lines.push(l); } else if (on) break; else if (/^#{1,6} /.test(l)) break; }
+  return lines;
+};
+// A test a cell names: "<file>: <title>" must be a test( of that file with exactly that title.
+function assertTestExists(evidence, where) {
+  const m = /^(test\/[\w.-]+\.test\.mjs): (.+)$/.exec(evidence);
+  assert.ok(m, `${where}: evidence is "<test file>: <test name>" or "live: <heading>", got ${evidence}`);
+  const src = fs.readFileSync(path.join(ROOT, m[1]), 'utf8');
+  const titles = [...src.matchAll(/^test\((['"`])((?:\\.|(?!\1).)*)\1/gm)].map((x) => x[2].replace(/\\(['"`\\])/g, '$1'));
+  assert.ok(titles.includes(m[2]), `${where}: ${m[1]} has no test named "${m[2]}"`);
+}
+test('011 T007 FR-014 SC-001: GUARDRAILS has one entry per row of README\'s guardrail table, each host held with evidence or not with a reason', async () => {
+  const { GUARDRAILS } = await hosts();
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const rows = tableAfter(readme, '### Guardrails').slice(2).map((l) => unescapedCells(l)[0]);
+  assert.ok(rows.length >= 30, `README's guardrail table was read: ${rows.length} rows`);
+  assert.deepEqual(GUARDRAILS.map((g) => g.rule), rows, 'the same rows in the same order');
+  const docs = fs.readFileSync(path.join(ROOT, 'docs', 'hosts.md'), 'utf8');
+  for (const g of GUARDRAILS) {
+    for (const host of ['claude', 'codex', 'antigravity']) {
+      const c = g[host];
+      const where = `${g.rule} on ${host}`;
+      assert.ok(c && ['held', 'weaker', 'not held'].includes(c.status), `${where}: a status`);
+      if (c.status === 'held') {
+        assert.ok(typeof c.evidence === 'string' && c.evidence, `${where}: held needs evidence`);
+        if (c.evidence.startsWith('live: ')) assert.ok(docs.includes(`\n## ${c.evidence.slice(6)}\n`) || docs.includes(`\n### ${c.evidence.slice(6)}\n`), `${where}: docs/hosts.md has the heading "${c.evidence.slice(6)}"`);
+        else assertTestExists(c.evidence, where);
+      } else {
+        assert.ok(typeof c.reason === 'string' && c.reason.length > 10, `${where}: ${c.status} needs a reason`);
+      }
+    }
+    assert.equal(g.claude.status, 'held', `${g.rule}: Claude Code is the reference host`);
+  }
+});
+test('011 T007 FR-014 FR-018: docs/hosts.md shows the table the data renders, and each measured row names its test or live check', async () => {
+  const { renderGuardrails } = await hosts();
+  const docs = fs.readFileSync(path.join(ROOT, 'docs', 'hosts.md'), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(tableAfter(docs, '## Guardrails by host').join('\n'), renderGuardrails(), 'docs/hosts.md, "Guardrails by host", equals renderGuardrails()');
+  const measured = tableAfter(docs, '## Measured behaviour').slice(2).map(unescapedCells);
+  assert.ok(measured.length >= 3, 'the measured rows the code depends on are listed');
+  for (const cells of measured) {
+    const heldBy = cells.at(-1).replace(/\\\|/g, '|');
+    if (heldBy.startsWith('live: ')) assert.ok(docs.includes(`\n## ${heldBy.slice(6)}\n`) || docs.includes(`\n### ${heldBy.slice(6)}\n`), `a heading "${heldBy.slice(6)}"`);
+    else assertTestExists(heldBy, `measured row "${cells[1]}"`);
+  }
+});

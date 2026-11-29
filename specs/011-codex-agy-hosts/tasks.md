@@ -68,17 +68,16 @@ as before.
 
 **Slice F3**: what holds where (FR-014, FR-016, FR-018, SC-001)
 
-- [ ] T007 [US3] Test the guardrail table in `test/hosts.test.mjs`. Covers FR-014, FR-016, FR-018,
-  SC-001, contracts/hosts.md sections 4 and 5. `GUARDRAILS` has one entry per row of README.md's
+- [X] T007 [US3] Test the guardrail table in `test/hosts.test.mjs`. Covers FR-014, FR-018,
+  SC-001, contracts/hosts.md section 5. `GUARDRAILS` has one entry per row of README.md's
   guardrail table (`mdSection` of test/install.test.mjs reads it); every host cell is `held` with
   evidence that names an existing test or a heading of `docs/hosts.md`, or `weaker` or `not held` with a
   reason; `docs/hosts.md`'s table equals what the data renders; each "Measured behaviour" row there names
-  its test or live check. `check` with `--host codex` prints a `weaker:` line per such entry and with no
-  host prints none (a fresh armed record laid by hand, data-model.md).
-- [ ] T008 [US3] Implement `export const GUARDRAILS` and `export function renderGuardrails(): string` in
+  its test or live check. (The `weaker:` lines of `check` are T018's: `check` runs only from an installed
+  copy, and the installer has no `--host` before T017.)
+- [X] T008 [US3] Implement `export const GUARDRAILS` and `export function renderGuardrails(): string` in
   `hooks/speckit-hosts.mjs`, with Claude Code's column `held` from today's tests and the two new columns
-  `not held` ("not built yet") until their pull requests fill them; the `weaker:` and `newer:` lines in
-  `check` (hooks/speckit-team.mjs:1617); new `docs/hosts.md`; README.md ("Guardrails", "Test suite"
+  `not held` ("not built yet") until their pull requests fill them; new `docs/hosts.md`; README.md ("Guardrails", "Test suite"
   counts), CLAUDE.md (Layout, Rules: the edge and the table) and `docs/rules.md` where a rule's holder
   changes (FR-023 (No test: docs)).
 
@@ -162,10 +161,11 @@ and every case fails with the installed hook replaced by one that does nothing.
 - [ ] T018 [US2] Test in `test/hosts.test.mjs`. Covers FR-015, FR-016, US2-1, US2-2, US2-3, US2-5,
   SC-005, contracts/hosts.md section 4. `check` with `--host codex`: exit 1 naming the trust step with no
   armed record, with one older than 60 seconds, and with one of another build; exit 0 after a
-  `PreToolUse` payload whose command is the hook's own `check` went through `role`; a `newer:` line when
-  a stand-in `codex` on `PATH` reports a version above `package.json`'s `config.codex`.
+  `PreToolUse` payload whose command is the hook's own `check` went through `role`; then one `weaker:`
+  line per `GUARDRAILS` entry that is weaker or not held on Codex, and none with no host; a `newer:` line
+  when a stand-in `codex` on `PATH` reports a version above `package.json`'s `config.codex`.
 - [ ] T019 [US2] Implement the armed record in `role` mode and its test in `check`
-  (hooks/speckit-team.mjs:1617); `"codex"` in `package.json` `config`, held by a new case in
+  (hooks/speckit-team.mjs:1617), with the `weaker:` and `newer:` lines; `"codex"` in `package.json` `config`, held by a new case in
   `test/versions.test.mjs`.
 
 **Slice C6**: one source per prompt (FR-002, FR-025)

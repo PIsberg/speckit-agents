@@ -15,6 +15,8 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
 - `docs/rules.md`: every rule of the skills and agents and what holds it: hook, script, pinned text, or
   nothing. A section added, changed or dropped fails `test/rules.test.mjs` until its entry is reviewed.
 - `docs/architecture.md`: pipeline overview, security-reviewer dual-gate lifecycle, and diagram prompt.
+- `docs/hosts.md`: which assistants the team installs for (Claude Code today; Codex and Antigravity are
+  feature 011), the guardrail table by host, and what was measured about each.
 - `.specify/memory/constitution.md`: the rules every change is held to (tests first, guardrails never
   fail silently, docs in the same change).
 - `specs/<NNN-feature>/`: one feature's spec, plan, contracts and tasks, and the decisions behind it.
@@ -25,6 +27,8 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
 - `hooks/speckit-team.mjs`: every guardrail, one script; modes `scope`, `gate`, `verdict`, `result`,
   `ends`, `start`, `lane`, `patch`, `relay`, `project`, `check`, `decisions`, `clarifications`, `phase`, `probe`. `hooks/speckit-drift.mjs`: the drift check, installed
   beside it and loaded at spec-gatekeeper's `APPROVED` (#228); `tools/drift.mjs` is its command line.
+  `hooks/speckit-hosts.mjs` (011): the host edge, read only when a hook command starts with `--host <name>`
+  for a host other than `claude`; it is not installed for Claude Code.
 - `skills/<name>/SKILL.md`: `/speckit-team` runs the pipeline, `/speckit-patch` the fast track (one
   `patcher`), `/speckit-triage` suggests a track and runs nothing.
 - `skills/speckit-role-<role>/SKILL.md`: not in the repo; `install.mjs` generates eight from
@@ -51,7 +55,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   when it builds features here.
 
 ## Verify
-- `npm test`: every suite, no network beyond localhost, 857 tests (the files and what each runs:
+- `npm test`: every suite, no network beyond localhost, 868 tests (the files and what each runs:
   README.md, "Test suite"), through `tools/test.mjs`, which takes `node --test` options and files
   (`node tools/test.mjs --test-name-pattern=x test/hook.test.mjs`). Tests that need `claude` skip
   without it. `SPECKIT_E2E_CONCURRENCY=1` runs the e2e tests one by one; `SPECKIT_E2E_TIME_SCALE=3`
@@ -127,6 +131,10 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   one message's calls in order, its side-by-side slices on calls in one message running together and on
   a worktree starting from the last commit; `test/e2e.test.mjs` pins all three. patcher's skip of a read after a
   read (#444) relies on Claude Code running a Bash call that writes alone in its message, pinned there too (#449).
+- The host edge (011): the hook decides on Claude Code's payloads; `fromHost` and `toHost` in `hooks/speckit-hosts.mjs`
+  translate another host's. A guardrail never branches on the host. `GUARDRAILS` there has one entry per row of
+  README.md's guardrail table, in its order: a row added, moved or reworded in its first cell needs the same change
+  there and in `docs/hosts.md`. Held by `test/hosts.test.mjs`, with the rule that no host flag changes nothing.
 
 The SPECKIT block below is Spec Kit's: `speckit-plan` rewrites it to name the plan of the feature it
 planned last. Read that plan only when you work on that feature.
