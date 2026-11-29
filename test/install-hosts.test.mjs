@@ -1,0 +1,205 @@
+// Run: npm test (or node tools/test.mjs test/install-hosts.test.mjs)
+// Feature 011: the installer for a host other than Claude Code, into throwaway config folders. Codex first
+// (contracts/hosts.md section 1). Nothing here starts Codex: test/e2e-codex.test.mjs does.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { repo } from './hook-helpers.mjs';
+import { manifestFromAgents } from './hosts-helpers.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const AGENTS = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer', 'patcher'];
+const tmp = (name = 'skih-') => fs.mkdtempSync(path.join(os.tmpdir(), name));
+// A Claude config folder of its own for every call, so a test never reads or writes the developer's.
+function install(args, env = {}) {
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'install.mjs'), ...args], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: tmp('skih-claude-'), CODEX_HOME: path.join(tmp('skih-codexenv-'), 'unused'), ...env } });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+const codex = (dir, ...more) => install(['--host', 'codex', '--codex-dir', dir, ...more]);
+const tree = (dir) => {
+  const out = {};
+  const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name), `${rel}${e.name}/`); else out[rel + e.name] = fs.readFileSync(path.join(d, e.name), 'utf8'); } };
+  if (fs.existsSync(dir)) walk(dir, '');
+  return out;
+};
+const fwd = (p) => p.split(path.sep).join('/');
+const read = (dir, rel) => fs.readFileSync(path.join(dir, rel), 'utf8');
+const bodyOf = (role) => { const t = fs.readFileSync(path.join(ROOT, 'agents', `${role}.md`), 'utf8').replace(/\r\n/g, '\n'); return t.slice(t.indexOf('\n---\n', 4) + 5); };
+const STAMP = /speckit-agents: managed by install\.mjs \(speckit-agents \S+, build ([0-9a-f]{12})\)/;
+
+test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, three skills, the hook scripts and the manifest into Codex\'s own places', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  const r = codex(dir);
+  assert.equal(r.status, 0, r.out);
+  const files = Object.keys(tree(dir)).sort();
+  assert.deepEqual(files, [...AGENTS.map((a) => `agents/${a}.toml`), 'hooks.json', 'hooks/speckit-agents.install.json', 'hooks/speckit-drift.mjs', 'hooks/speckit-hosts.mjs',
+    'hooks/speckit-roles.json', 'hooks/speckit-team.mjs', 'skills/speckit-patch/SKILL.md', 'skills/speckit-team/SKILL.md', 'skills/speckit-triage/SKILL.md'].sort());
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  const build = STAMP.exec(read(dir, 'hooks/speckit-team.mjs'))?.[1];
+  assert.ok(build, 'the installed hook carries the build stamp');
+  for (const role of AGENTS) {
+    const toml = read(dir, `agents/${role}.toml`).replace(/\r\n/g, '\n');
+    assert.equal(STAMP.exec(toml)?.[1], build, `${role}: stamped with the hook's build`);
+    assert.match(toml, new RegExp(`^name = "${role}"$`, 'm'));
+    assert.match(toml, /^description = ".+"$/m);
+    assert.doesNotMatch(toml, /^model\b/m, `${role}: no model on another host (FR-005)`);
+    assert.doesNotMatch(toml, /\{\{HOOK\}\}/);
+    const body = /^developer_instructions = '''\n([\s\S]*)\n'''\n?$/m.exec(toml)?.[1];
+    assert.equal(body, bodyOf(role).replaceAll('{{HOOK}}', hook).replace(/\n+$/, ''), `${role}: the body is the agent file's, one source`);
+    assert.ok(!body.includes("'''"), 'a literal TOML string cannot hold its own delimiter');
+  }
+  for (const s of ['speckit-team', 'speckit-patch', 'speckit-triage']) {
+    const text = read(dir, `skills/${s}/SKILL.md`);
+    assert.match(text, new RegExp(`^name: ${s}$`, 'm'));
+    assert.equal(STAMP.exec(text)?.[1], build);
+    assert.doesNotMatch(text, /\{\{HOOK\}\}/);
+  }
+  const hooks = JSON.parse(read(dir, 'hooks.json')).hooks;
+  assert.deepEqual(Object.keys(hooks).sort(), ['PostToolUse', 'PreToolUse', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);
+  for (const [event, groups] of Object.entries(hooks)) {
+    assert.equal(groups.length, 1, event);
+    assert.deepEqual(groups[0].hooks, [{ type: 'command', command: `node "${hook}" --host codex role`, timeout: 15 }], event);
+  }
+  assert.equal(hooks.PreToolUse[0].matcher, '.*', 'every tool call (plan D1)');
+  assert.equal(JSON.parse(read(dir, 'hooks/speckit-agents.install.json')).host, 'codex');
+  // US2-4: the trust step comes first and is marked required.
+  const next = r.out.slice(r.out.indexOf('Next:'));
+  assert.match(next.split('\n')[1], /^\s*1\. Required: trust the team's hooks/);
+  assert.match(next, /\/hooks/);
+  assert.match(next, /\$speckit-team/);
+});
+
+test('011 T009 FR-007: the roles manifest is each agent\'s frontmatter and Claude Code\'s settings gates, of the hook\'s build', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const m = JSON.parse(read(dir, 'hooks/speckit-roles.json'));
+  const mine = manifestFromAgents();
+  assert.deepEqual(Object.keys(m.roles).sort(), [...AGENTS].sort());
+  for (const role of AGENTS) assert.deepEqual(m.roles[role], mine.roles[role], role);
+  assert.equal(m.build, STAMP.exec(read(dir, 'hooks/speckit-team.mjs'))[1]);
+  assert.match(m.managedBy, /speckit-agents: managed by install\.mjs/);
+  // The main session's commands are the ones a Claude Code install puts in settings.json.
+  const claude = tmp('skih-claude-');
+  assert.equal(install(['--claude-dir', claude]).status, 0);
+  const gates = JSON.parse(read(claude, 'settings.json')).hooks;
+  const expected = Object.fromEntries(Object.entries(gates).map(([event, groups]) => [event, groups.map((g) => ({ matcher: g.matcher, args: [g.hooks[0].command.split(' ').at(-1)] }))]));
+  assert.deepEqual(m.session, expected);
+});
+
+test('011 T016: the installed Codex hook holds a role to its lane through the installed manifest', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const hook = path.join(dir, 'hooks', 'speckit-team.mjs');
+  const r = repo();
+  const run = (args, p) => { const x = spawnSync(process.execPath, [hook, ...args], { input: JSON.stringify({ cwd: r.dir, ...p }), encoding: 'utf8' }); assert.equal(x.status, 0, x.stderr); return x.stdout ? JSON.parse(x.stdout) : null; };
+  run(['verdict'], { hook_event_name: 'SubagentStop', last_assistant_message: 'ok\n\nVERDICT: PASS' });
+  const call = (rel) => run(['--host', 'codex', 'role'], { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', agent_type: 'implementer', agent_id: 'i1', session_id: 's1',
+    tool_input: { input: `*** Begin Patch\n*** Add File: ${rel}\n+x\n*** End Patch\n` } });
+  assert.match(call('test/app.test.js')?.hookSpecificOutput?.permissionDecisionReason ?? '', /may not change tests/);
+  assert.equal(call('src/main/New.java'), null);
+});
+
+test('011 T016 FR-003 FR-004 US6-2 SC-006: the user\'s hooks keep their bytes and order, a rerun changes nothing, and uninstall leaves the folder as it was', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const dir = path.join(tmp(), 'codex-home');
+    fs.mkdirSync(path.join(dir, 'hooks'), { recursive: true });
+    const mine = { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'my-own hook', timeout: 4 }] }], SessionStart: [{ hooks: [{ type: 'command', command: 'echo hi' }] }], Stop: [] } };
+    fs.writeFileSync(path.join(dir, 'hooks.json'), JSON.stringify(mine, null, 4).replace(/\n/g, eol) + eol);
+    fs.writeFileSync(path.join(dir, 'config.toml'), 'model = "x"\n[features]\nhooks = true\n');
+    fs.writeFileSync(path.join(dir, 'hooks', 'my-own.sh'), '#!/bin/sh\n');
+    const before = tree(dir);
+    assert.equal(codex(dir).status, 0);
+    const after = JSON.parse(read(dir, 'hooks.json'));
+    assert.deepEqual(after.hooks.PreToolUse[0], mine.hooks.PreToolUse[0], 'the user\'s entry stays first and unchanged');
+    assert.equal(after.hooks.PreToolUse.length, 2);
+    assert.deepEqual(after.hooks.SessionStart, mine.hooks.SessionStart);
+    assert.deepEqual(after.hooks.Stop, []);
+    assert.equal(read(dir, 'hooks.json').includes('\r\n'), eol === '\r\n', 'the file keeps its line endings');
+    assert.match(read(dir, 'hooks.json'), /\n {4}"hooks"/, 'and its indentation');
+    assert.equal(read(dir, 'config.toml'), before['config.toml'], 'config.toml is never rewritten');
+    // Idempotent.
+    const installed = tree(dir);
+    const again = codex(dir);
+    assert.equal(again.status, 0, again.out);
+    assert.deepEqual(tree(dir), installed);
+    assert.doesNotMatch(again.out, /^(install|update|backup)\s/m, again.out);
+    // Uninstall: byte for byte what was there.
+    const un = codex(dir, '--uninstall');
+    assert.equal(un.status, 0, un.out);
+    assert.deepEqual(tree(dir), before);
+  }
+  // Into a folder that did not exist: nothing is left behind.
+  const fresh = path.join(tmp(), 'codex-home');
+  assert.equal(codex(fresh).status, 0);
+  assert.equal(codex(fresh, '--uninstall').status, 0);
+  assert.deepEqual(tree(fresh), {});
+  assert.equal(fs.existsSync(fresh), false, 'the folder the installer made is gone');
+});
+
+test('011 T016 FR-001 FR-003: an unknown host, a hooks file that is not JSON, a file that is not the installer\'s and a Claude Code option stop the install with nothing written', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  for (const args of [['--host', 'gemini'], ['--host'], ['--host', 'codex', '--codex-dir'], ['--host', 'codex', '--codex-dir', dir, '--board'], ['--host', 'codex', '--codex-dir', dir, '--no-fork'],
+    ['--host', 'codex', '--codex-dir', dir, '--models', 'fast'], ['--host', 'codex', '--codex-dir', dir, '--claude-dir', tmp()], ['--codex-dir', dir]]) {
+    const r = install(args);
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, /^ERROR: /m);
+    assert.equal(fs.existsSync(dir), false, `${args.join(' ')} wrote something`);
+  }
+  assert.match(install(['--host', 'gemini']).out, /claude, codex or antigravity/);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'hooks.json'), '{ not json');
+  let before = tree(dir);
+  let r = codex(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.out, /hooks\.json is not valid JSON/);
+  assert.deepEqual(tree(dir), before);
+  fs.writeFileSync(path.join(dir, 'hooks.json'), '{"hooks":{"PreToolUse":"all"}}');
+  before = tree(dir);
+  r = codex(dir);
+  assert.equal(r.status, 1, r.out);
+  assert.deepEqual(tree(dir), before);
+  fs.rmSync(path.join(dir, 'hooks.json'));
+  fs.mkdirSync(path.join(dir, 'agents'));
+  fs.writeFileSync(path.join(dir, 'agents', 'architect.toml'), 'name = "architect"\ndescription = "mine"\n');
+  before = tree(dir);
+  r = codex(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.out, /not installed by speckit-agents/);
+  assert.match(r.out, /architect\.toml/);
+  assert.deepEqual(tree(dir), before);
+  // --force backs the user's file up, and uninstall puts it back.
+  assert.equal(codex(dir, '--force').status, 0);
+  assert.match(read(dir, 'agents/architect.toml'), STAMP);
+  assert.equal(codex(dir, '--uninstall').status, 0);
+  assert.deepEqual(tree(dir), before);
+});
+
+test('011 T016 US3-1 US6-1: with no --host the installer writes what it wrote before, and a Codex install neither reads nor touches a Claude Code folder', () => {
+  const claude = tmp('skih-claude-');
+  assert.equal(install(['--claude-dir', claude]).status, 0);
+  const expected = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'hosts', 'claude-install.json'), 'utf8'));
+  assert.deepEqual(Object.keys(tree(claude)).sort(), expected.files);
+  const s = JSON.parse(read(claude, 'settings.json'));
+  const gates = Object.entries(s.hooks).flatMap(([event, gs]) => gs.map((g) => ({ event, matcher: g.matcher, command: g.hooks[0].command.split(fwd(claude)).join('<dir>'), timeout: g.hooks[0].timeout })));
+  assert.deepEqual(gates, expected.gates);
+  assert.equal(s.permissions.allow.length, expected.allowRules);
+  assert.deepEqual(Object.keys(s).sort(), expected.otherKeys);
+  // A broken Claude Code settings file is no business of a Codex install, and both installs live side by side.
+  const broken = tmp('skih-claude-');
+  fs.writeFileSync(path.join(broken, 'settings.json'), '{ not json');
+  const dir = path.join(tmp(), 'codex-home');
+  const r = install(['--host', 'codex', '--codex-dir', dir], { CLAUDE_CONFIG_DIR: broken });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(Object.keys(tree(broken)), ['settings.json']);
+  const beside = tree(claude);
+  assert.equal(install(['--host', 'codex', '--codex-dir', dir, '--uninstall'], { CLAUDE_CONFIG_DIR: claude }).status, 0);
+  assert.deepEqual(tree(claude), beside, 'uninstalling Codex leaves the Claude Code install as it was');
+  // CODEX_HOME is the default folder.
+  const home = path.join(tmp(), 'from-env');
+  assert.equal(install(['--host', 'codex'], { CODEX_HOME: home }).status, 0);
+  assert.ok(fs.existsSync(path.join(home, 'agents', 'architect.toml')));
+});

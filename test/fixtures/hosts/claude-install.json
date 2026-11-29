@@ -1,0 +1,59 @@
+{
+ "files": [
+  "agents/architect.md",
+  "agents/implementer.md",
+  "agents/load-tester.md",
+  "agents/patcher.md",
+  "agents/product-owner.md",
+  "agents/security-reviewer.md",
+  "agents/spec-auditor.md",
+  "agents/spec-gatekeeper.md",
+  "agents/test-writer.md",
+  "hooks/speckit-agents.install.json",
+  "hooks/speckit-drift.mjs",
+  "hooks/speckit-team.mjs",
+  "settings.json",
+  "skills/speckit-patch/SKILL.md",
+  "skills/speckit-role-architect/SKILL.md",
+  "skills/speckit-role-implementer/SKILL.md",
+  "skills/speckit-role-load-tester/SKILL.md",
+  "skills/speckit-role-product-owner/SKILL.md",
+  "skills/speckit-role-security-reviewer/SKILL.md",
+  "skills/speckit-role-spec-auditor/SKILL.md",
+  "skills/speckit-role-spec-gatekeeper/SKILL.md",
+  "skills/speckit-role-test-writer/SKILL.md",
+  "skills/speckit-team/SKILL.md",
+  "skills/speckit-triage/SKILL.md"
+ ],
+ "gates": [
+  {
+   "event": "PreToolUse",
+   "matcher": "Skill|Agent",
+   "command": "node \"<dir>/hooks/speckit-team.mjs\" gate",
+   "timeout": 15
+  },
+  {
+   "event": "UserPromptExpansion",
+   "matcher": "speckit-implement|speckit\\.implement|speckit-team",
+   "command": "node \"<dir>/hooks/speckit-team.mjs\" gate",
+   "timeout": 15
+  },
+  {
+   "event": "SubagentStart",
+   "matcher": "product-owner|architect|spec-auditor|test-writer|implementer|load-tester|spec-gatekeeper|security-reviewer|patcher",
+   "command": "node \"<dir>/hooks/speckit-team.mjs\" start",
+   "timeout": 15
+  },
+  {
+   "event": "PostToolUse",
+   "matcher": "Agent",
+   "command": "node \"<dir>/hooks/speckit-team.mjs\" relay",
+   "timeout": 15
+  }
+ ],
+ "allowRules": 1,
+ "otherKeys": [
+  "hooks",
+  "permissions"
+ ]
+}

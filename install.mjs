@@ -6,6 +6,11 @@
 //   node install.mjs --dry-run       print what would change, write nothing
 //   node install.mjs --force         overwrite same-named agents it did not install (backs them up)
 //   node install.mjs --claude-dir D  target D instead of $CLAUDE_CONFIG_DIR or ~/.claude
+//   node install.mjs --host codex    install for Codex CLI instead (experimental, feature 011): nine agents as
+//                                    agents/<role>.toml, the three skills, the hook scripts and its entries in
+//                                    hooks.json, into $CODEX_HOME or ~/.codex. Takes --uninstall, --dry-run and
+//                                    --force; the board, fork and model options are Claude Code's and are refused
+//   node install.mjs --host codex --codex-dir D   target D instead
 //   node install.mjs --board         also install the speckit-board mod; later reruns keep it
 //   node install.mjs --no-board      remove the speckit-board mod (only if this installer installed it), keep the team
 //   node install.mjs --no-fork       turn Claude Code's fork subagents off for every project, so
@@ -110,11 +115,41 @@ if (modelsAt >= 0 && !MODEL_TIERS.includes(argv[modelsAt + 1])) {
   console.error(`ERROR: --models takes one of ${MODEL_TIERS.join(', ')}.`);
   process.exit(1);
 }
+// 011: the assistant to install for. Claude Code unless --host names another; each host has its own folder option.
+const HOSTS = ['claude', 'codex', 'antigravity'];
+const hostAt = argv.indexOf('--host');
+if (hostAt >= 0 && !HOSTS.includes(argv[hostAt + 1])) {
+  console.error('ERROR: --host takes one of claude, codex or antigravity.');
+  process.exit(1);
+}
+const host = hostAt >= 0 ? argv[hostAt + 1] : 'claude';
+if (host === 'antigravity') {
+  console.error('ERROR: --host antigravity is not built yet (feature 011, its third pull request). Nothing was written.');
+  process.exit(1);
+}
+const codexDirAt = argv.indexOf('--codex-dir');
+if (codexDirAt >= 0 && (!argv[codexDirAt + 1] || argv[codexDirAt + 1].startsWith('--'))) {
+  console.error('ERROR: --codex-dir needs a directory.');
+  process.exit(1);
+}
+if (codexDirAt >= 0 && host !== 'codex') {
+  console.error('ERROR: --codex-dir goes with --host codex.');
+  process.exit(1);
+}
 // A mistyped flag used to be ignored: `--dryrun` wrote everything and `--unistall` installed.
-const FLAGS = ['--uninstall', '--dry-run', '--force', '--claude-dir', '--board', '--no-board', '--no-fork', '--fork', '--models'];
-const unknown = argv.find((a, i) => !FLAGS.includes(a) && !(i === dirArg + 1 && dirArg >= 0) && !(i === modelsAt + 1 && modelsAt >= 0));
+const FLAGS = ['--uninstall', '--dry-run', '--force', '--claude-dir', '--board', '--no-board', '--no-fork', '--fork', '--models', '--host', '--codex-dir'];
+const valueAt = [dirArg, modelsAt, hostAt, codexDirAt].filter((i) => i >= 0).map((i) => i + 1);
+const unknown = argv.find((a, i) => !FLAGS.includes(a) && !valueAt.includes(i));
 if (unknown !== undefined) {
   console.error(`ERROR: unknown argument ${unknown}. node install.mjs --help lists the flags.`);
+  process.exit(1);
+}
+// The options that are Claude Code's own: on another host each would be accepted and do nothing.
+const CLAUDE_ONLY = { '--board': 'the board mod is a Claude Code plugin', '--no-board': 'the board mod is a Claude Code plugin', '--fork': 'fork subagents are a Claude Code setting',
+  '--no-fork': 'fork subagents are a Claude Code setting', '--models': 'an agent on another host carries no model: it runs on the one that host is set to', '--claude-dir': 'it names a Claude Code folder' };
+const misplaced = host === 'claude' ? undefined : Object.keys(CLAUDE_ONLY).find((f) => argv.includes(f));
+if (misplaced) {
+  console.error(`ERROR: ${misplaced} does not go with --host ${host}: ${CLAUDE_ONLY[misplaced]}. Nothing was written.`);
   process.exit(1);
 }
 const claudeDir = path.resolve(dirArg >= 0 ? argv[dirArg + 1] : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
@@ -144,13 +179,14 @@ const hookPath = path.join(claudeDir, 'hooks', HOOK_FILE).split(path.sep).join('
 // all three shells at once, so such a path is refused before anything is written. Uninstall writes no command.
 const UNQUOTABLE = ["'", '"', '$', '`'];
 const badChar = UNQUOTABLE.find((c) => hookPath.includes(c));
-if (badChar && !uninstall) {
+if (badChar && !uninstall && host === 'claude') {
   console.error(`ERROR: ${claudeDir} holds ${badChar}, which the hook command cannot carry: it is written inside YAML quotes and run `
     + 'through a shell, where it would break the agent files or be expanded, and every guardrail would fail open. '
     + 'Install into a Claude config directory whose path has no \', ", $ or ` (--claude-dir, or CLAUDE_CONFIG_DIR).');
   process.exit(1);
 }
 const hookCommand = (mode) => `node "${hookPath}" ${mode}`;
+const BACKUP = '.bak-speckit-agents';
 const log = (verb, what) => console.log(`${dryRun ? '[dry-run] ' : ''}${verb.padEnd(10)} ${what}`);
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const ours = (f) => (read(f) ?? '').includes(MARKER);
@@ -169,6 +205,10 @@ function remove(file) {
   log('remove', file);
   if (!dryRun) fs.rmSync(file, { recursive: true, force: true });
 }
+
+// 011: another host has its own folder, formats and hooks file, and none of what follows is its business: not Claude
+// Code's settings.json, the role skills, the board or the model tiers. installHost() ends the process.
+if (host !== 'claude') installHost();
 
 // The role skills of /speckit-team --team skill-agents (and the writers' of --team hybrid): one per team role, generated
 // from the agent file.
@@ -256,7 +296,6 @@ readSettings();
 // What this installer created, so uninstall can remove exactly that and nothing else. It carries
 // the ownership marker like every other file the installer writes.
 const manifestFile = path.join(claudeDir, 'hooks', 'speckit-agents.install.json');
-const BACKUP = '.bak-speckit-agents';
 const manifest = (() => {
   const text = read(manifestFile);
   if (text === null || !text.includes(MARKER)) return null;
@@ -685,3 +724,233 @@ Done. Next:
 if (wantBoard) console.log(`  The board: /speckit-board in a session. ${boardResult.added
   ? 'After a git pull here, /reload-plugins picks up its changes.'
   : `Update it with: claude plugin marketplace update ${MARKETPLACE}`}`);
+
+// ---- 011: a host other than Claude Code --------------------------------------------------------------------
+// The hook commands of each agent's frontmatter and of SETTINGS_GATES, for a host whose hooks are global and cannot
+// be tied to an agent: the hook's `role` mode reads this to give the acting role its own rules (data-model.md of
+// feature 011). `args` is a command after the hook path, split on spaces outside double quotes.
+function rolesManifest(agentTexts) {
+  const words = (cmd) => [...cmd.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  const roles = {};
+  for (const [role, text] of Object.entries(agentTexts)) {
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    const close = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+    if (close < 0) throw new Error(`agents/${role}.md has no frontmatter`);
+    const head = lines.slice(1, close);
+    const tools = (head.find((l) => l.startsWith('tools:')) ?? '').slice(6).split(',').map((t) => t.trim()).filter(Boolean);
+    const hooks = {};
+    let list = null; let matcher;
+    for (const line of head.slice(head.indexOf('hooks:') + 1)) {
+      if (/^\S/.test(line)) break;
+      const event = /^ {2}(\w+):\s*$/.exec(line)?.[1];
+      if (event) { list = []; hooks[event] = list; matcher = undefined; continue; }
+      if (/^ {4}- /.test(line)) matcher = /^ {4}- matcher: "(.*)"\s*$/.exec(line)?.[1];
+      const cmd = /^\s+command: 'node "\{\{HOOK\}\}" (.+)'\s*$/.exec(line)?.[1];
+      if (cmd && list) list.push({ ...(matcher === undefined ? {} : { matcher }), args: words(cmd) });
+    }
+    if (!head.includes('hooks:') || !Object.values(hooks).some((l) => l.length)) throw new Error(`agents/${role}.md declares no hook command`);
+    roles[role] = { tools, hooks };
+  }
+  const session = {};
+  for (const { event, matcher, mode = 'gate' } of SETTINGS_GATES) (session[event] ??= []).push({ matcher, args: [mode] });
+  return { managedBy: STAMPED, build: BUILD, roles, session };
+}
+// An agent as Codex reads one: agents/<role>.toml with a name, a description and the body as developer instructions,
+// in a literal string, which TOML copies as written. No model: the role runs on the one Codex is set to (FR-005).
+function tomlAgent(role, text, hookFile) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const close = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+  if (close < 0) throw new Error(`agents/${role}.md has no frontmatter`);
+  const description = (lines.slice(1, close).find((l) => l.startsWith('description:')) ?? '').slice(12).trim();
+  if (!description) throw new Error(`agents/${role}.md has no description`);
+  const body = lines.slice(close + 1).join('\n').replace(/\n+$/, '').replaceAll('{{HOOK}}', hookFile);
+  if (body.includes("'''")) throw new Error(`agents/${role}.md holds ''', which a TOML literal string cannot carry`);
+  return [`# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name = ${JSON.stringify(role)}`,
+    `description = ${JSON.stringify(description)}`, `developer_instructions = '''`, body, "'''", ''].join('\n');
+}
+function installHost() {
+  const dir = path.resolve(codexDirAt >= 0 ? argv[codexDirAt + 1] : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
+  const at = (...r) => path.join(dir, ...r);
+  const relOf = (f) => path.relative(dir, f).split(path.sep).join('/');
+  const hookFile = at('hooks', HOOK_FILE).split(path.sep).join('/');
+  const bad = UNQUOTABLE.find((c) => hookFile.includes(c));
+  if (bad && !uninstall) {
+    console.error(`ERROR: ${dir} holds ${bad}, which the hook command cannot carry through a shell. Install into a folder whose path has none (--codex-dir, or CODEX_HOME).`);
+    process.exit(1);
+  }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // Parsed before anything is written, so a bad hooks.json never leaves a half install behind.
+  const hooksFile = at('hooks.json');
+  const hooksText = read(hooksFile);
+  let current = {};
+  if (hooksText !== null) {
+    try { current = JSON.parse(hooksText); } catch (e) {
+      console.error(`ERROR: ${hooksFile} is not valid JSON (${e.message}). Fix it and run this again; nothing was written.`);
+      process.exit(1);
+    }
+    const problem = settingsShapeProblem(current);
+    if (problem) {
+      console.error(`ERROR: ${hooksFile} is not a hooks file (${problem}). Fix it and run this again; nothing was written.`);
+      process.exit(1);
+    }
+  }
+  const recordFile = at('hooks', 'speckit-agents.install.json');
+  const record = (() => {
+    const text = read(recordFile);
+    if (text === null || !text.includes(MARKER)) return null;
+    try { return JSON.parse(text); } catch { return null; }
+  })();
+  // Codex has one hooks.json for every session and no hooks of an agent's own, so every entry runs `role`, which
+  // picks the acting role's rules. PreToolUse matches every tool (plan D1); PostToolUse only the wait for an agent.
+  const command = `node "${hookFile}" --host ${host} role`;
+  const ENTRIES = [{ event: 'PreToolUse', matcher: '.*' }, { event: 'PostToolUse', matcher: '.*wait.*' }, { event: 'UserPromptSubmit' },
+    { event: 'SubagentStart', matcher: '.*' }, { event: 'SubagentStop', matcher: '.*' }];
+  const mine = (g) => (g.hooks ?? []).some((h) => String(h.command ?? '').includes(HOOK_FILE));
+  const group = ({ matcher }) => ({ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: 'command', command, timeout: 15 }] });
+  // The team's entries updated where they stand, added where they are missing, or taken out; the user's own keep
+  // their place, and a list is dropped only when taking ours out emptied it.
+  const withEntries = (obj, add) => {
+    const next = JSON.parse(JSON.stringify(obj));
+    const hooks = next.hooks ?? {};
+    for (const event of Object.keys(hooks)) {
+      if (!hooks[event].some(mine)) continue;
+      const wanted = add && ENTRIES.find((e) => e.event === event);
+      let placed = false;
+      hooks[event] = hooks[event].flatMap((g) => {
+        if (!mine(g)) return [g];
+        if (!wanted || placed) return [];
+        placed = true;
+        return [group(wanted)];
+      });
+      if (!hooks[event].length) delete hooks[event];
+    }
+    if (add) for (const e of ENTRIES) if (!(hooks[e.event] ?? []).some(mine)) (hooks[e.event] ??= []).push(group(e));
+    if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
+    return next;
+  };
+  const targets = [
+    ...AGENTS.map((role) => ({ src: `agents/${role}.md`, dst: at('agents', `${role}.toml`), role })),
+    ...['speckit-team', 'speckit-triage', 'speckit-patch'].map((n) => ({ src: `skills/${n}/SKILL.md`, dst: at('skills', n, 'SKILL.md') })),
+    ...[HOOK_FILE, DRIFT_FILE, 'speckit-hosts.mjs'].map((n) => ({ src: `hooks/${n}`, dst: at('hooks', n) })),
+  ];
+  const rolesFile = at('hooks', 'speckit-roles.json');
+
+  if (uninstall) {
+    const r = record ?? {};
+    for (const dst of [...targets.map((t) => t.dst), rolesFile]) {
+      if (!fs.existsSync(dst)) continue;
+      if (!ours(dst)) { log('keep', `${dst} (not installed by speckit-agents)`); continue; }
+      remove(dst);
+      if (!dst.endsWith('SKILL.md')) continue;
+      const folder = path.dirname(dst);
+      let rest;
+      try { rest = fs.readdirSync(folder).filter((n) => !(dryRun && n === 'SKILL.md')); } catch { continue; }
+      if (rest.length) { log('keep', `${folder} (not empty)`); continue; }
+      log('remove', folder);
+      if (!dryRun) { try { fs.rmdirSync(folder); } catch { /* gone, or filled meanwhile */ } }
+    }
+    for (const { path: p, backup } of r.forceBackups ?? []) {
+      if (!fs.existsSync(at(backup)) || (fs.existsSync(at(p)) && !ours(at(p)))) continue;
+      log('restore', at(p));
+      if (!dryRun) fs.renameSync(at(backup), at(p));
+    }
+    // hooks.json: the original bytes when nothing else changed it since the install; otherwise what is there now
+    // without the team's entries, in the file's own format.
+    if (hooksText !== null) {
+      const backup = r.hooksBackup ? read(at(r.hooksBackup)) : null;
+      let original = null;
+      try { original = backup === null ? null : JSON.parse(backup); } catch { /* treated as no backup */ }
+      const stripped = keepEmptyContainers(withEntries(current, false), original);
+      if (original !== null && same(original, stripped)) {
+        if (backup === hooksText) log('unchanged', hooksFile); else write(hooksFile, backup);
+      } else if (r.createdHooksFile && same(stripped, {})) remove(hooksFile);
+      else if (!same(stripped, current)) write(hooksFile, serialize(stripped, styleOf(hooksText)));
+      if (r.hooksBackup) remove(at(r.hooksBackup));
+    }
+    remove(recordFile);
+    for (const d of r.createdDirs ?? []) {
+      try {
+        if (fs.readdirSync(at(d)).length) { log('keep', `${at(d)} (not empty)`); continue; }
+        log('remove', at(d));
+        if (!dryRun) fs.rmdirSync(at(d));
+      } catch { /* already gone */ }
+    }
+    console.log(`\nUninstalled from ${dir}. Per-repo audit state stays in each repo's .git/speckit-team/ (safe to delete).`);
+    process.exit(0);
+  }
+
+  const [nodeMajor] = process.versions.node.split('.').map(Number);
+  if (nodeMajor < 22) {
+    console.error(`ERROR: Node ${process.versions.node} found; the hooks need Node 22 or newer.`);
+    process.exit(1);
+  }
+  // Rendered before anything is written, so a source that cannot be rendered writes nothing.
+  const rendered = new Map();
+  try {
+    const agentTexts = {};
+    for (const { src, dst, role } of targets) {
+      const text = fs.readFileSync(path.join(SRC, src), 'utf8');
+      if (role) agentTexts[role] = text;
+      rendered.set(dst, role ? tomlAgent(role, text, hookFile) : text.replaceAll('{{HOOK}}', hookFile).replace(MARKER, STAMPED));
+    }
+    rendered.set(rolesFile, `${JSON.stringify(rolesManifest(agentTexts), null, 1)}\n`);
+  } catch (e) {
+    console.error(`ERROR: ${e.message}`);
+    process.exit(1);
+  }
+  const collisions = [...rendered.keys(), recordFile].filter((dst) => fs.existsSync(dst) && !ours(dst));
+  if (collisions.length && !force) {
+    console.error('ERROR: these files exist and were not installed by speckit-agents:');
+    for (const dst of collisions) console.error(`  ${dst}`);
+    console.error(`Rename your own, or rerun with --force to back them up (*${BACKUP}) and replace them.`);
+    process.exit(1);
+  }
+
+  console.log(`Installing the Spec Kit agent team for Codex into ${dir}\n`);
+  // Recorded before anything is written: which of these folders this install creates, innermost first.
+  const createdDirs = [...new Set([...(record?.createdDirs ?? []), ...['agents', 'hooks', 'skills', '.'].filter((d) => !fs.existsSync(at(d)))])];
+  const forceBackups = [...(record?.forceBackups ?? [])];
+  for (const [dst, text] of rendered) {
+    if (collisions.includes(dst)) {
+      log('backup', `${dst} -> ${path.basename(dst)}${BACKUP}`);
+      if (!dryRun) fs.copyFileSync(dst, `${dst}${BACKUP}`);
+      forceBackups.push({ path: relOf(dst), backup: relOf(`${dst}${BACKUP}`) });
+    }
+    write(dst, text);
+  }
+  // One backup of the user's own hooks.json, taken the first time this installer changes it.
+  const next = withEntries(current, true);
+  let hooksBackup = record?.hooksBackup ?? null;
+  if (same(next, current) && hooksText !== null) log('unchanged', hooksFile);
+  else {
+    if (hooksText !== null && !hooksBackup) {
+      hooksBackup = `hooks.json${BACKUP}`;
+      log('backup', `${hooksFile} -> ${hooksBackup}`);
+      if (!dryRun) fs.writeFileSync(at(hooksBackup), hooksText);
+    }
+    write(hooksFile, serialize(next, styleOf(hooksText)));
+  }
+  write(recordFile, `${JSON.stringify({ managedBy: MARKER, build: BUILD, version: VERSION, host, createdDirs,
+    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: ENTRIES.map(group) }, null, 2)}\n`);
+
+  if (!dryRun) {
+    // Run the installed hook as Codex will. Outside a Spec Kit repo it must exit 0 with nothing to say.
+    const smoke = spawnSync('node', [hookFile, '--host', host, 'role'], { input: '{}', encoding: 'utf8', cwd: os.tmpdir(), shell: false });
+    if (smoke.status !== 0 || smoke.stdout) {
+      console.error(`\nERROR: the installed hook does not run: ${smoke.error?.message ?? (smoke.stderr || smoke.stdout)}`);
+      console.error('Every guardrail fails open until this is fixed. Is `node` on the PATH Codex sees?');
+      process.exit(1);
+    }
+    log('verified', 'installed hook runs');
+  }
+  for (const [cmd, why] of [['git', 'required by every hook'], ['codex', 'Codex CLI itself']].filter(([cmd]) => !have(cmd))) console.log(`WARNING: \`${cmd}\` not found on PATH (${why}).`);
+  console.log(`
+Done. Next:
+  1. Required: trust the team's hooks. Start codex, type /hooks and trust the speckit-agents entries. Codex runs no
+     hook you have not trusted and says nothing when it skips one, so until then no guardrail is in force.
+  2. See that Codex has hooks and agents on: codex features list shows hooks and multi_agent as true.
+  3. In a repo set up with Spec Kit, run a feature: $speckit-team <feature idea>
+  4. A small change: $speckit-patch <change>
+  Codex support is experimental: docs/hosts.md says what holds there and what does not.`);
+  process.exit(0);
+}

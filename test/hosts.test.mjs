@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HOOK, repo } from './hook-helpers.mjs';
+import { manifestFromAgents } from './hosts-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOSTS_FILE = path.join(ROOT, 'hooks', 'speckit-hosts.mjs');
@@ -211,31 +212,6 @@ test('011 T007 FR-014 FR-018: docs/hosts.md shows the table the data renders, an
 // agent_type and runs the commands that role's Claude Code frontmatter has for the event, read from the
 // manifest the installer writes beside the hook (data-model.md). The manifest here is built by this test's
 // own reading of agents/*.md, so it cannot share a mistake with the installer's (T016 holds that one).
-const splitArgs = (s) => [...s.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
-function manifestFromAgents() {
-  const roles = {};
-  for (const f of fs.readdirSync(path.join(ROOT, 'agents')).filter((n) => n.endsWith('.md'))) {
-    const fm = fs.readFileSync(path.join(ROOT, 'agents', f), 'utf8').replace(/\r\n/g, '\n').split('\n---\n')[0];
-    const hooks = {}; let event = null; let matcher = null;
-    for (const line of fm.split('\n')) {
-      const ev = /^ {2}(PreToolUse|Stop):\s*$/.exec(line);
-      if (ev) { event = ev[1]; hooks[event] = []; matcher = null; continue; }
-      const m = /^ {4}- matcher: "(.*)"\s*$/.exec(line);
-      if (m) { matcher = m[1]; continue; }
-      if (/^ {4}- hooks:\s*$/.test(line)) { matcher = null; continue; }
-      const c = /command: 'node "\{\{HOOK\}\}" (.*)'\s*$/.exec(line);
-      if (c && event) hooks[event].push({ ...(matcher !== null ? { matcher } : {}), args: splitArgs(c[1]) });
-    }
-    roles[f.replace(/\.md$/, '')] = { tools: (/^tools: (.*)$/m.exec(fm)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean), hooks };
-  }
-  const nine = Object.keys(roles).join('|');
-  return { managedBy: 'speckit-agents: managed by install.mjs', build: null, roles, session: {
-    PreToolUse: [{ matcher: 'Skill|Agent', args: ['gate'] }],
-    UserPromptExpansion: [{ matcher: 'speckit-implement|speckit\\.implement|speckit-team', args: ['gate'] }],
-    SubagentStart: [{ matcher: nine, args: ['start'] }],
-    PostToolUse: [{ matcher: 'Agent', args: ['relay'] }],
-  } };
-}
 // A team folder as the installer lays one for Codex: hooks/ with the three scripts and the manifest (null: none).
 function teamCopy(manifest = manifestFromAgents()) {
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'skrole-'));

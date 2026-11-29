@@ -91,7 +91,7 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C1**: a role's rules from its identity (FR-007)
 
-- [ ] T009 [P] [US1] Test the roles manifest in new `test/install-hosts.test.mjs`, through
+- [X] T009 [P] [US1] Test the roles manifest in new `test/install-hosts.test.mjs`, through
   `--host codex --codex-dir <dir>` (so it is built with T017, whose flag it needs). Covers FR-007,
   data-model.md "Roles manifest". For each of the nine agents, `roles.<role>.hooks` equals the
   frontmatter's commands (event, matcher, arguments split outside double quotes) and `tools` its `tools:`
@@ -141,7 +141,7 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C4**: the installer for Codex (FR-001 to FR-005, US1-1, US3-1, US6)
 
-- [ ] T016 [US1] Test `--host codex` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002, FR-003,
+- [X] T016 [US1] Test `--host codex` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002, FR-003,
   FR-004, FR-005, US1-1, US2-4, US3-1, US6-1, US6-2, SC-006, contracts/hosts.md section 1. Into a
   throwaway `--codex-dir`: the nine `agents/<role>.toml` with the marker, `name`, `description`, the body
   as `developer_instructions` and no `model`; three skills; the hook scripts and the manifest; the
@@ -152,7 +152,7 @@ and every case fails with the installed hook replaced by one that does nothing.
   the trust step first. With no `--host`, the paths written into a `--claude-dir` and the entries
   added to its `settings.json` equal the list committed as `test/fixtures/hosts/claude-install.json`,
   taken from `main` at `3738215` (US3-1; the bytes are T020's).
-- [ ] T017 [US1] Implement in `install.mjs`: `--host`, `--codex-dir` in `FLAGS` (:114); `const
+- [X] T017 [US1] Implement in `install.mjs`: `--host`, `--codex-dir` in `FLAGS` (:114); `const
   HOST_WRITERS: Record<string, { dir(): string, files(): Array<{ rel: string, text: string }>,
   entries(): object[], next: string[] }>`; `tomlAgent(role: string, text: string): string`;
   `mergeEntries(hooksText: string, entries: object[]): string` and its inverse for uninstall, written
