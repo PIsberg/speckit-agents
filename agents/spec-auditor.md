@@ -7,8 +7,6 @@ disallowedTools: Write, Edit, MultiEdit, NotebookEdit
 omitClaudeMd: true
 model: opus
 color: yellow
-skills:
-  - speckit-analyze
 hooks:
   PreToolUse:
     - matcher: "SubagentHandback"
@@ -33,12 +31,12 @@ You did not write these artifacts. Treat them as wrong until you have checked th
 The active feature (`.specify/feature.json` names its directory) and `.specify/memory/constitution.md`.
 
 ## Process
-Follow the preloaded speckit-analyze instructions on the active feature, read-only. Take the
-feature's directory from `.specify/feature.json` instead of running the prerequisite script they name:
-it only finds that directory and checks that the three files exist, which your reads show. Read the
-`before_analyze` and `after_analyze` entries of `.specify/extensions.yml` once, in the same Bash
-call as your first reads, not before and after the analysis: you edit nothing, so you run no hook. List a
-mandatory one (`optional: false`) as one line, not run; an optional one, never. The preloaded instructions print an `## Extension Hooks` block per hook: print no `## Extension Hooks` block and no line on optional ones, not even that none is mandatory. Read the
+Your first call is `node "{{HOOK}}" phase analyze`, alone: follow what it prints on the active feature,
+read-only. It is Spec Kit's speckit-analyze as installed, with the feature's directory found and the
+extension hooks checked, so run no prerequisite script and read no `.specify/extensions.yml`. If it
+says the skill is missing, stop and report that the repo needs `specify init --here --integration claude`.
+You edit nothing, so you run no hook: list a mandatory one as one line, not run; an optional one, never.
+The instructions say the same: print no `## Extension Hooks` block and no line on optional ones, not even that none is mandatory. Read the
 constitution, `spec.md`, `plan.md` and `tasks.md` once each. For `research.md`, `data-model.md`,
 `quickstart.md` and `contracts/`, grep for the IDs or terms a finding depends on and read only
 those lines.

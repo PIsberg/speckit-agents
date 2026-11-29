@@ -46,7 +46,8 @@
 //   clarifications --recommended Not a hook: /speckit-team's spec stop runs it when every answer is the recommended one
 //                           (#427). Records spec.md's `## Open Questions` under `## Clarifications` and drops the section,
 //                           or changes nothing and exits 1. `gate` refuses an architect or spec-auditor launch while one is open
-//   phase specify [<short-name>] | phase plan  Not a hook: product-owner's and architect's first call on a first run (#461).
+//   phase specify [<short-name>] | phase plan | phase analyze  Not a hook: product-owner's and architect's first call on a
+//                           first run (#461), spec-auditor's on every launch (#531, where no hook is the agent's to run).
 //                           Prints Spec Kit's installed skill for the phase with what a script can work out written in: the
 //                           extension hooks checked, the setup run by Spec Kit's own scripts. What it cannot work out stays
 //                           as the skill wrote it; exit 1 only for a missing skill or an argument it does not take
@@ -2142,11 +2143,15 @@ if (mode === 'clarifications') {
 // Spec Kit's create-new-feature. Whatever cannot be worked out (a renamed section, a script that fails, a YAML form
 // the reader does not take, a hook that must run first) stays as the skill wrote it, with a `note:` line, so the
 // worst case is what the agents did before. Exit 1 only for a missing skill or an argument it does not take.
-const PHASES = { specify: ['speckit-specify'], plan: ['speckit-plan', 'speckit-tasks'] };
+const PHASES = { specify: ['speckit-specify'], plan: ['speckit-plan', 'speckit-tasks'], analyze: ['speckit-analyze'] };
+// #531: spec-auditor's phase. It edits nothing, so it runs no hook: a mandatory one is named as not run (#500), an
+// optional one is not named at all, since a named one came back in its reports (#511), and no hook holds the setup.
+const READ_ONLY_PHASES = ['analyze'];
 // Claude Code saves a Bash output over 30,000 characters to a file, and reading that file back costs it twice.
 const PHASE_CAP = 26000;
 const SHORT_NAME = /^[A-Za-z0-9]+(-[A-Za-z0-9]+){0,7}$/;
-const HOOK_SECTION = /^## (Pre-Execution Checks|Mandatory Post-Execution Hooks)[ \t]*\n/;
+// speckit-analyze makes its second check in a numbered step under `## Execution Steps`, so a part is cut at `###` too.
+const HOOK_SECTION = /^(?:## (?:Pre-Execution Checks|Mandatory Post-Execution Hooks)|### (?:\d+\. )?Check for extension hooks)[ \t]*\n/;
 // A skill's setup step: a script of Spec Kit's own and its flags, nothing a shell would read.
 const SETUP_RUN = /Run `(\.specify\/scripts\/[\w./-]+\.(?:ps1|sh))((?: --?[A-Za-z][\w-]*)*)`.*$/m;
 // Spec Kit's script that numbers a feature directory, copies the spec template into it and writes feature.json:
@@ -2261,18 +2266,24 @@ function instructionsOf(slash, st) {
   }
   return st.blocks.get(slash);
 }
-// One skill with its extension-hook sections and its setup step worked out. `before` says what precedes the
+// One skill with its extension-hook checks and its setup step worked out. `before` says what precedes the
 // Outline: 'must' for a mandatory hook, 'unknown' when the section stands unchecked, else null. Either holds the
 // setup back, since Spec Kit runs a before-hook first.
 function evaluateSkill(name, text, hooks, st) {
   let before = null;
-  let body = unfronted(text).split(/^(?=## )/m).map((part) => {
+  let body = unfronted(text).split(/^(?=#{2,3} )/m).map((part) => {
     const head = HOOK_SECTION.exec(part);
     if (!head) return part;
-    const pre = head[1].startsWith('Pre');
     const keys = [...new Set([...part.matchAll(/`hooks\.((?:before|after)_\w+)`/g)].map((m) => m[1]))];
+    const pre = keys.length === 1 ? keys[0].startsWith('before_') : head[0].startsWith('## Pre');
     const at = hooks && keys.length === 1 ? hooksAt(hooks, keys[0]) : null;
-    if (!at) { if (pre) before = 'unknown'; return part; }
+    if (!at) { if (pre && !st.readOnly) before = 'unknown'; return part; }
+    const checked = `${head[0]}\nChecked by this command (\`hooks.${keys[0]}\` in \`.specify/extensions.yml\`): `;
+    if (st.readOnly) {
+      const list = at.must.map((c) => `\`${c}\``).join(' and ');
+      return `${checked}${at.must.length ? `mandatory, and not yours to run, since you edit nothing: list ${list} in your report as one line, not run.`
+        : at.may.length ? 'no mandatory hook. Print no `## Extension Hooks` block and no line about hooks.' : 'no hook to run.'}\n\n`;
+    }
     if (pre && at.must.length) before = 'must';
     const named = at.must.map((c) => `\`${c}\`${instructionsOf(c, st) ? ' (its instructions are at the end of this output)' : ''}`).join(' and ');
     const it = at.must.length === 1 ? 'it' : 'them';
@@ -2280,7 +2291,7 @@ function evaluateSkill(name, text, hooks, st) {
     const say = at.must.length
       ? [pre ? `run ${named} now and wait for ${it} before the Outline.` : `before you report, run ${named} and wait for ${it}.`, may].filter(Boolean).join(' ')
       : may ? `no mandatory hook. ${may}` : 'no hook to run.';
-    return `${head[0]}\nChecked by this command (\`hooks.${keys[0]}\` in \`.specify/extensions.yml\`): ${say}\n\n`;
+    return `${checked}${say}\n\n`;
   }).join('');
   const m = SETUP_RUN.exec(body);
   if (m && !m[1].includes('..')) {
@@ -2329,7 +2340,7 @@ function createFeature(short, before, st) {
 }
 if (mode === 'phase') {
   const names = Object.hasOwn(PHASES, args[0] ?? '') ? PHASES[args[0]] : null;
-  if (!names || args.length > (args[0] === 'specify' ? 2 : 1)) projectRefuse(`takes \`specify [<short-name>]\` or \`plan\`, not ${args.join(' ') || 'nothing'}.`);
+  if (!names || args.length > (args[0] === 'specify' ? 2 : 1)) projectRefuse(`takes \`specify [<short-name>]\`, \`plan\` or \`analyze\`, not ${args.join(' ') || 'nothing'}.`);
   const short = args[1];
   if (short !== undefined && !SHORT_NAME.test(short)) projectRefuse(`the short name is 2 to 4 words of letters and digits joined by hyphens (user-auth), not ${JSON.stringify(short)}.`);
   const files = names.map((n) => `.claude/skills/${n}/SKILL.md`);
@@ -2339,7 +2350,7 @@ if (mode === 'phase') {
   const one = names.length === 1;
   let out;
   try {
-    const st = { blocks: new Map(), notes: [], lead: [], held: null, later: false };
+    const st = { blocks: new Map(), notes: [], lead: [], held: null, later: false, readOnly: READ_ONLY_PHASES.includes(args[0]) };
     const hooks = extensionHooks();
     if (!hooks) st.notes.push('`.specify/extensions.yml` is in a form this command does not read: check the extension hooks yourself, as each skill says.');
     const done = names.map((n, i) => { st.later = i > 0; return evaluateSkill(n, texts[i], hooks, st); });

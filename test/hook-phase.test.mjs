@@ -250,7 +250,7 @@ test('phase specify: a mandatory hook first, or no short name, makes nothing and
 
 test('phase refuses, exit 1, what it cannot take: a missing skill, another phase, a short name that is not one', () => {
   const { dir } = phaseRepo();
-  for (const [a, why] of [[['build'], /phase: takes `specify \[<short-name>\]` or `plan`, not build\./], [[], /phase: takes /], [['plan', 'x'], /phase: takes /],
+  for (const [a, why] of [[['build'], /phase: takes `specify \[<short-name>\]`, `plan` or `analyze`, not build\./], [[], /phase: takes /], [['plan', 'x'], /phase: takes /],
     [['specify', '-Number'], /the short name is 2 to 4 words of letters and digits joined by hyphens \(user-auth\), not "-Number"\./],
     [['specify', 'add sum'], /not "add sum"/], [['specify', "a';x"], /the short name is/]]) {
     const r = phase(dir, ...a);
@@ -357,4 +357,78 @@ test("phase specify on the installed Spec Kit: the git extension's mandatory bra
     assert.match(made.stdout, /phase specify: note: `[^`]*create-new-feature[^`]*` was not run \(no PowerShell/);
     assert.deepEqual(fs.readdirSync(path.join(plain.dir, 'specs')), ['001-demo']);
   }
+});
+
+// ---- #531: phase analyze, for spec-auditor, which edits nothing and so runs no hook ----
+const CHECK = WIN ? '.specify/scripts/powershell/check-prerequisites.ps1 -Json -RequireSpec -RequireTasks -IncludeTasks'
+  : '.specify/scripts/bash/check-prerequisites.sh --json --require-spec --require-tasks --include-tasks';
+const ANALYZE_SETUP = 'Run `' + CHECK + '` once from repo root and parse JSON for FEATURE_DIR and AVAILABLE_DOCS. Derive absolute paths:';
+// speckit-analyze's shape in Spec Kit 1.2.5: the check after the analysis is a numbered ### step, not a ## section.
+const ANALYZE = ['---', 'name: "speckit-analyze"', '---', '', '## User Input', '', '$ARGUMENTS', '', ...preChecks('before_analyze'),
+  '## Execution Steps', '', '### 1. Initialize Analysis Context', '', ANALYZE_SETUP, '', '- SPEC = FEATURE_DIR/spec.md', '',
+  '### 4. Detection Passes', '', '#### A. Duplication Detection', '', '- Identify near-duplicate requirements', '',
+  '### 9. Check for extension hooks', '', 'After reporting, check if `.specify/extensions.yml` exists in the project root.',
+  '- If it exists, read it and look for entries under the `hooks.after_analyze` key', '- ' + CEREMONY, '',
+  '## Operating Principles', '', '- **NEVER modify files** (this is read-only analysis)', ''].join('\n');
+function analyzeRepo(extensions) {
+  const r = phaseRepo({ extensions });
+  r.write('.claude/skills/speckit-analyze/SKILL.md', ANALYZE);
+  r.write(FEAT + '/plan.md', '# Plan\n'); r.write(FEAT + '/tasks.md', '- [ ] T001 write test\n');
+  r.write('.specify/scripts/powershell/check-prerequisites.ps1', ['param([switch]$Json, [switch]$RequireSpec, [switch]$RequireTasks, [switch]$IncludeTasks)', PS_DIR,
+    "if (-not ($RequireSpec -and $RequireTasks -and $IncludeTasks)) { [Console]::Error.WriteLine('ERROR: flags'); exit 1 }",
+    "[PSCustomObject]@{ FEATURE_DIR = $dir; AVAILABLE_DOCS = @('research.md', 'tasks.md') } | ConvertTo-Json -Compress"].join('\n') + '\n');
+  r.write('.specify/scripts/bash/check-prerequisites.sh', ['#!/usr/bin/env bash', SH_DIR,
+    '[ "$*" = "--json --require-spec --require-tasks --include-tasks" ] || { echo "ERROR: flags" >&2; exit 1; }',
+    'printf \'{"FEATURE_DIR":"%s","AVAILABLE_DOCS":["research.md","tasks.md"]}\\n\' "$dir"'].join('\n') + '\n');
+  return r;
+}
+
+test("#531: phase analyze prints speckit-analyze with the feature found by Spec Kit's own script and both hook checks made", () => {
+  const { dir } = analyzeRepo(extensionsYml({ before_analyze: [hookEntry('speckit.git.commit')], after_analyze: [hookEntry('speckit.git.commit')] }));
+  const r = phase(dir, 'analyze');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const out = r.stdout;
+  assert.match(out, /^speckit-team: phase analyze: speckit-analyze, as Spec Kit installed it, with what this command did written in\./);
+  assert.ok(!out.includes(CEREMONY), 'both checks are worked out, the ### step too');
+  assert.match(out, new RegExp('^Done by this command, which ran `' + esc(CHECK) + '`: FEATURE_DIR=[^,]*/' + FEAT + ', AVAILABLE_DOCS=\\["research\\.md","tasks\\.md"\\]\\.$', 'm'));
+  // The auditor edits nothing, so it runs no hook, and its report says nothing of an optional one (#511).
+  const said = CHECKED('before_analyze') + 'no mandatory hook. Print no `## Extension Hooks` block and no line about hooks.';
+  assert.ok(out.includes('## Pre-Execution Checks\n\n' + said + '\n'), out.slice(0, 900));
+  assert.ok(out.includes('### 9. Check for extension hooks\n\n' + CHECKED('after_analyze') + 'no mandatory hook. Print no `## Extension Hooks` block and no line about hooks.\n'), out);
+  assert.ok(!out.includes('speckit-git-commit'), 'an optional hook is not named to an agent that would then report it');
+  for (const kept of ['#### A. Duplication Detection', '- SPEC = FEATURE_DIR/spec.md', '- **NEVER modify files** (this is read-only analysis)']) assert.ok(out.includes(kept), kept);
+});
+
+test('#531: phase analyze names a mandatory hook as not run, prints no instructions for it, and still runs the setup', () => {
+  const { dir, write } = analyzeRepo(extensionsYml({ before_analyze: [hookEntry('speckit.x.first', { optional: false })], after_analyze: [hookEntry('speckit.x.last', { optional: false }), hookEntry('speckit.git.commit')] }));
+  write('.claude/skills/speckit-x-first/SKILL.md', '# First\n\nRun it.\n');
+  const r = phase(dir, 'analyze');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes(CHECKED('before_analyze') + 'mandatory, and not yours to run, since you edit nothing: list `/speckit-x-first` in your report as one line, not run.\n'), r.stdout.slice(0, 900));
+  assert.ok(r.stdout.includes(CHECKED('after_analyze') + 'mandatory, and not yours to run, since you edit nothing: list `/speckit-x-last` in your report as one line, not run.\n'), r.stdout);
+  assert.ok(!r.stdout.includes('# First'), 'no instructions for a hook that is not run');
+  assert.match(r.stdout, /Done by this command, which ran `[^`]*check-prerequisites/, 'no hook runs first, so nothing holds the setup back');
+  assert.ok(!r.stdout.includes('note:'), r.stdout.slice(0, 500));
+});
+
+test('#531: phase analyze on the installed Spec Kit keeps every detection pass and drops the hook ceremony', () => {
+  const { dir, write } = installedRepo();
+  fs.cpSync(path.join(ROOT, '.claude/skills/speckit-analyze'), path.join(dir, '.claude/skills/speckit-analyze'), { recursive: true });
+  write(FEAT + '/plan.md', '# Plan\n'); write(FEAT + '/tasks.md', '- [ ] T001 write test\n');
+  const r = phase(dir, 'analyze');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const out = r.stdout;
+  for (const gone of ['EXECUTE_COMMAND', CEREMONY, 'speckit-git-commit']) assert.ok(!out.includes(gone), 'worked out, so not printed: ' + gone);
+  for (const kept of ['#### A. Duplication Detection', '#### B. Ambiguity Detection', '#### C. Underspecification', '#### D. Constitution Alignment', '#### E. Coverage Gaps', '#### F. Inconsistency',
+    '### 5. Severity Assignment', '### 6. Produce Compact Analysis Report', '**STRICTLY READ-ONLY**']) assert.ok(out.includes(kept), 'kept as Spec Kit wrote it: ' + kept);
+  for (const key of ['before_analyze', 'after_analyze']) assert.ok(out.includes(CHECKED(key) + 'no mandatory hook. Print no `## Extension Hooks` block and no line about hooks.'), key);
+  const whole = installed('.claude/skills/speckit-analyze/SKILL.md').length;
+  if (POWERSHELL) {
+    assert.ok(!out.includes('note:'), out.slice(0, 600));
+    assert.match(out, /Done by this command, which ran `\.specify\/scripts\/powershell\/check-prerequisites\.ps1 -Json -RequireSpec -RequireTasks -IncludeTasks`: FEATURE_DIR=[^,]*\/specs\/001-demo, AVAILABLE_DOCS=\[/);
+  } else {
+    assert.match(out, NO_POWERSHELL);
+  }
+  // 3,977 characters less than the preloaded file in this checkout on 2026-11-29.
+  assert.ok(out.length <= whole - 3500, out.length + ' characters printed, against ' + whole + ' preloaded before');
 });

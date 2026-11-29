@@ -502,9 +502,10 @@ test("claudeMdExcludes drops the user's CLAUDE.md for the session and its agents
 
 // #257: a preloaded skill sits ahead of the launch prompt on every launch, so a revision of product-owner or
 // architect wrote and re-read a phase's instructions it does not follow (about 10k and 5k tokens). They read
-// those files on a first run instead. spec-auditor runs its whole phase on every launch and keeps its skill,
-// as the control: a test that only saw no marker could pass with no skill in the fixture at all.
-test("product-owner and architect start without Spec Kit's skills, and spec-auditor keeps its own", { skip: noClaude, timeout: 180_000 }, async () => {
+// those files on a first run instead. #531: spec-auditor's skill comes from the hook's `phase analyze` too, so no
+// agent preloads one. The control is the main session, whose skill list names the fixture's skills: a test that only
+// saw no marker could pass with no skill in the fixture at all.
+test("product-owner, architect and spec-auditor start without Spec Kit's skills, which the session does have", { skip: noClaude, timeout: 180_000 }, async () => {
   const s = setup();
   for (const skill of ['specify', 'clarify', 'plan', 'tasks', 'analyze']) {
     s.write(`.claude/skills/speckit-${skill}/SKILL.md`, `---\nname: speckit-${skill}\ndescription: Spec Kit ${skill}.\n---\nE2E SKILL ${skill.toUpperCase()}\n`);
@@ -516,11 +517,11 @@ test("product-owner and architect start without Spec Kit's skills, and spec-audi
     'e2e auditor': [say('No findings.\nVERDICT: PASS')],
   });
   const context = (k) => strings(r.requests[k][0] ?? []).join('\n');
-  for (const k of ['e2e owner', 'e2e architect']) {
+  for (const k of ['e2e owner', 'e2e architect', 'e2e auditor']) {
     assert.ok(r.requests[k][0], `${k} was launched: ${story(r)}`);
     assert.doesNotMatch(context(k), /E2E SKILL/, `${k} starts without a Spec Kit skill`);
   }
-  assert.match(context('e2e auditor'), /E2E SKILL ANALYZE/, `spec-auditor still preloads speckit-analyze: ${story(r)}`);
+  assert.match(context(MAIN), /Spec Kit analyze\./, `the session lists the fixture's skills: ${story(r)}`);
 });
 
 // #19: the board mod (mods/speckit-board) in a real headless session on every OS CI runs, loaded with

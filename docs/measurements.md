@@ -418,7 +418,7 @@ breakpoint between them, so every launch writes it and every later response read
 | architect | `speckit-plan`, `speckit-tasks` | 21,079 (~5.3k) | 21,079 read | 0 |
 | spec-auditor | `speckit-analyze` | 12,726 (~3.2k) | 12,726 preloaded | 12,726 preloaded |
 
-What it led to: product-owner and architect preload nothing. A first run reads the files it follows,
+What it led to: product-owner and architect preload nothing (and since #531 spec-auditor does not either, see the next section). A first run reads the files it follows,
 which costs it one more response; product-owner's rules from `speckit-clarify` (at most 5 questions,
 highest impact first, how an answer is recorded) are a few lines of its body. spec-auditor keeps its
 skill, since each of its launches runs the whole phase.
@@ -478,8 +478,14 @@ took 1.7 to 1.8 s here over three calls, two PowerShell starts each; the bash va
 What it does not show: a run. No model has followed the command, so the setup-only responses it is
 aimed at (1.2 to 1.3 a launch in the table above, each re-reading the agent's whole context) are not
 shown to be gone, and no token count exists. The character counts are of one Spec Kit version's
-texts. spec-auditor still preloads `speckit-analyze` whole
-([#531](https://github.com/PIsberg/speckit-agents/issues/531)).
+texts.
+
+spec-auditor next (2026-11-29, [#531](https://github.com/PIsberg/speckit-agents/issues/531)): its `skills:` preload is
+gone, and its first call is `phase analyze`. The printed skill is 8,152 characters in this checkout against the
+12,129 preloaded before, 3,977 fewer, about 1,000 tokens (estimated) on each of an audit launch's responses (694
+over 98 launches in the table above, about 7 a launch). The command replaces the Bash call that read
+`feature.json` and the hooks, so the number of responses should not change. What it does not show: whether an
+auditor without the preload still catches a seeded defect. That is the audit cases of `tools/eval.mjs`, not run.
 
 ## Round lines and test tasks in the kept runs (#482)
 

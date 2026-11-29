@@ -51,7 +51,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   when it builds features here.
 
 ## Verify
-- `npm test`: every suite, no network beyond localhost, 853 tests (the files and what each runs:
+- `npm test`: every suite, no network beyond localhost, 856 tests (the files and what each runs:
   README.md, "Test suite"), through `tools/test.mjs`, which takes `node --test` options and files
   (`node tools/test.mjs --test-name-pattern=x test/hook.test.mjs`). Tests that need `claude` skip
   without it. `SPECKIT_E2E_CONCURRENCY=1` runs the e2e tests one by one; `SPECKIT_E2E_TIME_SCALE=3`
@@ -94,8 +94,8 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   in the hook and in `install.mjs`, which writes the exact allow rule for the hook's export line (#122,
   #123), held by `test/hook-patch.test.mjs`. A change to the line adds the old rule to
   `OLD_NO_NETWORK_RULES` in `install.mjs`, so a reinstall replaces it.
-- `phase` (#461) prints Spec Kit's phase skills with their setup done; product-owner's and architect's step 2 name the
-  command, and its tests in `test/hook-phase.test.mjs` run this repository's own `.claude/skills/speckit-*` and
+- `phase` (#461, #531) prints Spec Kit's phase skills with their setup done; product-owner's and architect's step 2 and
+  spec-auditor's Process name the command, no agent declares `skills:`, and its tests in `test/hook-phase.test.mjs` run this repository's own `.claude/skills/speckit-*` and
   `.specify/scripts`: after a Spec Kit update here, run that file first. Both halves are held by `test/install.test.mjs`.
 - `--models fast` (#429): `install.mjs` records `models` in its manifest beside the hook, and the hook's `quickModel` reads it to put a
   stub pass or a `dictated:` revision on haiku through the Agent call's `model`; that Claude Code honours the rewrite is held
