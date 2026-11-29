@@ -501,7 +501,7 @@ test('011 T014 FR-009 US1-5: role refuses a team role any tool that is not on it
   // A read-only role: no tool server, no patch, no launch; its shell stays.
   for (const [tool, input] of [['mcp__files__write_file', { path: 'x' }], ['apply_patch', { input: tests }], ['spawn_agent', { agent_type: 'explorer', message: 'look' }], ['web_search', { query: 'x' }]]) {
     const out = call(auditor, tool, input);
-    assert.match(deniedBy(out) ?? '', /spec-auditor may not use/, `${tool}: ${JSON.stringify(out)}`);
+    assert.match(deniedBy(out) ?? '', /spec-auditor may not (use|patch files)/, `${tool}: ${JSON.stringify(out)}`);
     assert.match(deniedBy(out), /its tools are Bash, Read/);
   }
   assert.equal(call(auditor, 'Bash', { command: 'git status --short' }), null);

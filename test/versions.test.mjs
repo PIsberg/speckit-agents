@@ -146,3 +146,17 @@ test('versions (#381): latest.yml runs test.yml on the latest Claude Code and th
   assert.equal(installs.length, 2);
   for (const l of installs) assert.match(l, /npm install -g --allow-scripts=@anthropic-ai\/claude-code "@anthropic-ai\/claude-code@\$\{CLAUDE_CODE_TAG:-\$\(node -p "require\('\.\/package\.json'\)\.config\.claudeCode"\)\}/);
 });
+
+// 011 T023, FR-019: Codex is tested end to end in CI at the version the team was last checked on, pinned here and
+// nowhere else. latest.yml runs the same on the latest release, a channel and not a version.
+test('versions (011): CI installs Codex CLI at package.json config.codex and requires it, and latest.yml takes the latest', () => {
+  assert.match(pkg.config?.codex ?? '', /^\d+\.\d+\.\d+$/, 'config.codex names the Codex CLI version CI installs');
+  for (const f of WORKFLOWS) assert.doesNotMatch(read('.github', 'workflows', f), /@openai\/codex@\d/, `${f} installs Codex at a literal version`);
+  const t = read('.github', 'workflows', 'test.yml');
+  assert.match(t, /workflow_call:\n\s+inputs:[\s\S]*?\n\s+codex:[\s\S]*?default: ''/, 'test.yml takes a Codex dist-tag, empty for the pin');
+  const installs = t.split('\n').filter((l) => /npm install -g .*@openai\/codex/.test(l));
+  assert.equal(installs.length, 1, 'the test job installs Codex once');
+  assert.match(installs[0], /"@openai\/codex@\$\{CODEX_TAG:-\$\(node -p "require\('\.\/package\.json'\)\.config\.codex"\)\}"/);
+  assert.match(t, /SPECKIT_REQUIRE_CODEX: '1'/, 'without codex the Codex cases fail instead of skipping');
+  assert.match(read('.github', 'workflows', 'latest.yml'), /with:\n\s+claude-code: latest\n\s+node-version: '\*'\n\s+codex: latest\n/);
+});

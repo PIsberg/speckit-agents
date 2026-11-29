@@ -16,6 +16,10 @@ on:
         description: 'A Node version range to run instead of the floor'
         type: string
         default: ''
+      codex:
+        description: 'A Codex CLI dist-tag to install instead of package.json config.codex'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -54,12 +58,21 @@ jobs:
         shell: bash
         run: echo "$(npm root -g)/@anthropic-ai/claude-code/bin" >> "$GITHUB_PATH"
       - run: claude --version
-      # SPECKIT_REQUIRE_CLAUDE turns "no claude on PATH" from a skip into a failure.
+      # Feature 011: test/e2e-codex.test.mjs starts the real Codex CLI against a fake API, with no login. Its version
+      # is package.json's config.codex, the one the team was last checked on; latest.yml takes the latest.
+      - name: Install Codex CLI
+        shell: bash
+        env:
+          CODEX_TAG: ${{ inputs.codex }}
+        run: npm install -g "@openai/codex@${CODEX_TAG:-$(node -p "require('./package.json').config.codex")}"
+      - run: codex --version
+      # SPECKIT_REQUIRE_CLAUDE turns "no claude on PATH" from a skip into a failure, SPECKIT_REQUIRE_CODEX the same for codex.
       # SPECKIT_E2E_TIME_SCALE gives the e2e tests three times their limits on Windows, where a job
       # stalled for minutes once in 100 runs and cut two sessions short (#329).
       - run: npm test
         env:
           SPECKIT_REQUIRE_CLAUDE: '1'
+          SPECKIT_REQUIRE_CODEX: '1'
           SPECKIT_E2E_TIME_SCALE: ${{ runner.os == 'Windows' && '3' || '1' }}
       # eslint at the version package.json pins, from the lockfile: Dependabot moves it there, and nowhere
       # else names it. The board mod's type-check is in the live-board job (#399).

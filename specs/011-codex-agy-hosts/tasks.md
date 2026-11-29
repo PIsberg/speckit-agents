@@ -187,7 +187,7 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C7**: the real Codex CLI (FR-011, FR-019, FR-026, SC-002, SC-005)
 
-- [ ] T022 [US1] Test end to end in new `test/e2e-codex.test.mjs`, the harness grown from the 2026-11-03
+- [X] T022 [US1] Test end to end in new `test/e2e-codex.test.mjs`, the harness grown from the 2026-11-03
   probe (research.md R10: a fake Responses API, `CODEX_HOME` in a temp folder, `codex exec --json`).
   Covers FR-011, FR-019, FR-026, SC-002, SC-005, US1-2, US1-3, US1-4, US1-5, US1-6, US2-1. One case per
   hook entry the installer writes, each failing with `SPECKIT_E2E_NO_HOOK=1`: test-writer's production
@@ -197,7 +197,7 @@ and every case fails with the installed hook replaced by one that does nothing.
   role is launched; a role's first request carries the project block (FR-026; R5 measured that a start
   hook's context arrives); a role's shell runs the `phase` command (FR-025). Skipped without
   `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`.
-- [ ] T023 [US1] Wire CI: `.github/workflows/ci.yml`'s `test` job installs `@openai/codex` at
+- [X] T023 [US1] Wire CI: `.github/workflows/ci.yml`'s `test` job installs `@openai/codex` at
   `package.json`'s `config.codex` on Linux, macOS and Windows and sets `SPECKIT_REQUIRE_CODEX=1`;
   `latest.yml` the same on the latest release. Fix what T022 shows, in the slice whose rule failed.
 

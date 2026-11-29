@@ -628,7 +628,8 @@ if (mode === 'role' && !inputProblem) {
     const family = str(input.tool_family) ?? str(input.tool_name);
     const writes = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
     if (!roleTools.includes(family) && !(writes.includes(family) && roleTools.some((t) => writes.includes(t)))) {
-      deny(`speckit-team: ${acting} may not use ${sentTool ?? family}: its tools are ${roleTools.join(', ')}. Do the step with those, or report that it needs another role.`);
+      const what = writes.includes(family) && sentTool !== family ? 'patch files' : `use ${sentTool ?? family}`;
+      deny(`speckit-team: ${acting} may not ${what}: its tools are ${roleTools.join(', ')}. Do the step with those, or report that it needs another role.`);
     }
   }
   const eventKey = event === 'SubagentStop' ? 'Stop' : event;

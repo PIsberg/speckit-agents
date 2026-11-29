@@ -1,0 +1,221 @@
+// Run: npm test (or node tools/test.mjs test/e2e-codex.test.mjs)
+// Feature 011, end to end on Codex: the real Codex CLI, the team installed by `install.mjs --host codex` into a
+// throwaway CODEX_HOME, and a fake Responses API on localhost instead of a model. test/hosts.test.mjs feeds the
+// hook Codex's payloads by hand, so it cannot show that Codex loads the agents or fires the hooks; these do, at no
+// cost and with no login (FR-019). Each case fails with the installed hook replaced by one that only exits
+// (SPECKIT_E2E_NO_HOOK=1, SC-002). Skipped without `codex` on PATH, unless SPECKIT_REQUIRE_CODEX=1.
+import { describe, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TIME_SCALE = Number(process.env.SPECKIT_E2E_TIME_SCALE) || 1;
+const queued = [];
+const test = (...args) => { queued.push(args); };
+const CONCURRENCY = Number(process.env.SPECKIT_E2E_CONCURRENCY) || Math.max(1, Math.min(3, os.availableParallelism() - 1));
+// An npm-installed codex on Windows is codex.cmd, which only a shell runs.
+const hasCodex = spawnSync('codex --version', { shell: true, encoding: 'utf8' }).status === 0;
+const noCodex = hasCodex || process.env.SPECKIT_REQUIRE_CODEX === '1' ? false : 'no codex executable on PATH';
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, stdio: 'ignore' });
+// A Spec Kit repo with an active feature, and the team installed for Codex in a home of its own.
+function setup() {
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sk-e2ec-')));
+  const repo = path.join(tmp, 'repo');
+  const home = path.join(tmp, 'codex-home');
+  const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+  fs.mkdirSync(repo);
+  git(repo, 'init', '-q');
+  git(repo, 'config', 'core.autocrlf', 'false');
+  write('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/001-x' }));
+  write('.specify/memory/constitution.md', '# Constitution\n');
+  write('specs/001-x/spec.md', '# Spec\n');
+  write('specs/001-x/plan.md', '# Plan\n');
+  write('specs/001-x/tasks.md', '- [ ] T001 a\n');
+  write('package.json', JSON.stringify({ name: 'e2e-codex', scripts: { test: 'node --test e2e-codex-marker' } }));
+  write('src/app.js', 'export const app = 1;\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'init');
+  execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'codex', '--codex-dir', home], { stdio: 'ignore' });
+  if (process.env.SPECKIT_E2E_NO_HOOK === '1') fs.writeFileSync(path.join(home, 'hooks', 'speckit-team.mjs'), 'process.exit(0);\n');
+  return { repo, home, hook: path.join(home, 'hooks', 'speckit-team.mjs'), write };
+}
+// Records a PASS for the files as they are now, through the installed hook itself.
+function recordPass({ repo, hook }) {
+  execFileSync(process.execPath, [hook, 'verdict'], { cwd: repo, input: JSON.stringify({ hook_event_name: 'SubagentStop', cwd: repo, agent_id: 'e2e', last_assistant_message: 'No findings.\nVERDICT: PASS' }) });
+}
+
+// The scripted model. A request is the main session's when it carries the tools that launch agents, and otherwise
+// the agent's whose launch message it holds. A sender's nth request gets its nth step, then plain text.
+const MAIN = 'e2e codex main';
+const say = (text) => ({ text });
+const shell = (command) => ({ shell: command });
+const launch = (type, marker, more = {}) => ({ spawn: { agent_type: type, message: `${marker}: go`, task_name: marker.replace(/\W+/g, '_'), ...more } });
+const waitFor = () => ({ wait: true });
+const PATCH = (...lines) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
+const patch = (text) => shell(`apply_patch <<'EOF'\n${text}EOF`);
+
+async function session({ repo, home }, script, { trust = true, prompt = MAIN } = {}) {
+  const senders = Object.keys(script);
+  const requests = Object.fromEntries(senders.map((k) => [k, []]));
+  let n = 0;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      if (req.method !== 'POST' || !req.url.includes('/responses')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"data":[],"models":[]}'); return; }
+      let b = {};
+      try { b = JSON.parse(body); } catch { /* answered as an unknown sender */ }
+      const tools = (b.tools ?? []).map((t) => t.name ?? t.type);
+      const agents = (b.tools ?? []).find((t) => t.name === 'multi_agent_v1');
+      const text = JSON.stringify(b.input ?? '');
+      const who = agents || tools.includes('spawn_agent') ? MAIN : senders.find((k) => k !== MAIN && text.includes(`${k}: go`));
+      let step = say('done');
+      if (who && requests[who]) step = script[who][requests[who].push(b) - 1] ?? step;
+      const id = () => `e2e_${++n}`;
+      const fn = (name, args, ns) => ({ type: 'function_call', id: id(), call_id: `call_${id()}`, name, arguments: JSON.stringify(args), ...(ns ? { namespace: 'multi_agent_v1' } : {}) });
+      let item;
+      if (step.text !== undefined) item = { type: 'message', role: 'assistant', id: id(), content: [{ type: 'output_text', text: step.text }] };
+      else if (step.shell !== undefined) item = tools.includes('exec_command') ? fn('exec_command', { cmd: step.shell }) : fn('shell_command', { command: step.shell });
+      else if (step.spawn) item = fn('spawn_agent', step.spawn, Boolean(agents));
+      else if (step.wait) {
+        let target = 'unknown';
+        try { target = JSON.parse((b.input ?? []).at(-1).output).agent_id ?? target; } catch { /* the launch was refused: wait for nothing */ }
+        item = fn('wait_agent', { targets: [target], timeout_ms: 30000 }, Boolean(agents));
+      } else item = fn(step.name, step.input ?? {});
+      const rid = `resp_${id()}`;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const event = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+      event('response.created', { response: { id: rid } });
+      event('response.output_item.done', { item });
+      event('response.completed', { response: { id: rid, usage: { input_tokens: 1, input_tokens_details: { cached_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 2 } } });
+      res.end();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  // The installer never writes config.toml; this one points Codex at the fake API and has hooks and agents on.
+  fs.writeFileSync(path.join(home, 'config.toml'), ['model = "e2e-model"', 'model_provider = "fake"', '[model_providers.fake]', 'name = "fake"',
+    `base_url = "http://127.0.0.1:${server.address().port}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false', '[features]', 'hooks = true', 'multi_agent = true', ''].join('\n'));
+  try {
+    return await new Promise((resolve, reject) => {
+      const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|OPENAI_|CODEX_|AI_AGENT$)/.test(k))), CODEX_HOME: home };
+      const flags = ['exec', '--json', ...(trust ? ['--dangerously-bypass-hook-trust'] : []), '--dangerously-bypass-approvals-and-sandbox', '--skip-git-repo-check', '-C', '.'];
+      const child = spawn(`codex ${flags.join(' ')} "${prompt}"`, { cwd: repo, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.stderr.on('data', (d) => { out += d; });
+      child.on('error', reject);
+      const timer = setTimeout(() => { child.kill(); reject(new Error(`codex did not finish in ${90 * TIME_SCALE} s and was killed\n${out.slice(-1500)}`)); }, 90_000 * TIME_SCALE);
+      child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, requests }); });
+    });
+  } finally {
+    server.close();
+  }
+}
+// Every string a request shows the model: the tool results and what the hooks said among them.
+const strings = (v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
+const shown = (req) => strings(req?.input ?? []).join('\n');
+const story = (r) => `exit ${r.code}; requests: ${Object.entries(r.requests).map(([k, v]) => `${k} ${v.length}`).join(', ')}\nlast output: ${r.out.split('\n').slice(-8).join('\n').slice(0, 2500)}`;
+
+test('011 T022 US1-2 FR-008: on Codex, test-writer\'s patch into production code is refused before it is written, and its test file goes through', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  const r = await session(s, {
+    [MAIN]: [launch('test-writer', 'e2e writer'), waitFor(), say('Main done.')],
+    'e2e writer': [patch(PATCH('*** Add File: src/sneaked.js', '+export const x = 1;')), patch(PATCH('*** Add File: test/app.test.js', '+// a test')), say('Wrote the test.\nRED')],
+  });
+  assert.ok(r.requests['e2e writer'].length >= 3, `the agent ran: ${story(r)}`);
+  assert.equal(fs.existsSync(path.join(s.repo, 'src', 'sneaked.js')), false, `the production file was written: ${story(r)}`);
+  assert.match(shown(r.requests['e2e writer'][1]), /test-writer writes only test files[^\n]*src\/sneaked\.js is production code/, story(r));
+  assert.ok(fs.existsSync(path.join(s.repo, 'test', 'app.test.js')), `the test file was not written: ${story(r)}`);
+});
+
+test('011 T022 US1-3: on Codex, every tool call of an implementer is refused until the audit has passed, and its report still comes back', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  const r = await session(s, {
+    [MAIN]: [launch('implementer', 'e2e impl'), waitFor(), say('Main done.')],
+    'e2e impl': [shell('git status --short'), patch(PATCH('*** Add File: src/early.js', '+export const x = 1;')), say('Blocked by the gate.\nRESULT: RED')],
+  });
+  assert.ok(r.requests['e2e impl'].length >= 3, story(r));
+  assert.match(shown(r.requests['e2e impl'][1]), /Implementation gate/, story(r));
+  assert.match(shown(r.requests['e2e impl'][2]), /Implementation gate/, story(r));
+  assert.equal(fs.existsSync(path.join(s.repo, 'src', 'early.js')), false, story(r));
+  assert.match(shown(r.requests[MAIN][2]), /RESULT: RED/, `the report did not reach the main session: ${story(r)}`);
+});
+
+test('011 T022 US1-4: on Codex, spec-auditor\'s verdict is recorded at its stop, and a later change to the spec shuts the gate again', { skip: noCodex, timeout: 240_000 }, async () => {
+  const s = setup();
+  const verdictFile = path.join(s.repo, '.git', 'speckit-team', 'verdicts', '001-x.json');
+  const a = await session(s, { [MAIN]: [launch('spec-auditor', 'e2e auditor'), waitFor(), say('Main done.')], 'e2e auditor': [shell('git status --short'), say('No findings.\nVERDICT: PASS')] });
+  assert.ok(fs.existsSync(verdictFile), `no verdict was recorded: ${story(a)}`);
+  assert.equal(JSON.parse(fs.readFileSync(verdictFile, 'utf8')).verdict, 'PASS', story(a));
+  const impl = { [MAIN]: [launch('implementer', 'e2e impl'), waitFor(), say('Main done.')], 'e2e impl': [shell('git status --short'), say('Looked.\nRESULT: RED')] };
+  const open = await session(s, impl);
+  assert.doesNotMatch(shown(open.requests['e2e impl'][1]), /Implementation gate/, `the gate is open after the PASS: ${story(open)}`);
+  s.write('specs/001-x/spec.md', '# Spec\n\nA requirement added after the audit.\n');
+  const shut = await session(s, impl);
+  assert.match(shown(shut.requests['e2e impl'][1]), /Implementation gate/, `the gate is shut again: ${story(shut)}`);
+});
+
+test('011 T022 US1-5 FR-009: on Codex, a read-only role may not patch a file, though Codex gives it the tools', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  const r = await session(s, {
+    [MAIN]: [launch('spec-gatekeeper', 'e2e gk'), waitFor(), say('Main done.')],
+    'e2e gk': [patch(PATCH('*** Add File: notes/review.md', '+x')), say('Checked.\nREJECTED')],
+  });
+  assert.ok(r.requests['e2e gk'].length >= 2, story(r));
+  assert.match(shown(r.requests['e2e gk'][1]), /spec-gatekeeper may not patch files: its tools are Bash, Read/, story(r));
+  assert.equal(fs.existsSync(path.join(s.repo, 'notes', 'review.md')), false, story(r));
+});
+
+test('011 T022 US1-6 FR-010: on Codex, a team role launched with the parent\'s conversation is refused and never starts', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  const r = await session(s, { [MAIN]: [launch('implementer', 'e2e impl', { fork_context: true }), say('Main done.')], 'e2e impl': [say('Should not run.\nRESULT: GREEN')] });
+  assert.match(shown(r.requests[MAIN][1]), /starts from its prompt, not from this conversation/, story(r));
+  assert.equal(r.requests['e2e impl'].length, 0, `the role started: ${story(r)}`);
+});
+
+test('011 T022 FR-026: on Codex, what the start hook hands a role is in the role\'s first request', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  const r = await session(s, { [MAIN]: [launch('implementer', 'e2e impl'), waitFor(), say('Main done.')], 'e2e impl': [say('Nothing to do.\nRESULT: GREEN')] });
+  assert.ok(r.requests['e2e impl'][0], story(r));
+  assert.match(shown(r.requests['e2e impl'][0]), /Repository commands \(speckit-team[^\n]*\n- npm test: node --test e2e-codex-marker/, story(r));
+});
+
+test('011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell', { skip: noCodex, timeout: 240_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  const r = await session(s, {
+    [MAIN]: [launch('test-writer', 'e2e writer'), waitFor(), say('Main done.')],
+    'e2e writer': [patch(PATCH('*** Add File: test/app.test.js', '+// a test')), say('I wrote the test.'),
+      shell('node -e "require(\'fs\').writeFileSync(\'prod.js\', \'1\')"'), say('Done.\nRED'), say('Removed nothing.\nRED')],
+  });
+  assert.match(shown(r.requests['e2e writer'][2]), /must end with a final line that is exactly one of: RED, BLOCKED, FIXED/, story(r));
+  assert.ok(fs.existsSync(path.join(s.repo, 'prod.js')), `the shell write the scope rule cannot read never ran: ${story(r)}`);
+  assert.match(shown(r.requests['e2e writer'][4] ?? {}), /Lane check: test-writer changed files outside its lane: prod\.js/, story(r));
+});
+
+// research.md R4, pinned (FR-018): what makes the first step's check necessary. Without trust Codex runs no hook
+// and says nothing, so the very patch the first case sees refused is written.
+test('011 T022 R4: without trust, Codex runs none of the team\'s hooks and gives no sign of it', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  const r = await session(s, {
+    [MAIN]: [launch('test-writer', 'e2e writer'), waitFor(), say('Main done.')],
+    'e2e writer': [patch(PATCH('*** Add File: src/sneaked.js', '+export const x = 1;')), say('Wrote it.\nRED')],
+  }, { trust: false });
+  assert.ok(fs.existsSync(path.join(s.repo, 'src', 'sneaked.js')), `untrusted hooks ran after all: ${story(r)}`);
+  assert.doesNotMatch(r.out, /speckit-team|untrusted|not trusted/i, 'Codex said something about the skipped hooks; the check can use it');
+});
+
+describe('end to end on Codex', { concurrency: CONCURRENCY }, () => {
+  for (const [name, opts, fn] of queued) nodeTest(name, { ...opts, ...(opts.timeout && { timeout: opts.timeout * TIME_SCALE }) }, fn);
+});
