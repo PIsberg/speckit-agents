@@ -674,7 +674,9 @@ test('011 security: a shell command that mentions apply_patch in any form but th
   const patch = PATCH('*** Add File: src/main/New.java', '+x');
   assert.deepEqual(bash(`applypatch <<'EOF'\n${patch}EOF`).tool_input, { file_paths: ['src/main/New.java'] }, 'the other name Codex accepts, in the form read');
   for (const command of [`cd src && apply_patch <<'EOF'\n${patch}EOF`, `bash -lc "apply_patch <<'EOF'\n${patch}EOF"`, `cd src && applypatch <<'EOF'\n${patch}EOF`,
-    `true; apply_patch '${patch}'`, `env X=1 apply_patch <<'EOF'\n${patch}EOF`]) {
+    `true; apply_patch '${patch}'`, `env X=1 apply_patch <<'EOF'\n${patch}EOF`,
+    // The name hidden from a reader of the text by quotes or a backslash, which the shell takes out before it runs it.
+    `ap"ply"_patch <<'EOF'\n${patch}EOF`, `'apply'_patch <<'EOF'\n${patch}EOF`, `apply\\_patch <<'EOF'\n${patch}EOF`, `"applypatch" <<'EOF'\n${patch}EOF`]) {
     assert.equal(typeof bash(command).host_unreadable, 'string', command.split('\n')[0]);
   }
   assert.equal(bash('git status --short').host_unreadable, undefined, 'a command that names no patch stays the shell judge\'s');
@@ -694,9 +696,11 @@ test('011 security: a call that names its own working folder is judged from that
   const dir = r.dir;
   const inside = fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: a.test.js', '+x'), workdir: 'src' } }));
   assert.deepEqual(inside.tool_input.file_paths, [path.resolve(dir, 'src', 'a.test.js')]);
+  // A shell command from another folder, even one inside the session's, is unreadable: its folder never becomes the
+  // folder the hook finds its repository from, where a nested repository would be judged with no record at all.
   const cmd = fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_input: { command: 'echo x > New.java', workdir: path.join(dir, 'src', 'main') } }));
-  assert.equal(cmd.cwd, path.resolve(dir, 'src', 'main'));
-  assert.equal(cmd.host_unreadable, undefined);
+  assert.equal(cmd.cwd, dir, 'the session folder stays the folder the hook reads');
+  assert.equal(typeof cmd.host_unreadable, 'string');
   const same = fromHost('codex', fixture('PreToolUse-Bash-sub', dir, { tool_input: { command: 'ls', workdir: dir } }));
   assert.equal(same.cwd, dir);
   for (const workdir of [os.tmpdir(), '..', path.join(dir, '..')]) {
@@ -712,6 +716,11 @@ test('011 security: a call that names its own working folder is judged from that
   assert.match(deniedBy(json(raw(dir, ROLE, as('product-owner', { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: specs/x.md', '+x'), workdir: os.tmpdir() } }), hook))) ?? '', /cannot be checked/);
   assert.match(deniedBy(json(raw(dir, ROLE, as('test-writer', { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: New.java', '+x'), workdir: 'src/main' } }), hook))) ?? '', /test-writer/);
   assert.equal(json(raw(dir, ROLE, as('test-writer', { tool_name: 'apply_patch', tool_input: { input: PATCH('*** Add File: new.test.js', '+x'), workdir: 'test' } }), hook)), null);
+  // A repository nested in the session's has no audit record and no Spec Kit folder: a command run from it is refused
+  // all the same, since the hook still reads the session's.
+  fs.mkdirSync(path.join(dir, 'nested'));
+  spawnSync('git', ['init', '-q', path.join(dir, 'nested')]);
+  assert.match(deniedBy(json(raw(dir, ROLE, as('test-writer', { tool_input: { command: 'echo x > ../src/main/New.java', workdir: 'nested' } }), hook))) ?? '', /cannot be checked/);
 });
 // 3. While a role runs, a call with no agent passes only for the tools that launch, wait for and message an agent,
 //    by their exact names: another tool whose name merely ends like one is refused with the rest.
@@ -722,4 +731,35 @@ test('011 security: while a role runs, only the agent tools by their exact names
   const main = (tool_name) => json(raw(dir, ROLE, payload(dir, { session_id: 's1', hook_event_name: 'PreToolUse', tool_name, tool_input: {} }), hook));
   for (const name of ['mcp__other__send_message', 'x.wait', 'my-spawn_agent', 'evil_wait_agent', 'multi_agent_v2__close_agent']) assert.match(deniedBy(main(name)) ?? '', /is running/, name);
   for (const name of ['multi_agent_v1wait_agent', 'wait_agent', 'spawn_agent', 'multi_agent_v1spawn_agent', 'send_input', 'close_agent']) assert.doesNotMatch(deniedBy(main(name)) ?? '', /is running/, name);
+});
+
+// 4. Measured on Codex 0.166.0 (test/e2e-codex.test.mjs, 011 T038): the folder a shell call names for itself arrives
+//    as the payload's cwd, and the hook finds its repository from cwd. A role could so pick the repository it is
+//    judged in: a nested one with no audit record and no lane, or a folder that is no repository at all.
+test('011 security: on Codex a role is judged in the folder it started in, whatever folder a later call says it runs in', () => {
+  const hook = teamCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  const who = { agent_type: 'test-writer', agent_id: 'tw-pin-1' };
+  const from = (cwd, over) => JSON.stringify({ ...fixture('PreToolUse-Bash-sub', dir, { ...who, ...over }), cwd });
+  const target = path.join(dir, 'src', 'main', 'New.java').replaceAll('\\', '/');
+  fs.mkdirSync(path.join(dir, 'nested'));
+  spawnSync('git', ['init', '-q', path.join(dir, 'nested')]);
+  // Before the hook saw the role start, it has only the payload's folder to go by: the nested repository is judged
+  // as its own, and nothing is said. This is the hole.
+  assert.equal(raw(dir, ROLE, from(path.join(dir, 'nested'), { tool_input: { command: `echo x > ${target}` } }), hook).stdout, '');
+  raw(dir, ROLE, JSON.stringify(fixture('SubagentStart-sub', dir, who)), hook);
+  for (const cwd of [path.join(dir, 'nested'), os.tmpdir(), path.join(dir, 'src', 'main')]) {
+    const out = json(raw(dir, ROLE, from(cwd, { tool_input: { command: `echo x > ${target}` } }), hook));
+    assert.match(deniedBy(out) ?? '', /cannot be checked: a shell command run from another folder/, cwd);
+  }
+  // A patch names its files, so it is read: its paths start from the folder the call named, and are judged in the
+  // repository the role started in.
+  const patchFrom = (cwd, file) => from(cwd, { tool_name: 'apply_patch', tool_input: { input: PATCH(`*** Add File: ${file}`, '+x') } });
+  assert.match(deniedBy(json(raw(dir, ROLE, patchFrom(path.join(dir, 'src', 'main'), 'New.java'), hook))) ?? '', /test-writer writes only test files/);
+  assert.match(deniedBy(json(raw(dir, ROLE, patchFrom(path.join(dir, 'nested'), '../src/main/New.java'), hook))) ?? '', /test-writer writes only test files/);
+  assert.equal(json(raw(dir, ROLE, patchFrom(path.join(dir, 'test'), 'new.test.js'), hook)), null);
+  // From the folder it started in, nothing changes.
+  assert.equal(json(raw(dir, ROLE, from(dir, { tool_input: { command: 'git status --short' } }), hook)), null);
+  assert.match(deniedBy(json(raw(dir, ROLE, from(dir, { tool_input: { command: 'echo x > src/main/New.java' } }), hook))) ?? '', /test-writer writes only test files/);
 });

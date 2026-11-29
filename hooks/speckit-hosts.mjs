@@ -49,7 +49,10 @@ export function patchPaths(patch) {
 // with no expansion), whose delimiter is the command's last line and no line before it; or one single-quoted
 // argument. Both under either name Codex accepts.
 function shellPatch(command) {
-  if (typeof command !== 'string' || !/apply[_-]?patch/i.test(command)) return undefined;
+  // The name is looked for with quotes and backslashes taken out, as the shell takes them out before it runs a word.
+  // A name put together some other way (a variable, a substitution) is a program this cannot read, like a write
+  // through an interpreter: the lane check at the role's stop reads what it wrote.
+  if (typeof command !== 'string' || !/apply[_-]?patch/i.test(command.replace(/['"\\]/g, ''))) return undefined;
   const here = /^\s*apply_?patch\s*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\r?\n([\s\S]*)$/.exec(command);
   if (here) {
     const lines = here[3].split(/\r?\n/);
@@ -61,9 +64,10 @@ function shellPatch(command) {
   const quoted = /^\s*apply_?patch\s+'([^']*)'\s*$/.exec(command);
   return quoted ? quoted[1] : null;
 }
-// The folder a call names for itself (`workdir`), which its relative paths start from. `dir` when it is the
-// session's folder or one inside it; `unreadable` when it is anywhere else, is not text, or is named twice: the hook
-// finds its repository from the folder, so a call run from outside it would be judged against nothing.
+// The folder a call names for itself (`workdir`), which its relative paths start from. `dir` when it is a folder
+// inside the session's; nothing when it is the session's own; `unreadable` when it is anywhere else, is not text, or
+// is named twice. The session's folder stays the one the hook finds its repository from, whatever a call names: a
+// role must not choose the repository it is judged in (a nested one has no audit record and no lane).
 function folderOf(raw, ti) {
   if (!isObject(ti)) return {};
   const named = ['workdir', 'cwd', 'dir'].filter((k) => ti[k] !== undefined && ti[k] !== null && ti[k] !== '');
@@ -107,7 +111,9 @@ function fromCodex(raw) {
       if (folder.unreadable) return { ...raw, host_unreadable: 'the folder a shell command runs in (it is outside the session\'s)' };
       const text = shellPatch(ti.command ?? ti.cmd);
       if (text !== undefined) return asPatch(raw, text, 'a shell command that names apply_patch and is not one patch alone', folder.dir);
-      if (folder.dir) return { ...raw, cwd: folder.dir };
+      // A patch's paths were resolved against the folder above. A shell command's cannot be: its relative paths are
+      // the shell's to resolve, so it is read only when it runs from the session's folder.
+      if (folder.dir) return { ...raw, host_unreadable: 'a shell command run from another folder than the session\'s (run it from the repository\'s folder)' };
     }
   }
   // write_stdin continues a command the shell tool started. A poll (no text) belongs to that tool, for a role's tools

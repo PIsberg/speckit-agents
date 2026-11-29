@@ -54,7 +54,7 @@ function recordPass({ repo, hook }) {
 // the agent's whose launch message it holds. A sender's nth request gets its nth step, then plain text.
 const MAIN = 'e2e codex main';
 const say = (text) => ({ text });
-const shell = (command) => ({ shell: command });
+const shell = (command, workdir) => ({ shell: command, ...(workdir ? { workdir } : {}) });
 const launch = (type, marker, more = {}) => ({ spawn: { agent_type: type, message: `${marker}: go`, task_name: marker.replace(/\W+/g, '_'), ...more } });
 const waitFor = () => ({ wait: true });
 const PATCH = (...lines) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
@@ -89,7 +89,10 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
       const fn = (name, args, ns) => ({ type: 'function_call', id: id(), call_id: `call_${id()}`, name, arguments: JSON.stringify(args), ...(ns ? { namespace: 'multi_agent_v1' } : {}) });
       let item;
       if (step.text !== undefined) item = { type: 'message', role: 'assistant', id: id(), content: [{ type: 'output_text', text: step.text }] };
-      else if (step.shell !== undefined) item = tools.includes('exec_command') ? fn('exec_command', { cmd: step.shell }) : fn('shell_command', { command: step.shell });
+      else if (step.shell !== undefined) {
+        const where = step.workdir ? { workdir: step.workdir } : {};
+        item = tools.includes('exec_command') ? fn('exec_command', { cmd: step.shell, ...where }) : fn('shell_command', { command: step.shell, ...where });
+      }
       else if (step.spawn) item = fn('spawn_agent', step.spawn, Boolean(agents));
       else if (step.wait) {
         let target = step.target ?? 'unknown';
@@ -114,7 +117,13 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
     return await new Promise((resolve, reject) => {
       const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|OPENAI_|CODEX_|AI_AGENT$)/.test(k))), CODEX_HOME: home };
       const flags = ['exec', '--json', ...(trust ? ['--dangerously-bypass-hook-trust'] : []), '--dangerously-bypass-approvals-and-sandbox', '--skip-git-repo-check', '-C', '.'];
-      const child = spawn(`codex ${flags.join(' ')} "${prompt}"`, { cwd: repo, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      // An npm-installed codex on Windows is codex.cmd, which only a shell runs; cmd leaves `$` alone inside double
+      // quotes. Anywhere else no shell is used: sh would expand `$speckit` in a typed command to nothing (seen on CI's
+      // macOS leg, 2026-11-29: the prompt became `-team ...`, codex printed its usage, and a case that expects no
+      // request passed for the wrong reason).
+      const child = process.platform === 'win32'
+        ? spawn(`codex ${flags.join(' ')} "${prompt}"`, { cwd: repo, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] })
+        : spawn('codex', [...flags, prompt], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { out += d; });
@@ -238,6 +247,10 @@ test('011 T026: on Codex, a typed $speckit-team --team hybrid is stopped at the 
   const s = setup();
   const r = await session(s, { [MAIN]: [say('The model was asked.')] }, { prompt: '$speckit-team --team hybrid add a sum function' });
   assert.equal(r.requests[MAIN].length, 0, `the prompt reached the model: ${story(r)}`);
+  // Stopped in a turn Codex did start, not by anything that ends a session before one (a usage error exits 2 with no
+  // turn). `codex exec --json` prints no reason for a stopped prompt; whether the TUI shows it is for the hand check.
+  assert.equal(r.code, 0, story(r));
+  assert.match(r.out, /"type":"turn\.started"/, story(r));
 });
 
 // 011 FR-025: the phase text reaches a role on Codex through its own shell (PowerShell on Windows), from the skills
@@ -255,6 +268,22 @@ test('011 T022 FR-025: on Codex, a role\'s shell runs the hook\'s phase command 
   const got = shown(r.requests['e2e auditor'][1]);
   assert.match(got, /speckit-team: phase analyze: speckit-analyze, as Spec Kit installed it/, story(r));
   assert.match(got, /E2E-ANALYZE-STEP/, story(r));
+});
+
+// 011 T038: a shell call may name the folder it runs in. The hook reads the session's folder whatever a call names,
+// so a command from another folder is refused for a role before it runs: its relative paths would be judged from
+// the wrong place, and a nested repository would be judged with no record at all.
+test('011 T038: on Codex, a role\'s shell command that names another folder to run in is refused before it runs', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  fs.mkdirSync(path.join(s.repo, 'src'), { recursive: true });
+  const r = await session(s, {
+    [MAIN]: [launch('test-writer', 'e2e writer'), waitFor(), say('Main done.')],
+    'e2e writer': [shell('echo x > sneaked.js', path.join(s.repo, 'src')), say('Refused.\nBLOCKED')],
+  });
+  assert.ok(r.requests['e2e writer'].length >= 2, story(r));
+  assert.match(shown(r.requests['e2e writer'][1]), /cannot be checked: a shell command run from another folder/, story(r));
+  assert.equal(fs.existsSync(path.join(s.repo, 'src', 'sneaked.js')), false, `the command ran: ${story(r)}`);
 });
 
 // research.md R4, pinned (FR-018): what makes the first step's check necessary. Without trust Codex runs no hook

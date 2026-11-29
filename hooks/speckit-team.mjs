@@ -179,6 +179,39 @@ if (HOST !== 'claude') {
     }
   }
 }
+// 011, security review 2026-11-29: Codex puts the folder a call names for itself (its workdir) in the payload's
+// `cwd` (measured on 0.166.0, test/e2e-codex.test.mjs), and the hook finds its repository from `cwd`. A role could so
+// pick the repository it is judged in: a nested one with no audit record and no lane, or a folder that is none. So
+// `role` notes the folder a team agent starts in, beside the hook and outside every repository, and judges each
+// later call of that agent from it. A patch's relative paths are resolved against the folder the call named first; a
+// shell command from another folder is marked unreadable, since its relative paths are the shell's to resolve.
+if (hostEdge && mode === 'role' && !inputProblem && /^[A-Za-z0-9_-]{1,128}$/.test(String(input.agent_id ?? ''))) {
+  try {
+    const starts = path.join(path.dirname(fileURLToPath(import.meta.url)), 'speckit-agents.starts');
+    const mine = path.join(starts, `${input.agent_id}.json`);
+    const sent = typeof input.cwd === 'string' && input.cwd ? path.resolve(input.cwd) : null;
+    if (input.hook_event_name === 'SubagentStart' && sent) {
+      fs.mkdirSync(starts, { recursive: true });
+      fs.writeFileSync(mine, JSON.stringify({ cwd: sent, at: new Date().toISOString() }));
+      for (const f of fs.readdirSync(starts)) {
+        const old = path.join(starts, f);
+        try { if (Date.now() - fs.statSync(old).mtimeMs > 2 * 86_400_000) fs.rmSync(old, { force: true }); } catch { /* gone already */ }
+      }
+    } else if (sent) {
+      let home = null;
+      try { home = JSON.parse(fs.readFileSync(mine, 'utf8'))?.cwd; } catch { /* an agent the hook did not see start */ }
+      if (typeof home === 'string' && home && path.relative(home, sent) !== '') {
+        const ti = input.tool_input;
+        if (input.tool_name === 'Edit' && Array.isArray(ti?.file_paths)) {
+          input = { ...input, tool_input: { ...ti, file_paths: ti.file_paths.map((p) => (typeof p === 'string' ? path.resolve(sent, p) : p)) } };
+        } else if ((input.tool_name === 'Bash' || input.tool_family === 'Bash') && !input.host_unreadable) {
+          input = { ...input, host_unreadable: "a shell command run from another folder than the session's (run it from the repository's folder)" };
+        }
+        input = { ...input, cwd: home };
+      }
+    }
+  } catch { /* a second line of defence, never a reason to stop: the call is judged from the folder it named */ }
+}
 const event = input.hook_event_name;
 // What the hook answers with, as its host reads it: Claude Code's JSON unless another host was named.
 const answerText = (obj) => (hostEdge ? hostEdge.toHost(HOST, event, obj) : JSON.stringify(obj));

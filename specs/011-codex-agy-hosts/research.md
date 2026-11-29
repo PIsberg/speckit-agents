@@ -40,6 +40,8 @@ Antigravity CLI 1.5.19.
 | R15 | Spec Kit 1.2.5 lists both hosts as integrations and marks Antigravity unsafe to install beside another | measured 2026-11-03 (`specify integration list`) |
 | R16 | Spec Kit 1.2.5's Codex integration (`specify init --here --integration codex`) lays its skills in `.agents/skills/<name>/SKILL.md`; against Claude Code's they differ in three frontmatter lines and the command prefix (`$speckit-plan` for `/speckit-plan`) | measured 2026-11-29 (both inits side by side, `diff` of five skills) |
 | R17 | Codex 0.166.0 stops a typed prompt on a `decision: "block"` answer to `UserPromptSubmit`: no request reaches the model | measured 2026-11-29, fake API (`test/e2e-codex.test.mjs`) |
+| R18 | Codex 0.166.0 puts the folder a shell call names for itself (`workdir`) in the hook payload's `cwd`: a command sent with `workdir: <repo>/src` was judged from `src` | measured 2026-11-29, fake API (`test/e2e-codex.test.mjs`, 011 T038) |
+| R19 | `codex exec --json` prints no reason for a prompt a `UserPromptSubmit` hook stopped: the turn completes with 0 tokens. Whether the TUI shows the reason is not measured | measured 2026-11-29, fake API |
 
 To measure on 1.5.19 before pull request C relies on them (D3, T028): R13's rows, R14's two open points,
 an explicit `deny`, `overwrite`, a refused stop, `injectSteps` at a role's start, and what a failed

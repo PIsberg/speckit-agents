@@ -230,7 +230,9 @@ and every case fails with the installed hook replaced by one that does nothing.
 - [X] T038 [US1] From the security review of the pushed branch, tests first in `test/hosts.test.mjs`: a shell
   command that names the patch command in any form but the one read is unreadable (Codex applies a patch after a
   `cd` and inside a shell wrapper too); a call that names its own folder (`workdir`) is judged from it, and is
-  unreadable from outside the session's; the agent tools pass by exact name (`isAgentTool`).
+  unreadable from outside the session's; the agent tools pass by exact name (`isAgentTool`). Then, measured
+  in `test/e2e-codex.test.mjs` (R18): Codex sends that folder as the payload's `cwd`, so `role` notes where each
+  team agent starts and judges its later calls from there; a shell command from another folder is refused.
 - [ ] T039 [US1] Run quickstart.md's "Codex: from a clean install to a guarded run" by hand, in an interactive
   Codex session with `/hooks`, and record what was observed and the time (SC-004 (No test: timed by hand)).
   Not run in pull request B: it needs a logged-in Codex at the screen; the same steps run in

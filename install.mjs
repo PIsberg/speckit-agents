@@ -897,6 +897,13 @@ function installHost() {
       if (r.hooksBackup) remove(at(r.hooksBackup));
     }
     remove(recordFile);
+    // Where each team agent of a session started, noted by the hook beside itself (speckit-team.mjs, "the folder a
+    // team agent starts in"): the hook's own files, in a folder of its own name.
+    const starts = at('hooks', 'speckit-agents.starts');
+    if (fs.existsSync(starts)) {
+      log('remove', starts);
+      if (!dryRun) fs.rmSync(starts, { recursive: true, force: true });
+    }
     for (const d of r.createdDirs ?? []) {
       try {
         if (fs.readdirSync(at(d)).length) { log('keep', `${at(d)} (not empty)`); continue; }

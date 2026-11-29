@@ -130,6 +130,11 @@ test('011 T016 FR-003 FR-004 US6-2 SC-006: the user\'s hooks keep their bytes an
     assert.equal(again.status, 0, again.out);
     assert.deepEqual(tree(dir), installed);
     assert.doesNotMatch(again.out, /^(install|update|backup)\s/m, again.out);
+    // A session leaves a note of where each team agent started beside the hook; the uninstall takes those too.
+    const started = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), '--host', 'codex', 'role'],
+      { input: JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'architect', agent_id: 'ar-1', session_id: 's1', cwd: dir }), encoding: 'utf8', cwd: dir });
+    assert.equal(started.status, 0, started.stderr);
+    assert.ok(fs.existsSync(path.join(dir, 'hooks', 'speckit-agents.starts', 'ar-1.json')), 'the hook noted where the agent started');
     // Uninstall: byte for byte what was there.
     const un = codex(dir, '--uninstall');
     assert.equal(un.status, 0, un.out);

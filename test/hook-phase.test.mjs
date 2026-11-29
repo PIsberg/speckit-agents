@@ -268,7 +268,11 @@ test('011 FR-025: with --host codex, phase reads the skills Spec Kit laid for Co
   const twin = phaseRepo();
   const viaClaude = phase(twin.dir, 'plan');
   assert.equal(viaCodex.status, 0, viaCodex.stdout + viaCodex.stderr);
-  assert.equal(viaCodex.stdout.split(claudeOnly.dir.replaceAll('\\', '/')).join(''), viaClaude.stdout.split(twin.dir.replaceAll('\\', '/')).join(''));
+  // Each repo's own folder is taken out by its unique name with whatever path leads to it: on CI's Windows the hook
+  // prints the long form of a temp path the test holds in its short form (runneradmin for RUNNER~1).
+  const bare = (out, d) => out.replace(new RegExp(`[^\\s\`'"=(,]*${esc(path.basename(d))}`, 'g'), '<repo>');
+  assert.equal(bare(viaCodex.stdout, claudeOnly.dir), bare(viaClaude.stdout, twin.dir));
+  assert.match(bare(viaCodex.stdout, claudeOnly.dir), /<repo>/, 'the folder was found in the output, so the comparison is of more than the first line');
   // Both there: the host's own wins.
   const both = phaseRepo();
   both.write('.agents/skills/speckit-analyze/SKILL.md', skillText('speckit-analyze', 'analyze', ['1. From the Codex integration.']));
