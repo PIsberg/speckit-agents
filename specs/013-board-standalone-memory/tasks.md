@@ -76,7 +76,7 @@ Shared references:
   written into the setup repository's `.git/speckit-team/`, held until that file holds `hello`, leaves
   `hello` as an `open` prompt there; `/speckit-board status` leaves none. Constitution II: it fails
   with the mod's `prompt.submit` hook removed (the hold runs out and the file holds no prompt).
-- [ ] T006 [US1] Implement in `hooks/register.tsx`: at `session.start`, before the `!repo` return, the
+- [X] T006 [US1] Implement in `hooks/register.tsx`: at `session.start`, before the `!repo` return, the
   memory file (`${repo.stateDir}/board-memory.json`, or in a folder without `.specify/` one `git
   rev-parse --path-format=absolute --git-common-dir` as `findRepo` runs git; none outside git) and its
   first read into the `memory` atom; `readMemory($)` (through `readText`, `parseMemory`) also on `poll`,

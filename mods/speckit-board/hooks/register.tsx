@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { SpeckitAgent, SpeckitBoard, SpeckitPhase, SpeckitPhaseState, SpeckitStats, SpeckitTask } from '../types'
+import type { SpeckitAgent, SpeckitBoard, SpeckitMemory, SpeckitMemoryView, SpeckitPhase, SpeckitPhaseState, SpeckitStats, SpeckitTask } from '../types'
 import {
   COLOR, ENDED_UNREPORTED, GLYPH, MAX_RED, MISSING, TONE_COLOR, TONE_GLYPH, wordColor, bandLayout, bar, boardText, current,
   NO_STATS, addUsage, agentStats, costBar, COST_REFERENCE, dollars, readUsage, statsView,
@@ -9,6 +9,8 @@ import {
   ancestors, clearFailedText, clearText, noticeText, roleColor, since, spinnerAt, statusLine, taskSections, taskWindow, teamRole, toneOf,
 } from './model'
 import type { TaskSection } from './model'
+import { addPrompt, isRecorded, memoryNoticeText, parseMemory, setHistory } from './memory'
+import type { Change } from './memory'
 
 const PANE = 'speckit-board'
 const POLL_MS = 4000
@@ -28,6 +30,9 @@ const isAllTasksShown = atom({ plugin: 'speckit-board', key: 'isAllTasksShown' }
 const taskOffset = atom({ plugin: 'speckit-board', key: 'taskOffset' } as const, null)
 // The session's context, tokens and cost (010); session state, never stored.
 const stats = atom({ plugin: 'speckit-board', key: 'stats' } as const, NO_STATS)
+// 013: the board's memory between runs, as the file was last read; session state, the file is the store.
+const NO_MEMORY: SpeckitMemoryView = { memory: null, notice: '', progress: {} }
+const memory = atom({ plugin: 'speckit-board', key: 'memory' } as const, NO_MEMORY)
 
 // `stateDir` is the team hook's record folder, which only a git repository has.
 type Repo = { root: string; stateDir?: string }
@@ -35,6 +40,8 @@ type Repo = { root: string; stateDir?: string }
 // Found again on every load: a reload starts module variables over.
 let repo: Repo | null = null
 let ticker: { cancel: () => void } | null = null
+// The memory file: in the git common dir, so in a git repository with or without .specify/; none outside git.
+let memoryFile: string | null = null
 const handbacks = new Map<string, string>()
 
 // `undefined` missing, `null` exists but the read failed.
@@ -50,10 +57,12 @@ async function readJson($: EngineInterface, path: string): Promise<unknown> {
   try { return JSON.parse(text) } catch { return null }
 }
 
+const gitOut = ($: EngineInterface, cwd: string, args: string[]) => $.process.run(['git', ...args], { cwd, timeoutMs: 5000 })
+  .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
+  .catch(() => '')
+
 async function findRepo($: EngineInterface, cwd: string): Promise<Repo | null> {
-  const git = (...args: string[]) => $.process.run(['git', ...args], { cwd, timeoutMs: 5000 })
-    .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
-    .catch(() => '')
+  const git = (...args: string[]) => gitOut($, cwd, args)
   const root = await git('rev-parse', '--show-toplevel')
   if (!root) {
     // Not a git repository (or no git): the nearest folder above with a .specify/.
@@ -227,6 +236,63 @@ async function settleEnded($: EngineInterface) {
   if (team.every(a => settle(a) === a)) return
   await update($, agents, list => list.map(settle))
   await keepTicking($)
+}
+
+// The memory file as it is now, into the memory atom; M-1 or M-2 as a notice with no memory.
+async function readMemory($: EngineInterface): Promise<{ memory: SpeckitMemory } | { notice: string; isUnreadable: boolean }> {
+  const file = memoryFile
+  if (!file) return { notice: memoryNoticeText('no-git', ''), isUnreadable: false }
+  const text = await readText($, file)
+  const parsed = text === null ? { notice: { kind: 'unreadable' } as const } : parseMemory(text)
+  const result = 'memory' in parsed
+    ? parsed
+    : { notice: memoryNoticeText(parsed.notice, file), isUnreadable: parsed.notice.kind === 'unreadable' }
+  const before = await read($, memory)
+  const view: SpeckitMemoryView = {
+    file, ...('memory' in result ? { memory: result.memory, notice: '' } : { memory: null, notice: result.notice }),
+    progress: before.progress,
+  }
+  if (JSON.stringify(view) !== JSON.stringify(before)) await update($, memory, () => view)
+  return result
+}
+
+// A refused memory write is toasted once, until a write succeeds (FR-014, M-3).
+let isMemoryRefusalToasted = false
+// One change at a time per session, each on the file as it is when its turn comes (FR-013).
+let memoryQueue: Promise<unknown> = Promise.resolve()
+
+// Reads the file, applies `change`, writes the whole file once when it changed, and answers the change's
+// text. Never writes over an unreadable or other-version file, except `onUnreadable` (forget on M-1).
+function changeMemory($: EngineInterface, change: (m: SpeckitMemory, now: number) => Change, onUnreadable?: (now: number) => Change): Promise<string> {
+  const run = async (): Promise<string> => {
+    const file = memoryFile
+    try {
+      const current = await readMemory($)
+      const now = await $.clock.now()
+      let changed: Change
+      if ('memory' in current) changed = change(current.memory, now)
+      else if (current.isUnreadable && onUnreadable) changed = onUnreadable(now)
+      else return current.notice
+      if (!file) return changed.answer
+      if (!('memory' in current) || changed.memory !== current.memory) {
+        try {
+          await $.fs.write(file, `${JSON.stringify(changed.memory, null, 2)}\n`)
+          isMemoryRefusalToasted = false
+        } catch (err) {
+          const text = `board could not keep the memory: ${err instanceof Error ? err.message : String(err)}`
+          if (!isMemoryRefusalToasted) { isMemoryRefusalToasted = true; $.ui.toast(text) }
+          return text
+        }
+        await readMemory($)
+      }
+      return changed.answer.replace('<file>', file)
+    } catch (err) {
+      return `board could not keep the memory: ${err instanceof Error ? err.message : String(err)}`
+    }
+  }
+  const next = memoryQueue.then(run, run)
+  memoryQueue = next
+  return next
 }
 
 // When the read now pending started; null when none is. One read at a time (FR-010).
@@ -403,6 +469,11 @@ export const register: Register = on => {
       immediate: true,
     })
     repo = await findRepo($, e.cwd)
+    // 013 D2: a git repository keeps the memory with or without .specify/; the first read is quiet.
+    const common = repo?.stateDir ? '' : await gitOut($, e.cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+    memoryFile = repo?.stateDir ? `${repo.stateDir}/board-memory.json` : common ? `${common}/speckit-team/board-memory.json` : null
+    isMemoryRefusalToasted = false
+    await readMemory($)
     // Without a Spec Kit folder it stays quiet; every command says why (N-1).
     if (!repo) return next(e)
     await refresh($)
@@ -419,8 +490,13 @@ export const register: Register = on => {
 
   // Claude Code shows a command's answer after the plugin's name, so the texts do not repeat it.
   on('command.run', { command: 'speckit-board' }, async ($, e) => {
-    if (!repo) return { text: noticeText('not-set-up') }
     const arg = e.args.trim()
+    // D2: the memory commands work in any git repository, the others only where .specify/ is.
+    if (arg === 'history on' || arg === 'history off') {
+      if (!repo && !memoryFile) return { text: noticeText('not-set-up') }
+      return { text: await changeMemory($, m => setHistory(m, arg === 'history on')) }
+    }
+    if (!repo) return { text: noticeText('not-set-up') }
     if (arg === 'band') {
       const hidden = await toggleBand($)
       return { text: `band ${hidden ? 'hidden' : 'shown'}.` }
@@ -442,6 +518,24 @@ export const register: Register = on => {
     }
     const opened = await openPane($)
     return { text: opened.isPlaced ? 'pane opened.' : 'widen the terminal to see the pane.' }
+  })
+
+  // 013 FR-014: the prompt goes on as it came; keeping it is not awaited, so a memory that does not
+  // answer delays nothing (SC-006).
+  on('prompt.submit', async ($, e, next) => {
+    if (memoryFile && isRecorded(e)) {
+      void (async () => {
+        const feature = repo ? await activeFeature($, repo.root) : ''
+        // The M-7 toast goes before the write, so it is shown whether or not the write lands.
+        await changeMemory($, (m, now) => {
+          if (!m.history) return { memory: m, answer: '' }
+          const added = addPrompt(m, e.text, now, feature || undefined)
+          if (added.answer.startsWith('memory full')) $.ui.toast(added.answer)
+          return added
+        })
+      })().catch(() => undefined)
+    }
+    return next(e)
   })
 
   on('classic.SubagentStart', async ($, e, next) => {

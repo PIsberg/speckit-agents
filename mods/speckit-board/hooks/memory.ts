@@ -61,7 +61,7 @@ export function firstLine(text: string): string {
 const KEPT_ORIGINS = ['composer', 'bridge', 'sdk']
 
 export function isRecorded(e: unknown): boolean {
-  if (!isObject(e) || typeof e.text !== 'string') return false
+  if (!isObject(e) || typeof e.text !== 'string' || e.text.trim() === '') return false
   if (e.command !== undefined || e.isMeta) return false
   return isObject(e.origin) && typeof e.origin.kind === 'string' && KEPT_ORIGINS.includes(e.origin.kind)
 }
