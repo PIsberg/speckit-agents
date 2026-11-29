@@ -2468,3 +2468,168 @@ test('013 C-9 any other argument answers the list of arguments, and changes noth
   expect(seen.writes).toEqual([])
   expect(seen.commands.find(c => c.name === 'speckit-board')?.argumentHint).toBe('[status|refresh|band|clear|memory|history|mark|note|unpin|forget]')
 })
+
+
+// ---- 013-board-standalone-memory: the resume line (T011) ----
+// R-1 to R-4, FR-007, FR-008, FR-015, US3-1 to US3-3 (plan D1), SC-007. The row is one Text of the band's
+// AbovePrompt, above the band's own row; it is there from session start until the first prompt.
+const RESUME_TAIL = '/speckit-board memory'
+const resumeAt = async ($: Engine, cols: number) =>
+  (await drawnTexts(await mountBand($, 'terminal', cols))).map(t => t.text)
+const rowIn = (texts: string[]) => texts.filter(t => /^(resume · |memory not read:|no memory here:)/.test(t))
+const TWO_OPEN = memFile({ next: 4, prompts: [
+  { id: 'p1', at: 10, text: 'older open prompt', status: 'open' },
+  { id: 'p2', at: 20, text: 'newest open prompt', status: 'open' },
+  { id: 'p3', at: 30, text: 'a newer one already done', status: 'done' },
+] })
+
+test('013 R-1 R-2 FR-007 FR-008 US3-1 the resume line counts the open prompts, quotes the newest open one and names the next step, above the band row', async ($, on) => {
+  await world(on, { [MEM]: TWO_OPEN }, NO_RECORDS)
+  await start($)
+  const texts = await resumeAt($, 400)
+  expect(rowIn(texts)).toEqual([`resume · 2 open · "newest open prompt" · 001-x next T002 Test greet · ${RESUME_TAIL}`])
+  expect(texts.indexOf('◐ build')).toBeGreaterThan(texts.findIndex(t => t.startsWith('resume · ')))
+  expect(texts[0]).toMatch(/^resume · /)
+})
+
+test('013 R-1 SC-007 the resume line is one row, never wider than the band, at every width', async ($, on) => {
+  await world(on, { [MEM]: TWO_OPEN }, NO_RECORDS)
+  await start($)
+  const full = `resume · 2 open · "newest open prompt" · 001-x next T002 Test greet · ${RESUME_TAIL}`
+  for (const cols of [30, 40, 60, 80, 100, 135, 220]) {
+    const rows = rowIn(await resumeAt($, cols))
+    expect(rows, `one row at ${cols}`).toHaveLength(1)
+    expect([...rows[0]!].length, `at ${cols}`).toBeLessThanOrEqual(cols)
+    expect(full.startsWith(rows[0]!.replace(/…$/, '')), `a cut of the line at ${cols}`).toBe(true)
+    expect(rows[0]).toMatch(/^resume · /)
+  }
+})
+
+test('013 R-2 US3-3 with the history off the resume line shows only the feature and its next step', async ($, on) => {
+  await world(on, { [MEM]: memFile({ history: false, prompts: [{ id: 'p1', at: 10, text: 'kept before', status: 'open' }], next: 2 }) }, NO_RECORDS)
+  await start($)
+  expect(rowIn(await resumeAt($, 400))).toEqual([`resume · 001-x next T002 Test greet · ${RESUME_TAIL}`])
+})
+
+test('013 R-2 with the history on and nothing open the line has the count, no quoted line, and the next step', async ($, on) => {
+  await world(on, { [MEM]: memFile({ next: 2, prompts: [{ id: 'p1', at: 10, text: 'finished', status: 'done' }] }) }, NO_RECORDS)
+  await start($)
+  expect(rowIn(await resumeAt($, 400))).toEqual([`resume · 0 open · 001-x next T002 Test greet · ${RESUME_TAIL}`])
+})
+
+test('013 R-3 US3-2 no open prompt and no active feature: no resume line, with the history on or off or no memory file', async ($, on) => {
+  const seen = await world(on, { [GIT_MEM]: memFile({ next: 2, prompts: [{ id: 'p1', at: 10, text: 'still open', status: 'open' }] }) }, NO_RECORDS)
+  // The control: the same place with one open prompt does draw the row, so the empty answers below are not a row never drawn.
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  expect(rowIn(await resumeAt($, 400))).toHaveLength(1)
+  seen.files[GIT_MEM] = memFile({ next: 2, prompts: [{ id: 'p1', at: 10, text: 'finished', status: 'done' }] })
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  expect(rowIn(await resumeAt($, 400))).toEqual([])
+  seen.files[GIT_MEM] = memFile({ history: false, next: 2, prompts: [{ id: 'p1', at: 10, text: 'open but unseen', status: 'open' }] })
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  expect(rowIn(await resumeAt($, 400))).toEqual([])
+  delete seen.files[GIT_MEM]
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  expect(rowIn(await resumeAt($, 400))).toEqual([])
+})
+
+test('013 R-1 R-2 with no board (a git repository with no .specify/) the row is the only one and says no feature', async ($, on) => {
+  await world(on, { [GIT_MEM]: memFile({ next: 2, prompts: [{ id: 'p1', at: 10, text: 'kept without a feature', status: 'open' }] }) }, NO_RECORDS)
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  const texts = await resumeAt($, 400)
+  expect(texts).toEqual([`resume · 1 open · "kept without a feature" · no feature · ${RESUME_TAIL}`])
+})
+
+test('013 R-1 R-2 with no board, narrow: still one row of at most the band width', async ($, on) => {
+  await world(on, { [GIT_MEM]: memFile({ next: 2, prompts: [{ id: 'p1', at: 10, text: 'kept without a feature', status: 'open' }] }) }, NO_RECORDS)
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  const texts = await resumeAt($, 50)
+  expect(texts).toHaveLength(1)
+  expect([...texts[0]!].length).toBeLessThanOrEqual(50)
+  expect(texts[0]).toMatch(/^resume · 1 open/)
+})
+
+test('013 R-2 a Spec Kit folder with no active feature says no feature, as the only row', async ($, on) => {
+  const seen = await world(on, { [MEM]: TWO_OPEN }, NO_RECORDS)
+  delete seen.files[`${ROOT}/.specify/feature.json`]
+  await start($)
+  const texts = await resumeAt($, 400)
+  expect(rowIn(texts)).toEqual([`resume · 2 open · "newest open prompt" · no feature · ${RESUME_TAIL}`])
+  expect(texts).not.toContain('◐ build')
+})
+
+test('013 R-3 no resume line while a survey holds the band, while the band is hidden or after clear', async ($, on) => {
+  await world(on, { [MEM]: TWO_OPEN }, NO_RECORDS)
+  await start($)
+  const survey = await $.ui.mount({ plugin: 'speckit-board', surface: 'terminal', ...BAND, viewport: { columns: 140, rows: 40 }, props: { hasSurvey: true, bodyColumns: 400 } } as never)
+  const held = (await survey.findAll({ type: 'Text' })).map(t => t.text)
+  await survey.unmount()
+  expect(rowIn(held)).toEqual([])
+  expect(rowIn(await resumeAt($, 400))).toHaveLength(1)
+  await cmd($, 'band')
+  expect(rowIn(await resumeAt($, 400))).toEqual([])
+  await cmd($, 'band')
+  expect(rowIn(await resumeAt($, 400))).toHaveLength(1)
+  await clearCmd($)
+  expect(rowIn(await resumeAt($, 400))).toEqual([])
+})
+
+test('013 FR-015 US3-1 the first prompt of the session removes the resume line and the band draws what it draws without the feature', async ($, on) => {
+  await world(on, { [MEM]: TWO_OPEN }, NO_RECORDS)
+  await start($)
+  const before = await resumeAt($, 400)
+  expect(rowIn(before)).toHaveLength(1)
+  await send($, 'the first prompt')
+  const after = await resumeAt($, 400)
+  expect(rowIn(after)).toEqual([])
+  expect(after).toEqual(before.slice(1))
+  await send($, 'and a second')
+  expect(await resumeAt($, 400)).toEqual(after)
+})
+
+for (const [name, extra] of [
+  ['a slash command', { command: { name: 'speckit-board', args: 'status' } }],
+  ['a meta prompt', { isMeta: true }],
+  ['a prompt from another source', { origin: { kind: 'plugin', name: 'other' } }],
+] as const) {
+  test(`013 R-1 any prompt.submit ends the resume line, even ${name}, which is not kept`, async ($, on) => {
+    await world(on, { [MEM]: TWO_OPEN }, NO_RECORDS)
+    await start($)
+    expect(rowIn(await resumeAt($, 400))).toHaveLength(1)
+    await send($, 'x', extra)
+    expect(rowIn(await resumeAt($, 400))).toEqual([])
+  })
+}
+
+test('013 FR-015 with the history off the first prompt also removes the line, and a new session brings it back', async ($, on) => {
+  await world(on, { [MEM]: memFile({ history: false }) }, NO_RECORDS)
+  await start($)
+  expect(rowIn(await resumeAt($, 400))).toEqual([`resume · 001-x next T002 Test greet · ${RESUME_TAIL}`])
+  await send($, 'anything')
+  expect(rowIn(await resumeAt($, 400))).toEqual([])
+  await start($)
+  expect(rowIn(await resumeAt($, 400))).toHaveLength(1)
+})
+
+// R-4, taken out of T004's unusable-memory tests in commit 0610b7e: with M-1 or M-2 the row is that notice line.
+for (const [name, text, notice] of [
+  ['M-1 not JSON', '{not json', M1],
+  ['M-2 version 2', JSON.stringify({ version: 2, history: true, next: 1, prompts: [], notes: [] }), M2],
+] as const) {
+  test(`013 R-4 FR-015 SC-007 ${name}: the resume row is the notice line, cut at the band width, until the first prompt`, async ($, on) => {
+    await world(on, { [MEM]: text }, NO_RECORDS)
+    await start($)
+    const wide = await resumeAt($, 400)
+    expect(rowIn(wide)).toEqual([notice])
+    expect(wide.some(t => t.startsWith('resume · '))).toBe(false)
+    expect(wide.indexOf('◐ build')).toBeGreaterThan(wide.indexOf(notice))
+    for (const cols of [40, 80]) {
+      const rows = rowIn(await resumeAt($, cols))
+      expect(rows, `one row at ${cols}`).toHaveLength(1)
+      expect([...rows[0]!].length, `at ${cols}`).toBeLessThanOrEqual(cols)
+      expect(notice.startsWith(rows[0]!.replace(/…$/, '')), `a cut of the notice at ${cols}`).toBe(true)
+    }
+    await send($, 'first prompt')
+    expect(rowIn(await resumeAt($, 400))).toEqual([])
+  })
+}

@@ -129,7 +129,7 @@ Shared references:
 
 ### Phase 5: The resume line (US3)
 
-- [ ] T011 [US3] Tests in `tests/board.test.tsx` through `mountBand` :693 at several `bodyColumns`:
+- [X] T011 [US3] Tests in `tests/board.test.tsx` through `mountBand` :693 at several `bodyColumns`:
   contracts R-1 to R-4; FR-007, FR-008, FR-015 (after the first prompt the band draws what it draws
   without the feature), US3-1 to US3-3 as plan D1 rewords them, SC-007 (one row, never wider than the
   band), the row with no board (no feature, and `GIT_ONLY`), and the row gone after the first
@@ -147,7 +147,7 @@ Repository-root paths. `tools/live-board.mjs`: `screens` :40, `verdicts` :51 (it
 list and usage line :232). `test/live-board.test.mjs`: `SCREENS` :16, `HASHES` :26, `join` :27,
 `failed` :28, the pane variant's test :55. `.github/workflows/test.yml`: the `live-board` job's pane step :155.
 
-- [ ] T013 [P] Tests in `test/live-board.test.mjs`: `verdicts(text, { variant: 'memory' })` on screens
+- [X] T013 [P] Tests in `test/live-board.test.mjs`: `verdicts(text, { variant: 'memory' })` on screens
   written by hand returns only M1 and M2 and passes them on screens that show each; each fails on screens
   that break it. M1: after `/speckit-board memory` the memory pane shows `MEMORY` and the prompt typed
   in the session as an open row (the new `prompt.submit` and the pane's `ui.render` fired). M2: after a
