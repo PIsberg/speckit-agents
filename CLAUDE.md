@@ -134,5 +134,5 @@ planned last. Read that plan only when you work on that feature.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/012-load-test-agent/plan.md`
+`specs/011-codex-agy-hosts/plan.md`
 <!-- SPECKIT END -->

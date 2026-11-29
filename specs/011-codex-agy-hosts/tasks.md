@@ -1,0 +1,295 @@
+---
+description: "Tasks for 011: Codex and Antigravity as hosts for the team"
+---
+
+# Tasks: Codex and Antigravity as Hosts for the Team
+
+**Input**: `specs/011-codex-agy-hosts/` (spec.md, plan.md, research.md, data-model.md, contracts/hosts.md, quickstart.md)
+
+**Tests**: required (constitution I). Each slice's test tasks come first and are seen failing.
+
+Written as plan.md's recommended options make them (D1 A, D2 A, D3 A).
+
+## Format: `[ID] [P?] [Story] Description`
+
+Line numbers are as of commit `3738215`; grep the symbol if they moved. Three pull requests, each on top
+of the one before, base `main`, merged with merge commits: A is Phase 2, B is Phases 3 to 5, C is Phase 6.
+Each ends by regenerating `docs/CHANGELOG.md`.
+
+Existing helpers: `test/hook-helpers.mjs`: `repo`, `run(dir, args, payload, hook)`, `write`, `denied`,
+`pass`, `handback`, `decided`, `stateDir`, `msg`. `test/install.test.mjs`: `claudeDir`, `install`, `flat`.
+
+## Phase 1: Setup
+
+None: the repository, its suite and CI exist.
+
+## Phase 2: Foundational, pull request A: the host edge, Claude Code unchanged (US3, P1)
+
+**Goal**: the hook can be told a host and answers in that host's format; nothing changes for Claude Code.
+**Independent test**: every existing test passes unmodified, and a hook command with no `--host` decides
+as before.
+
+- [ ] T001 [US3] Amend `.specify/memory/constitution.md` to 1.6.0 (FR-022 (No test: docs)): principle II
+  names hosts (a crashed hook lets the action through on Claude Code and Codex and blocks it on
+  Antigravity; the path rule allows an unquoted path where a host mangles a quoted one, and then a path
+  with a space is refused); Installation Constraints allow, on a host whose hooks are global, one hook
+  process per tool call that exits with no output (D1 A); the Sync Impact Report on top. Proposed for the
+  owner's merge with pull request A.
+
+**Slice F1**: the edge (FR-006, FR-013, US3-2)
+
+- [ ] T002 [US3] Test that no host flag changes nothing, in new `test/hosts.test.mjs`. Covers US3-2,
+  SC-003. For one payload per mode the hook has (`MODES`, test/hook.test.mjs:769), the output with
+  `--host claude` before the mode equals the output without it, byte for byte, and the hook does not read
+  `hooks/speckit-hosts.mjs` in either (rename it away in a copy of `hooks/` and run from there).
+- [ ] T003 [US3] Test the edge's answers in `test/hosts.test.mjs`. Covers FR-006, FR-013,
+  contracts/hosts.md section 3's answer table. `toHost` for each host and each row. Through the hook with
+  `--host antigravity`: empty stdin, malformed JSON, an unknown event and a `PreToolUse` nothing objects
+  to each print the no-objection answer and exit 0; with `--host codex` they print nothing. An unknown
+  host name prints one `systemMessage` and never throws.
+- [ ] T004 [US3] Implement the edge. New `hooks/speckit-hosts.mjs`: `export const HOSTS: Record<string,
+  { explicitAllow: boolean, rewrites: boolean }>`, `export function fromHost(host: string, raw: object):
+  object` (identity for now), `export function toHost(host: string, event: string, out: object | null):
+  string`. In `hooks/speckit-team.mjs`: read a leading `--host <name>` before `mode` (ahead of
+  `let input` :136), load the module only when the host is not `claude`, pass stdin through `fromHost` and
+  `emit` (:197) through `toHost`, and for `explicitAllow` register the exit writer. Add the file to
+  `OWN_SOURCES` (:102) and to both `buildOf` twins (hook :1542, install.mjs:58), with the case
+  `test/hook.test.mjs` asks for a new guardrail file.
+
+**Slice F2**: several paths in one write (FR-008)
+
+- [ ] T005 [P] [US3] Test a write call that names several files, in `test/hook.test.mjs` and
+  `test/hook-patch.test.mjs`. Covers FR-008, US5-1. A `Write` payload with `tool_input.file_paths` of
+  three: `scope tests`, `scope no-tests`, `scope only` and `scope protected` each refuse it when one path
+  is outside the lane and name that path; `patch` counts all three against the 2-file budget.
+- [ ] T006 [US3] Implement `writePaths(input: object): string[]` in `hooks/speckit-team.mjs` beside
+  `scopeCheck` (:1671): `file_path` or `notebook_path`, then `file_paths`. Use it in `scopeCheck`, in the
+  gate's scope half (:1713) and in `patch` (`wrote`, :4205).
+
+**Slice F3**: what holds where (FR-014, FR-016, FR-018, SC-001)
+
+- [ ] T007 [US3] Test the guardrail table in `test/hosts.test.mjs`. Covers FR-014, FR-016, FR-018,
+  SC-001, contracts/hosts.md sections 4 and 5. `GUARDRAILS` has one entry per row of README.md's
+  guardrail table (`mdSection` of test/install.test.mjs reads it); every host cell is `held` with
+  evidence that names an existing test or a heading of `docs/hosts.md`, or `weaker` or `not held` with a
+  reason; `docs/hosts.md`'s table equals what the data renders; each "Measured behaviour" row there names
+  its test or live check. `check` with `--host codex` prints a `weaker:` line per such entry and with no
+  host prints none (a fresh armed record laid by hand, data-model.md).
+- [ ] T008 [US3] Implement `export const GUARDRAILS` and `export function renderGuardrails(): string` in
+  `hooks/speckit-hosts.mjs`, with Claude Code's column `held` from today's tests and the two new columns
+  `not held` ("not built yet") until their pull requests fill them; the `weaker:` and `newer:` lines in
+  `check` (hooks/speckit-team.mjs:1617); new `docs/hosts.md`; README.md ("Guardrails", "Test suite"
+  counts), CLAUDE.md (Layout, Rules: the edge and the table) and `docs/rules.md` where a rule's holder
+  changes (FR-023 (No test: docs)).
+
+**Checkpoint**: pull request A. `npm test` green with no existing test changed.
+
+## Phase 3: User Story 1 and 2, pull request B: the pipeline on Codex, never silently off (P1)
+
+**Goal**: the nine agents run on Codex under the same rules, and a run stops when the hooks are not in
+force. **Independent test**: the real Codex CLI against the fake API refuses what Claude Code refuses,
+and every case fails with the installed hook replaced by one that does nothing.
+
+**Slice C1**: a role's rules from its identity (FR-007)
+
+- [ ] T009 [P] [US1] Test the roles manifest in new `test/install-hosts.test.mjs`. Covers FR-007,
+  data-model.md "Roles manifest". For each of the nine agents, `roles.<role>.hooks` equals the
+  frontmatter's commands (event, matcher, arguments split outside double quotes) and `tools` its `tools:`
+  line; `session` equals `SETTINGS_GATES` (install.mjs:78).
+- [ ] T010 [US1] Test `role` mode in `test/hosts.test.mjs`. Covers FR-007, US1-2, US1-3, the edge cases
+  "two roles side by side", "an agent the team does not know" and the manifest rules of data-model.md.
+  With `agent_type: implementer`, a write to a test file is refused with the reason `scope no-tests`
+  gives; with two agents' payloads interleaved each gets its own rule; an unknown `agent_type` and a call
+  with none get no decision; an event with two commands runs both and the first refusal wins; a missing
+  manifest, an unreadable one and one of another build refuse a team role's call and name the reinstall.
+- [ ] T011 [US1] Implement `rolesManifest(agentTexts: Record<string, string>): object` in `install.mjs`
+  beside `roleSkill` (:179) and write `speckit-roles.json` for a host with global hooks; in
+  `hooks/speckit-team.mjs`, mode `role`, resolved before the mode branches (ahead of `mode === 'probe'`
+  :251): one command for the event runs in the same process by replacing `mode` and `args`, several run
+  as one child each (`spawnSync(process.execPath, [hook, '--host', host, ...args], { input })`).
+
+**Slice C2**: Codex's payloads (FR-006, FR-008, FR-010, FR-012, FR-027)
+
+- [ ] T012 [US1] Test Codex's translation in `test/hosts.test.mjs` on recorded payloads under new
+  `test/fixtures/hosts/codex/` (record them with the fake API harness of T024; the 2026-11-03 shapes are
+  in research.md R1 to R6). Covers FR-006, FR-008, FR-010, FR-012, FR-027, US1-6, contracts/hosts.md
+  sections 2 and 3. `spawn_agent` becomes the `Agent` launch whose `Team:`, `Unbuilt:` and `Project:`
+  lines the gate records (`agentLaunch`, `teamRecord`, test/hook.test.mjs:1786); a team role launched
+  with `fork_context: true` or with no `agent_type` is refused; an `apply_patch` call adding, updating,
+  deleting and moving files yields each path; `SubagentStop` reaches `verdict`, `result` and `ends` with
+  the report; a `UserPromptSubmit` of `$speckit-implement` is stopped before an audit PASS and one of
+  `$speckit-team --team test-writer,implementer x` records the typed roles (`typedTeam` :1826).
+- [ ] T013 [US1] Implement `HOSTS.codex` in `hooks/speckit-hosts.mjs`: its `fromHost` branch and
+  `export function patchPaths(patch: string): string[]`.
+
+**Slice C3**: tools outside the lane, and a role with no identity (FR-009)
+
+- [ ] T014 [P] [US1] Test in `test/hosts.test.mjs`. Covers FR-009, US1-5, the edge cases "a tool the team
+  has never heard of" and "a role's call with no identity". In `role` mode a read-only role's call to a
+  tool-server tool and to `apply_patch` is refused before any other rule, naming the role's tools; a
+  writing role's is refused for the tool-server tool only. With a running record for the session
+  (data-model.md), a shell or write call that names no agent is refused with the reason, and after the
+  role's `SubagentStop` it is not.
+- [ ] T015 [US1] Implement the tool check and the running record in `role` mode and in `start`
+  (hooks/speckit-team.mjs:2818).
+
+**Slice C4**: the installer for Codex (FR-001 to FR-005, US1-1, US3-1, US6)
+
+- [ ] T016 [US1] Test `--host codex` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002, FR-003,
+  FR-004, FR-005, US1-1, US2-4, US3-1, US6-1, US6-2, SC-006, contracts/hosts.md section 1. Into a
+  throwaway `--codex-dir`: the nine `agents/<role>.toml` with the marker, `name`, `description`, the body
+  as `developer_instructions` and no `model`; three skills; the hook scripts and the manifest; the
+  entries merged into a `hooks.json` that already holds entries of the user's, which keep their bytes and
+  order; a second run changes nothing; an unknown host, an unparseable `hooks.json`, and `--board` or
+  `--models` with `codex` exit 1 with nothing written; uninstall leaves the folder byte-equal to its
+  state before, and leaves a Claude Code install in another folder working; the printed next steps put
+  the trust step first. With no `--host`, the files written into a `--claude-dir` and their bytes equal
+  a list generated from `main`'s installer (US3-1).
+- [ ] T017 [US1] Implement in `install.mjs`: `--host`, `--codex-dir` in `FLAGS` (:114); `const
+  HOST_WRITERS: Record<string, { dir(): string, files(): Array<{ rel: string, text: string }>,
+  entries(): object[], next: string[] }>`; `tomlAgent(role: string, text: string): string`;
+  `mergeEntries(hooksText: string, entries: object[]): string` and its inverse for uninstall, written
+  beside `withGates` (:299) and reusing `styleOf` and `serialize` (:285, :291); the install record's
+  `host` and `hookEntries` (:258).
+
+**Slice C5**: hooks in force (FR-015, FR-016, US2)
+
+- [ ] T018 [US2] Test in `test/hosts.test.mjs`. Covers FR-015, FR-016, US2-1, US2-2, US2-3, US2-5,
+  SC-005, contracts/hosts.md section 4. `check` with `--host codex`: exit 1 naming the trust step with no
+  armed record, with one older than 60 seconds, and with one of another build; exit 0 after a
+  `PreToolUse` payload whose command is the hook's own `check` went through `role`; a `newer:` line when
+  a stand-in `codex` on `PATH` reports a version above `package.json`'s `config.codex`.
+- [ ] T019 [US2] Implement the armed record in `role` mode and its test in `check`
+  (hooks/speckit-team.mjs:1617); `"codex"` in `package.json` `config`, held by a new case in
+  `test/versions.test.mjs`.
+
+**Slice C6**: one source per prompt (FR-002, FR-025)
+
+- [ ] T020 [US1] Test host blocks in `test/install-hosts.test.mjs` and `test/skills.test.mjs`. Covers
+  FR-002, FR-025, US3-1, the edge case "a team skill on a host whose command prefix differs". The Codex
+  rendering of `speckit-team` names `spawn_agent` and `$speckit-team` and has no `run_in_background`,
+  `AskUserQuestion` or "Agent tool"; its first step is the `check` command with `--host codex`;
+  product-owner's, architect's and spec-auditor's Codex bodies keep the `phase` command and say to stop
+  and report when it cannot run; every rendering passes the authoring limits; the Claude Code rendering
+  of every skill and agent equals the source with the blocks for other hosts removed and nothing else
+  changed.
+- [ ] T021 [US1] Implement `renderFor(host: string, text: string): string` in `install.mjs` and the host
+  blocks in `skills/speckit-team/SKILL.md`, `skills/speckit-patch/SKILL.md`, `skills/speckit-triage/SKILL.md`
+  and the nine `agents/*.md`; `docs/rules.md` entries for each changed section (`test/rules.test.mjs`).
+
+**Slice C7**: the real Codex CLI (FR-011, FR-019, FR-026, SC-002, SC-005)
+
+- [ ] T022 [US1] Test end to end in new `test/e2e-codex.test.mjs`, the harness grown from the 2026-11-03
+  probe (research.md R10: a fake Responses API, `CODEX_HOME` in a temp folder, `codex exec --json`).
+  Covers FR-011, FR-019, FR-026, SC-002, SC-005, US1-2, US1-3, US1-4, US1-5, US1-6, US2-1. One case per
+  hook entry the installer writes, each failing with `SPECKIT_E2E_NO_HOOK=1`: test-writer's production
+  write through `apply_patch` and through a shell redirection; implementer before an audit PASS; the
+  auditor's verdict recorded at its stop and void after `spec.md` changes; a read-only role's
+  tool-server call; a launch with `fork_context`; without the trust bypass flag, `check` exits 1 and no
+  role is launched; a role's first request carries the project block (FR-026), or the case records that
+  it does not and `GUARDRAILS` lists it; a role's shell runs the `phase` command (FR-025). Skipped without
+  `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`.
+- [ ] T023 [US1] Wire CI: `.github/workflows/ci.yml`'s `test` job installs `@openai/codex` at
+  `package.json`'s `config.codex` on Linux, macOS and Windows and sets `SPECKIT_REQUIRE_CODEX=1`;
+  `latest.yml` the same on the latest release. Fix what T022 shows, in the slice whose rule failed.
+
+**Checkpoint**: the pipeline's rules hold on Codex in CI.
+
+## Phase 4: User Story 5, pull request B: the fast track on Codex (P2)
+
+**Slice P1** (US5, Q1)
+
+- [ ] T024 [US5] Test `patcher` through `role` in `test/hosts.test.mjs` and one case in
+  `test/e2e-codex.test.mjs`. Covers US5-1, US5-2, US5-3. An `apply_patch` of 3 files is refused for the
+  budget; `git push` is refused; a shell command goes through without the export line, `check` prints the
+  network switch as `weaker:` on Codex, and `GUARDRAILS` names the reason.
+- [ ] T025 [US5] Implement: `letThrough` (hooks/speckit-team.mjs:4137) emits no `updatedInput` when
+  `HOSTS[host].rewrites` is false; the `GUARDRAILS` row.
+
+## Phase 5: pull request B: Codex's docs and its real run
+
+- [ ] T026 [US1] Fill Codex's column of `GUARDRAILS` from T010 to T024's tests, and write the docs
+  (FR-023 (No test: docs), FR-024 (No test: docs), SC-004 (No test: timed by hand, quickstart.md)):
+  README.md (the first lines, Requirements, Install, Quick start, Guardrails, Known limits,
+  Troubleshooting for the trust step, Test suite, CI), CLAUDE.md, `docs/hosts.md`, `docs/architecture.md`,
+  `install.mjs --help`. Until T027's run is recorded they call Codex experimental; no figure of
+  `docs/measurements.md` is given as Codex's.
+- [ ] T027 [US1] One real-model `$speckit-team` run on Codex, recorded in `docs/live-results.md`
+  (FR-021 (No test: a recorded run), SC-007 (No test: a recorded run)), after the owner confirms its
+  cost; then README.md calls Codex supported.
+
+**Checkpoint**: pull request B.
+
+## Phase 6: User Story 4 and 6, pull request C: Antigravity (P2, P3)
+
+**Goal**: the team installs for Antigravity with each role holding its own hooks, and an ordinary tool
+call is never refused by a missing answer. **Independent test**: the hook's decisions on recorded
+Antigravity payloads, in CI; the written live check on a real login.
+
+- [ ] T028 [US4] Measure Antigravity on the installed release (D3 A), after the owner confirms the
+  prompts: the rows research.md lists as to measure. Record each payload under new
+  `test/fixtures/hosts/antigravity/`, update research.md and `docs/hosts.md`'s measured rows, and move
+  `package.json`'s `config.antigravity` to the version measured (FR-018 (No test: the measurement the
+  tests of T029 to T033 run on)).
+
+**Slice A1**: Antigravity's payloads and answers (FR-006, FR-012, FR-013, FR-026, FR-027)
+
+- [ ] T029 [US4] Test in `test/hosts.test.mjs` on T028's fixtures. Covers FR-006, FR-012, FR-013,
+  FR-020, FR-026, FR-027, US4-2, US4-5, contracts/hosts.md sections 2 and 3. A per-agent `PreToolUse`
+  with `--role test-writer` refuses a production write as `{"decision":"deny","reason":...}` and answers
+  `{"decision":"allow"}` to a test write; `invoke_subagent` becomes the launch the gate reads; a role's
+  `Stop` with a report lacking its last line answers `{"decision":"continue",...}` once, and `verdict`,
+  `result` and `ends` judge the report as on Claude Code; a role's `SessionStart` answers with the project
+  block as `injectSteps`; a `PreInvocation` whose `lastUserInput` is the typed implement command is
+  stopped before an audit PASS. Then, for every `GUARDRAILS` entry `held` on Antigravity, the named case
+  exists in this file.
+- [ ] T030 [US4] Implement `HOSTS.antigravity` in `hooks/speckit-hosts.mjs`: `fromHost`, `toHost`, the
+  `--role <role>` argument read in `hooks/speckit-team.mjs` beside `--host`.
+
+**Slice A2**: the installer for Antigravity (FR-001 to FR-005, FR-017, US4-1, US4-3, US4-4, US6)
+
+- [ ] T031 [US4] Test `--host antigravity` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002,
+  FR-003, FR-004, FR-005, FR-017, US4-1, US4-3, US4-4, US6-2, SC-006, contracts/hosts.md section 1.
+  Into a throwaway `--antigravity-dir`: nine `agents/<role>.md` with `tools` in Antigravity's names (each
+  one a name T028 recorded), `hooks: [./<role>-hooks.json]`, no `model`, and the hooks file beside each
+  with the role's commands and `--role`; the `speckit-agents` group in `hooks.json` holds a `PreToolUse`
+  on `invoke_subagent` and a `PreInvocation` and nothing that matches another tool; the user's other
+  groups keep their bytes and order; the hook path is unquoted on Windows and a folder with a space is
+  refused before anything is written; uninstall leaves the folder byte-equal.
+- [ ] T032 [US4] Implement `HOST_WRITERS.antigravity` and `agyAgent(role: string, text: string): string`
+  in `install.mjs`, `--antigravity-dir` in `FLAGS`.
+
+**Slice A3**: in force, experimental, and the edges (FR-015, FR-016, FR-020, FR-025)
+
+- [ ] T033 [US4] Test in `test/hosts.test.mjs` and `test/install-hosts.test.mjs`. Covers FR-015, FR-016,
+  FR-020, FR-025, the edge cases "a role's shell cannot find node" and "a repository set up for Claude
+  Code in Spec Kit". `check` with `--host antigravity` exits 1 when an installed agent file or the group
+  is missing or changed, and `check launch` when no launch record exists; it prints `weaker:` lines and
+  the word experimental; in a repository whose `.specify/integration.json` names another integration it
+  names that integration and what to do. The Antigravity rendering of spec-gatekeeper says a gate whose
+  command cannot run is reported as not run, and of the three `phase` roles that they stop.
+- [ ] T034 [US4] Implement the Antigravity half of `check`, the launch record at the `invoke_subagent`
+  entry, and the host blocks for Antigravity in the skills and agents.
+
+- [ ] T035 [US4] Fill Antigravity's column of `GUARDRAILS` and write the docs (FR-023 (No test: docs),
+  FR-024 (No test: docs)): README.md as in T026, with Antigravity called experimental; `docs/hosts.md`
+  "Antigravity live check" with its steps (quickstart.md) and the measured cost of a role's wait (US4-6);
+  CLAUDE.md; `install.mjs --help`.
+- [ ] T036 [US4] Run the live check and one real-model `$speckit-team` run on Antigravity, after the
+  owner confirms the cost; record the version, the date and the result in `docs/hosts.md` and
+  `docs/live-results.md` (FR-021 (No test: a recorded run), SC-007 (No test: a recorded run)).
+
+**Checkpoint**: pull request C.
+
+## Phase 7: Polish
+
+- [ ] T037 Open one issue per item of the spec's Scope "Out" list (`--team skill-agents` and `--team
+  hybrid`, `install.mjs --models`, `--side-by-side`, project-level installs on the new hosts) and one for
+  a PowerShell shell judge (D2 A), each ranked against the open issues (No test: backlog). Gemini CLI and
+  the board mod get none: the first is closed by the spec's clarification, the second is being retired.
+
+## Dependencies
+
+T001 first. F1 before everything else; F2 and F3 after F1, in either order. C1 needs F1; C2 needs C1; C3
+needs C2; C4 needs C1; C5 needs C2 and C4; C6 needs C4; C7 needs C2 to C6; P1 needs C2 and C4. Phase 6
+needs pull request B merged or under it in the chain; A1 and A2 need T028; A3 needs A1 and A2.

@@ -1,0 +1,98 @@
+# Contract: hosts
+
+What the feature exposes: the installer's host option, the files each host gets, the edge between a
+host's hook format and the hook's decisions, the first step's output, and the guardrail table. Facts
+about the hosts are cited from [research.md](../research.md) by number.
+
+## 1. Installer
+
+```text
+node install.mjs [--host claude|codex|antigravity] [--codex-dir <dir>] [--antigravity-dir <dir>]
+                 [--uninstall] [--dry-run] [--force] [the existing Claude Code options]
+```
+
+- No `--host`: Claude Code, with exactly the files, bytes and settings entries of today (US3-1).
+- An unknown host exits 1 before anything is written, naming the three (FR-001).
+- `--board`, `--no-board`, `--fork`, `--no-fork` and `--models` with another host than `claude` exit 1
+  before anything is written, each with its reason (spec, Scope and Edge Cases).
+- Default folders: `CODEX_HOME` or `~/.codex`; `~/.gemini/config` (R11). `--codex-dir` and
+  `--antigravity-dir` override them, for tests.
+- Every file written carries the marker line; a file there without it is left alone unless `--force`;
+  the host's hooks file is parsed before anything is written and an unparseable one stops the install
+  (FR-003). Uninstall removes the files of the host's install record and the hook entries it lists, and
+  leaves the user's entries with their bytes and order (FR-004, SC-006).
+- The last lines printed name the host's next steps; for Codex the first is the trust step, marked
+  required (US2-4).
+
+### Files per host
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| Agents | `agents/<role>.md` | `agents/<role>.toml`: marker comment, `name`, `description`, `developer_instructions` (the body), no `model` (R7, FR-005) | `agents/<role>.md`: `name`, `description`, `tools`, `mainAgent: false`, `hooks: [./<role>-hooks.json]`, no `model`; and `agents/<role>-hooks.json` (R13, R14) |
+| Skills | `skills/<name>/SKILL.md` | the same path under the Codex folder (R8) | the same path under `~/.gemini/config` (R11) |
+| Hook scripts | `hooks/speckit-team.mjs`, `speckit-drift.mjs` | those and `speckit-hosts.mjs`, `speckit-roles.json` | those and `speckit-hosts.mjs` |
+| Always-on entries | `settings.json`, from `SETTINGS_GATES` | `hooks.json`: `PreToolUse` (`.*`, D1), `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `PostToolUse` on the wait tool, each `node "<hook>" --host codex role` | `hooks.json`, one group `speckit-agents`: `PreToolUse` on `invoke_subagent` and `PreInvocation`, each `node <hook> --host antigravity <mode>` (FR-017) |
+| Hook path | quoted | quoted (R5) | unquoted on Windows; a config path with a space is refused before anything is written (R13, US4-3) |
+| Install record | `hooks/speckit-agents.install.json` | the same name in the Codex folder | the same name in `~/.gemini/config/hooks/` |
+
+## 2. Tool names
+
+The hook decides on Claude Code's tool names. The edge maps a host's name before any rule reads it.
+
+| Claude Code | Codex (R2, R2b, R6) | Antigravity (R12, R13) |
+|---|---|---|
+| `Bash` (`command`) | `Bash` (`command`) | `run_command` (`CommandLine`) |
+| `Write`, `Edit` (`file_path`) | `apply_patch`: every path of the patch, as `file_paths` | the file tools T028 records, each with its path argument |
+| `Read` | the read tools T012 records | `view_file` and the search tools T028 records |
+| `Agent` (`subagent_type`, `prompt`) | `spawn_agent` (`agent_type`, `message`) | `invoke_subagent` (`TypeName`, `Prompt`) |
+
+A tool the map does not know keeps its own name, so a role's `tools:` line never contains it and
+`role` refuses it (FR-009), and a matcher written for Claude Code never matches it.
+
+## 3. The edge
+
+`fromHost(host, raw)` returns the payload in Claude Code's shape; `toHost(host, event, out)` returns the
+text the host reads. `out` is what the hook emits today.
+
+| The hook's answer | Claude Code | Codex (R5) | Antigravity (R12) |
+|---|---|---|---|
+| no objection (no output) | no output | no output | `{"decision":"allow"}` for `PreToolUse`, `{}` otherwise (FR-013) |
+| `PreToolUse` deny with a reason | as today | the same JSON | `{"decision":"deny","reason":...}` |
+| `PreToolUse` `updatedInput` | as today | dropped: Codex ignores it, and `GUARDRAILS` lists what depended on it as weaker (Q1) | `{"decision":"allow","overwrite":{...}}` |
+| a refused stop (`decision: "block"`) | as today | the same JSON at `SubagentStop` | `{"decision":"continue","reason":...}` |
+| `additionalContext` at a role's start | as today | the same JSON at `SubagentStart` | `injectSteps` with one `systemMessage` |
+| `systemMessage` | as today | the same JSON | folded into `reason`, or dropped where the event has none |
+| malformed or empty input, an unknown event | no decision, exit 0 | no decision, exit 0 | the no-objection answer above |
+
+Identity: Codex's `agent_type` and `agent_id` pass through. Antigravity's payload names no agent (R13);
+its per-agent commands name their rule themselves, and the edge sets `agent_type` from the `--role <role>`
+argument the installer writes into each per-agent command, and `agent_id` from `conversationId`.
+
+Events: Codex's `SubagentStop` reaches a role's `Stop` commands; its `UserPromptSubmit` whose `prompt`
+starts with `$speckit-implement` or `$speckit-team` becomes the `UserPromptExpansion` the gate reads
+(FR-012, FR-027). Antigravity's `PreInvocation` does the same from `lastUserInput`; its per-agent `Stop`
+is a role's stop, with the report read from the transcript's last message when the payload carries none.
+
+A Codex `spawn_agent` for a team role with `fork_context: true`, or with no `agent_type` while a team
+role is the caller, is refused: "a team role starts from its prompt, not from this conversation" (FR-010).
+
+## 4. The first step: `check`
+
+`node "<hook>" --host <host> check [team] [--project <name>]`, as today's first step, then:
+
+- **Codex**: exit 1 unless an armed record of this build was written in the last 60 seconds
+  (data-model.md). The message names the fix: open `codex`, run `/hooks`, trust the speckit-agents
+  entries; and `[features] hooks = true` when `codex features list` shows it off.
+- **Antigravity**: exit 1 when the entries or agent files of the install record are missing or changed.
+  `check launch`, run by the skill after the first launch of a run, exits 1 when no launch record exists.
+- Both: one `weaker: <guardrail>: <reason>` line per guardrail that is weaker or not held on this host
+  (FR-016), and `newer: <host> <installed> is newer than <pinned>, the last version checked` when it is.
+- Claude Code prints none of these lines.
+
+## 5. The guardrail table
+
+`GUARDRAILS` in `hooks/speckit-hosts.mjs`: one entry per row of README.md's guardrail table, each
+`{ id, rule, claude, codex, antigravity }`, a host's value being `{ status: 'held' | 'weaker' | 'not held',
+reason?, evidence? }`. `evidence` is `<test file>: <test name>` or `live: <heading in docs/hosts.md>`, and
+is required for `held`. `reason` is required otherwise. `docs/hosts.md` prints the table;
+`test/hosts.test.mjs` holds the doc, the data, README's rows and the named tests together (FR-014, SC-001).
