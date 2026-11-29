@@ -4306,7 +4306,10 @@ test('#231: relay says nothing outside a Spec Kit repo, on another tool, or with
 // The 2026-11-10 run (and three of 2026-11-08) wrote these edits with a script of the main session's own,
 // 3 to 4 responses at the plan stop, one of them a script that failed. The command makes them in one call,
 // or changes nothing and says which line it could not place.
-const TODAY = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+// The day as the hook writes it, read when a test starts and not when this file loads: CI's Windows leg takes 10
+// minutes over this file, and on 2026-11-29 it loaded at 23:50 UTC and ran the #427 tests after midnight (PR #532).
+// A test that itself runs across midnight still fails; that window is under a second.
+const dayNow = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEC = ['# Spec', '', '### Edge Cases', '', '- Sum of an empty list is `0`.', "- Capitalize of `''` is `''`.", '', '## Requirements', '',
   '- **FR-003**: `capitalize(text)` returns the text with its first character in upper case.', "- **FR-004**: `capitalize('')` returns `''`.", '', '## Assumptions', '', '- Inputs are valid.', ''].join('\n');
 const PLAN = (decisions) => ['# Plan', '', '## Summary', '', 'Two functions.', '', ...decisions, ''].join('\n');
@@ -4327,6 +4330,7 @@ const decide = (dir, ...a) => spawnSync('node', [HOOK, 'decisions', ...a], { cwd
 const featFile = (dir, name) => fs.readFileSync(path.join(dir, FEAT, name), 'utf8');
 
 test('decisions --recommended records each answer, renames the section and applies the recommended Spec: lines', () => {
+  const TODAY = dayNow();
   const dir = decisionsRepo(PLAN(['## Open Decisions', '', ...D1, ...D2]));
   const r = decide(dir, '--recommended');
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -4394,6 +4398,7 @@ test('decisions --recommended places a Spec: line whose heading is written with 
 });
 
 test('decisions --recommended moves the entries under a ## Decisions section that is already there', () => {
+  const TODAY = dayNow();
   const dir = decisionsRepo(PLAN(['## Decisions', '', '### D0: Earlier', '', 'Answer (2026-11-01): B', '', '## Open Decisions', ...D2]));
   const r = decide(dir, '--recommended');
   assert.equal(r.status, 0, r.stdout);
@@ -4829,6 +4834,7 @@ const clarify = (dir, ...a) => spawnSync('node', [HOOK, 'clarifications', ...a],
 const questionsRepo = (spec) => decisionsRepo(PLAN([]), spec);
 
 test('#427: clarifications --recommended records each recommended answer under today\'s session and drops ## Open Questions', () => {
+  const TODAY = dayNow();
   const dir = questionsRepo(QSPEC(['## Open Questions', '', ...Q1, ...Q2]));
   const r = clarify(dir, '--recommended');
   assert.equal(r.status, 0, r.stdout);
@@ -4841,6 +4847,7 @@ test('#427: clarifications --recommended records each recommended answer under t
 });
 
 test('#427: clarifications --recommended adds to a ## Clarifications section that is already there', () => {
+  const TODAY = dayNow();
   const earlier = ['## Clarifications', '', '### Session 2026-11-01', '', '- Q: Earlier? → A: yes', ''];
   const dir = questionsRepo(QSPEC(['## Open Questions', '', ...Q1], earlier));
   assert.equal(clarify(dir, '--recommended').status, 0);

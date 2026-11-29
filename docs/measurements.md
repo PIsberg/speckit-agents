@@ -452,6 +452,35 @@ with it (#461 keeps that open).
 
 What it does not show: the saving. No run has used the new rule; responses are counted, not tokens.
 
+What it led to next (2026-11-29): `phase`, a command of the hook that product-owner and architect run
+on a first run in place of reading the skills. It prints the installed skill with each step a script
+can work out already done and its result written where the instruction was: the two extension-hook
+checks of each skill, the setup scripts' answers, a new feature's directory. The objection above is
+met by running Spec Kit instead of copying it. `setup-plan`, `setup-tasks` and `create-new-feature`
+are run as they are installed, so the numbering and the templates stay theirs; extension hooks are
+read and never run, and a mandatory one goes to the agent with its own skill's text. What the command
+cannot work out stays as the skill wrote it.
+
+Characters an agent takes in for its phase instructions on a first run, counted on this repository's
+Spec Kit 1.2.5 with the git extension (`test/hook-phase.test.mjs` holds both differences, to 8,000 and
+3,800):
+
+| Agent | Before, files read | After, `phase` output | Fewer |
+|---|--:|--:|--:|
+| architect | 29,114: `speckit-plan` and `speckit-tasks` 19,979, the tasks template 9,135 | 20,838 | 8,276 |
+| product-owner | 23,433: `speckit-specify` and `speckit-git-feature` | 19,426 | 4,007 |
+
+Together 12,283 characters, about 3,100 tokens at 4 characters a token (estimated, not counted),
+which each later response of those two runs no longer reads back. The plan template is not in either
+column: `setup-plan` copies it to `plan.md`, which the architect reads before and after. `phase plan`
+took 1.7 to 1.8 s here over three calls, two PowerShell starts each; the bash variant was not timed.
+
+What it does not show: a run. No model has followed the command, so the setup-only responses it is
+aimed at (1.2 to 1.3 a launch in the table above, each re-reading the agent's whole context) are not
+shown to be gone, and no token count exists. The character counts are of one Spec Kit version's
+texts. spec-auditor still preloads `speckit-analyze` whole
+([#531](https://github.com/PIsberg/speckit-agents/issues/531)).
+
 ## Round lines and test tasks in the kept runs (#482)
 
 Counted 2026-11-27 over the runs kept on the owner's machine (2026-10-27 to 2026-11-23): 116 `tasks.md` files
