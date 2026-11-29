@@ -20,6 +20,9 @@ const agentInfo = (id: string, type: string, description: string, status: AgentI
 }
 // A second Spec Kit repo, with a feature of the same name.
 const OTHER = '/other'
+// A git repository with no .specify/ (013 D2). Not '/plain', which the #94 walk-up test and 005 US4-2 use
+// as a Spec Kit folder that is not a git repository, where git must go on being refused.
+const GIT_ONLY = '/gitonly'
 const FEATURE = 'specs/001-x'
 const TASKS = '## Phase 1: Setup\n- [x] T001 Create package.json\n## Phase 2: Story\n- [ ] T002 [P] Test greet\n- [ ] T003 Implement greet\n'
 const DONE = TASKS.replace(/- \[ \]/g, '- [x]')
@@ -31,6 +34,7 @@ const SPEC_FILES: Record<string, string> = {
 }
 
 const DENIED = Symbol('denied')
+let lastWorld: { writer: { attempts: number } } = { writer: { attempts: 0 } }
 
 async function world(on: On, extra: Record<string, string> = {}, opts: { hasRecords?: boolean, store?: Record<string, unknown> } = {}) {
   const fp = await fingerprint(fingerprintFiles(FEATURE).map(path => ({ path, text: SPEC_FILES[path] ?? '<missing>' })))
@@ -64,7 +68,7 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   const failures = { rejectsExists: (_path: string) => false }
   on('process.run', (_$, e) => {
     runs.n++
-    const root = [ROOT, OTHER].find(r => posix(e.init?.cwd ?? '').startsWith(r))
+    const root = [ROOT, OTHER, GIT_ONLY].find(r => posix(e.init?.cwd ?? '').startsWith(r))
     return { value: root
       ? { exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
           stdout: e.argv.includes('--show-toplevel') ? `${root}\n` : `${root}/.git\n` }
@@ -80,8 +84,13 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   })
   // A real read takes time. Without it here, tests that let the poll run passed on Windows and
   // Linux and failed only on the slower macOS runner in CI; with it, they fail on any machine.
+  // 013: reads and writes can be held unanswered (a promise to wait on), writes refused, each one logged.
+  const hold: { read: Promise<void> | null, write: Promise<void> | null } = { read: null, write: null }
+  const writer = { deny: null as string | null, attempts: 0 }
+  const writes: { path: string, text: string }[] = []
   on('fs.read', async (_$, e) => {
     runs.reads++
+    if (hold.read) await hold.read
     await new Promise(r => setTimeout(r, 5))
     if (denied.has(posix(e.path))) return { deny: `EACCES ${e.path}` }
     const text = files[posix(e.path)]
@@ -97,6 +106,17 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   // The bottom of turn.complete, as Claude Code's core answers it.
   on('turn.complete', ((_$: unknown, e: { answer: string, usage?: unknown }) =>
     ({ text: e.answer, ...(e.usage ? { usage: e.usage } : {}) })) as never)
+  on('fs.write', async (_$, e) => {
+    writer.attempts++
+    if (hold.write) await hold.write
+    if (writer.deny) return { deny: writer.deny }
+    writes.push({ path: posix(e.path), text: e.text })
+    files[posix(e.path)] = e.text
+    return { value: undefined }
+  })
+  // The bottom of prompt.submit, as the engine's core answers it; what reached it is kept.
+  const submits: unknown[] = []
+  on('prompt.submit', ((_$: unknown, e: { text: string }) => { submits.push(e); return { text: e.text } }) as never)
   on('command.register', (_$, e) => { commands.push(e); return { value: { command: 'speckit-board' } } })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   // Stands for the engine's own band: empty.
@@ -107,7 +127,9 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   on('ui.toast', (_$, e) => { toasts.push(e.text); return { value: undefined } })
   on('ui.status', (_$, e) => { status.push(e.text); return { value: undefined } })
   on('ui.open', (_$, e) => { opens.push(e); return { value: { isPlaced: true } } })
-  return { toasts, status, commands, opens, files, fp, clock, runs, denied, storeWrites, failures, usage }
+  const built = { toasts, status, commands, opens, files, fp, clock, runs, denied, storeWrites, failures, usage, hold, writer, writes, submits }
+  lastWorld = built
+  return built
 }
 
 // The poll runs off the clock unawaited, and advance() resolves once the event loop settles: on a
@@ -695,12 +717,10 @@ const mountBand = ($: Engine, surface: 'terminal' | 'desktop' = 'terminal', cols
 const mountPane = ($: Engine, surface: 'terminal' | 'desktop' = 'terminal') =>
   $.ui.mount({ plugin: 'speckit-board', surface, ...PANE, ...pane } as never)
 
-// Counts fs.write events (nothing else in world() answers them): a clear must raise none. Register
-// it beside world(), before the first call on `$`. world() counts the store writes itself.
-function recorders(on: On) {
-  const counts = { 'fs.write': 0 }
-  on('fs.write', ((_$: unknown, _e: unknown) => { counts['fs.write']++; return { value: undefined } }) as never)
-  return counts
+// Counts fs.write events, which world() answers and counts (013): a clear must raise none. Kept as a
+// function of the world built last, read when the count is, so the call may come before or after world().
+function recorders(_on: On) {
+  return { get 'fs.write'() { return lastWorld.writer.attempts } }
 }
 
 // Refuses writes to one of the mod's state keys once armed. Counts the writes it saw and the ones it let
@@ -1849,3 +1869,234 @@ test('010 US4-1 US4-2 US4-3 FR-007 an ended team row ends with its own tokens an
   // The session total is not less than the agents' sum.
   expect(await hasBand($, '150k in · 20k out')).toBe(true)
 })
+
+// ---- 013-board-standalone-memory: keeping prompts (T004) ----
+const MEM = `${ROOT}/.git/speckit-team/board-memory.json`
+const GIT_MEM = `${GIT_ONLY}/.git/speckit-team/board-memory.json`
+const memFile = (m: Record<string, unknown> = {}) => JSON.stringify({ version: 1, history: true, next: 1, prompts: [], notes: [], ...m })
+const keptIn = (seen: { files: Record<string, string> }, file = MEM) => JSON.parse(seen.files[file] ?? 'null') as {
+  version: number, history: boolean, next: number, prompts: { id: string, at: number, text: string, status: string, feature?: string }[], notes: unknown[],
+}
+// What the engine raises for the user's Enter: `$.prompt.submit` on the engine's `$` takes the event whole.
+const send = ($: Engine, text: unknown, extra: Record<string, unknown> = {}) =>
+  $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...extra } as never) as Promise<{ text: string }>
+const some = (n: number, status = (_i: number) => 'open') =>
+  Array.from({ length: n }, (_, i) => ({ id: `p${i + 1}`, at: 100 + i, text: `prompt ${i + 1}`, status: status(i) }))
+// Nothing is awaited by the prompt, so "no write" is a short wait that finds none.
+const quiet = async (seen: { clock: MockClock }) => { await seen.clock.settle(); await sleep(60); await seen.clock.settle() }
+const M1 = `memory not read: ${MEM} cannot be read; /speckit-board forget starts it over.`
+const M2 = `memory not read: ${MEM} is version 2, this board reads version 1; it is left as it is.`
+const M6 = "no memory here: the board keeps it in a git repository's .git folder."
+const bandHas = async ($: Engine, pattern: RegExp) => (await bandTexts($)).some(t => pattern.test(t.text))
+
+test('013 FR-001 US1-1 FR-010 a prompt sent with the history on is kept: first line, time, open, feature, in the repository .git folder', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  const out = await send($, 'fix the band\r\nsecond line with a secret')
+  expect(out.text).toBe('fix the band\r\nsecond line with a secret')
+  await until(seen.clock, async () => seen.writes.length > 0)
+  expect(seen.writes.map(w => w.path)).toEqual([MEM])
+  expect(keptIn(seen)).toEqual({
+    version: 1, history: true, next: 2, notes: [],
+    prompts: [{ id: 'p1', at: 1_000_000, text: 'fix the band', status: 'open', feature: FEATURE }],
+  })
+  expect(seen.files[MEM]).not.toContain('second line')
+})
+
+test('013 FR-001 a first line over 120 characters is kept cut at 120', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  await send($, `${'a'.repeat(130)}\nmore`)
+  await until(seen.clock, async () => seen.writes.length > 0)
+  expect(keptIn(seen).prompts[0]?.text).toBe('a'.repeat(120))
+})
+
+test('013 FR-002 US1-4 SC-003 with the history off no prompt text is kept; turning it off keeps the entries', async ($, on) => {
+  const seen = await world(on, {}, NO_RECORDS)
+  await start($)
+  await send($, 'topsecret one')
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+  expect((await cmd($, 'history on')).text).toBe(`history on: the first line of each prompt is kept in ${MEM}.`)
+  expect(keptIn(seen).history).toBe(true)
+  await send($, 'topsecret two')
+  await until(seen.clock, async () => seen.writes.length > 1)
+  expect(keptIn(seen).prompts.map(p => p.text)).toEqual(['topsecret two'])
+  expect((await cmd($, 'history off')).text).toBe('history off: no more prompts are kept; /speckit-board forget deletes the ones that are.')
+  const n = seen.writes.length
+  await send($, 'topsecret three')
+  await quiet(seen)
+  expect(seen.writes).toHaveLength(n)
+  expect(keptIn(seen)).toMatchObject({ history: false, prompts: [{ text: 'topsecret two' }] })
+  // Everything the board wrote, searched.
+  const everything = seen.writes.map(w => w.text).join('\n')
+  expect(everything).not.toContain('topsecret one')
+  expect(everything).not.toContain('topsecret three')
+})
+
+test('013 FR-010 D2 a git repository with no .specify/: no toast, band row or write at start; history on works there, nothing else does', async ($, on) => {
+  const seen = await world(on, {}, NO_RECORDS)
+  await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
+  expect(seen.toasts).toEqual([])
+  expect(seen.writes).toEqual([])
+  expect(await bandHas($, /resume|memory/)).toBe(false)
+  expect((await cmd($, 'status')).text).toBe(N1)
+  expect((await cmd($, 'band')).text).toBe(N1)
+  expect((await cmd($, 'history on')).text).toBe(`history on: the first line of each prompt is kept in ${GIT_MEM}.`)
+  expect(seen.writes.map(w => w.path)).toEqual([GIT_MEM])
+  await send($, 'kept without a feature')
+  await until(seen.clock, async () => seen.writes.length > 1)
+  const kept = keptIn(seen, GIT_MEM)
+  expect(kept.prompts).toEqual([{ id: 'p1', at: 1_000_000, text: 'kept without a feature', status: 'open' }])
+  expect(seen.toasts).toEqual([])
+  expect((await cmd($, 'status')).text).toBe(N1)
+})
+
+test('013 FR-010 M-6 a Spec Kit folder that is not a git repository keeps no memory: history on says so and writes nothing', async ($, on) => {
+  const seen = await world(on, {
+    '/plain/.specify/feature.json': JSON.stringify({ feature_directory: FEATURE }),
+    [`/plain/${FEATURE}/spec.md`]: '**Status**: Approved',
+    [`/plain/${FEATURE}/plan.md`]: '# Plan',
+    [`/plain/${FEATURE}/tasks.md`]: UNTICKED,
+  }, NO_RECORDS)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  expect((await cmd($, 'history on')).text).toBe(M6)
+  await send($, 'not kept anywhere')
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+})
+
+test("013 FR-013 D4 a file changed by another session between two prompts keeps both sessions' entries", async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  await send($, 'first')
+  await until(seen.clock, async () => seen.writes.length === 1)
+  const mine = keptIn(seen)
+  seen.files[MEM] = JSON.stringify({ ...mine, next: 4, prompts: [...mine.prompts, { id: 'p3', at: 5, text: 'other session', status: 'done' }] })
+  await send($, 'second')
+  await until(seen.clock, async () => seen.writes.length === 2)
+  const kept = keptIn(seen)
+  expect(kept.prompts.map(p => [p.id, p.text, p.status])).toEqual([['p1', 'first', 'open'], ['p3', 'other session', 'done'], ['p4', 'second', 'open']])
+  expect(kept.next).toBe(5)
+})
+
+test('013 FR-012 US1-5 M-7 at 200 open prompts one more drops the oldest open one and a toast names it', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ prompts: some(200), next: 201 }) }, NO_RECORDS)
+  await start($)
+  await send($, 'the 201st')
+  await until(seen.clock, async () => seen.writes.length > 0)
+  const kept = keptIn(seen)
+  expect(kept.prompts).toHaveLength(200)
+  expect(kept.prompts[0]?.id).toBe('p2')
+  expect(kept.prompts.at(-1)?.text).toBe('the 201st')
+  expect(seen.toasts.filter(t => t.startsWith('memory full'))).toEqual(['memory full: dropped open p1 "prompt 1"'])
+})
+
+test('013 FR-012 US1-5 at 200 prompts one more drops the oldest done one, with no toast', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ prompts: some(200, i => (i === 6 ? 'done' : 'open')), next: 201 }) }, NO_RECORDS)
+  await start($)
+  await send($, 'the 201st')
+  await until(seen.clock, async () => seen.writes.length > 0)
+  const kept = keptIn(seen)
+  expect(kept.prompts).toHaveLength(200)
+  expect(kept.prompts.some(p => p.id === 'p7')).toBe(false)
+  expect(kept.prompts[0]?.id).toBe('p1')
+  expect(seen.toasts.filter(t => t.startsWith('memory full'))).toEqual([])
+})
+
+test('013 FR-014 M-3 a refused write is toasted once until a write succeeds, and every prompt goes through', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  const failed = () => seen.toasts.filter(t => t.startsWith('board could not keep the memory: '))
+  seen.writer.deny = 'EROFS read-only'
+  expect((await send($, 'one')).text).toBe('one')
+  await until(seen.clock, async () => seen.writer.attempts >= 1)
+  expect((await send($, 'two')).text).toBe('two')
+  await until(seen.clock, async () => seen.writer.attempts >= 2)
+  await quiet(seen)
+  expect(failed()).toHaveLength(1)
+  expect(failed()[0]).toContain('EROFS')
+  seen.writer.deny = null
+  await send($, 'three')
+  await until(seen.clock, async () => seen.writes.length === 1)
+  expect(failed()).toHaveLength(1)
+  seen.writer.deny = 'EROFS again'
+  await send($, 'four')
+  await until(seen.clock, async () => failed().length > 1)
+  expect(failed()).toHaveLength(2)
+  expect(seen.submits.map(e => (e as { text: string }).text)).toEqual(['one', 'two', 'three', 'four'])
+})
+
+test('013 FR-014 SC-006 constitution III with 200 prompts kept and the memory file held unanswered, the prompt is back in under 50 ms, unchanged', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ prompts: some(200, i => (i === 0 ? 'done' : 'open')), next: 201 }) }, NO_RECORDS)
+  await start($)
+  let release = () => {}
+  const gate = new Promise<void>(r => { release = r })
+  seen.hold.read = gate
+  seen.hold.write = gate
+  const sent = { text: 'hello', wait: false, origin: { kind: 'composer' } }
+  try {
+    const t0 = Date.now()
+    const out = await $.prompt.submit(sent as never) as { text: string }
+    expect(Date.now() - t0).toBeLessThan(50)
+    expect(out.text).toBe('hello')
+    expect(seen.submits.at(-1)).toEqual(sent)
+    expect(seen.writes).toEqual([])
+  } finally {
+    release()
+  }
+  // The record the prompt did not wait for lands once the file answers.
+  await until(seen.clock, async () => seen.writes.length > 0)
+  expect(keptIn(seen).prompts.at(-1)?.text).toBe('hello')
+})
+
+test('013 constitution II a prompt with no text, a text that is not a string or no origin reaches next and breaks nothing', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  const odd: Record<string, unknown>[] = [{ text: undefined }, { text: null }, { text: 42 }, { text: ['x'] }, { text: { a: 1 } }, { text: '' }, { origin: undefined }, { origin: null }, { origin: 'composer' }]
+  for (const extra of odd) await send($, 'kept?', extra).catch(() => undefined)
+  await send($, 'a real one')
+  await until(seen.clock, async () => seen.writes.length > 0)
+  await quiet(seen)
+  expect(keptIn(seen).prompts.map(p => p.text)).toEqual(['a real one'])
+})
+
+test("013 US1-6 FR-001 the board's own command, a meta prompt and a prompt from another source are not kept; the user, the bridge and the SDK are", async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  await send($, '/speckit-board status', { command: { name: 'speckit-board', args: 'status' } })
+  await send($, 'meta', { isMeta: true })
+  await send($, 'from a plugin', { origin: { kind: 'plugin', name: 'other' } })
+  await send($, 'from a task', { origin: { kind: 'task-notification' } })
+  await send($, 'typed')
+  await send($, 'from the phone', { origin: { kind: 'bridge' } })
+  await send($, 'from the sdk', { origin: { kind: 'sdk' } })
+  await until(seen.clock, async () => (keptIn(seen)?.prompts.length ?? 0) >= 3)
+  await quiet(seen)
+  expect(keptIn(seen).prompts.map(p => p.text).sort()).toEqual(['from the phone', 'from the sdk', 'typed'])
+})
+
+// SC-005, FR-014, FR-017: a memory that cannot be used is never written over, never delays a prompt, and
+// shows as one notice line in the band (R-4).
+const UNUSABLE: [string, string, string, ((seen: Awaited<ReturnType<typeof world>>) => void) | undefined][] = [
+  ['M-1 not JSON', '{not json', M1, undefined],
+  ['M-1 a field outside the rules', memFile({ prompts: [{ id: 'p1', at: 1, text: 'x', status: 'tried' }] }), M1, undefined],
+  ['M-1 a read the system refuses', memFile(), M1, seen => { seen.denied.add(MEM) }],
+  ['M-2 version 2', JSON.stringify({ version: 2, history: true, next: 1, prompts: [], notes: [], extra: 'kept as it is' }), M2, undefined],
+]
+for (const [name, text, notice, setup] of UNUSABLE) {
+  test(`013 FR-014 FR-017 SC-005 ${name}: prompts go through, nothing is written, history on says why, the band shows one notice line`, async ($, on) => {
+    const seen = await world(on, { [MEM]: text }, NO_RECORDS)
+    setup?.(seen)
+    await start($)
+    expect((await send($, 'still goes through')).text).toBe('still goes through')
+    expect(seen.submits.at(-1)).toMatchObject({ text: 'still goes through' })
+    expect((await cmd($, 'history on')).text).toBe(notice)
+    await quiet(seen)
+    expect(seen.writes).toEqual([])
+    expect(seen.files[MEM]).toBe(text)
+    expect((await STATUS($)).text).toMatch(/^001-x · /)
+    const rows = (await bandTexts($)).filter(t => t.text === notice)
+    expect(rows).toHaveLength(1)
+  })
+}

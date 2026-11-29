@@ -34,7 +34,7 @@ Shared references:
 - [ ] T001 [US1] Stub in `types/index.d.ts`: `SpeckitPrompt`, `SpeckitNote`, `SpeckitMemory`,
   `SpeckitMemoryView` with data-model.md's fields, and `PluginState['speckit-board']` keys `memory:
   SpeckitMemoryView`, `isResumeShown: boolean`, `memoryOffset: number | null`.
-- [ ] T002 [US1] Tests in new `tests/memory-model.test.ts` for `hooks/memory.ts`: FR-001 (the first line:
+- [X] T002 [US1] Tests in new `tests/memory-model.test.ts` for `hooks/memory.ts`: FR-001 (the first line:
   CRLF, leading blank lines, 120 characters exactly and 121), FR-004, FR-009 (200 and 201 characters,
   blank), FR-011, FR-012 and US1-5 at 200 prompts and 50 notes (a `done` among `open` ones goes first;
   all open: the oldest open goes and the answer names it, D5), FR-017 and data-model.md "Read as" (each
@@ -52,7 +52,7 @@ Shared references:
 
 ### Phase 2: Keeping prompts (US1)
 
-- [ ] T004 [US1] Tests in `tests/board.test.tsx`. Extend `world` :35 with an `fs.write` answer that
+- [X] T004 [US1] Tests in `tests/board.test.tsx`. Extend `world` :35 with an `fs.write` answer that
   stores into `files` and logs each write (with a way to refuse it or hold it unanswered), and a third
   git root `GIT_ONLY = '/gitonly'` whose `.specify` does not exist. Not `/plain`: the #94 walk-up test
   :1257 and the 005 US4-2 test :1382 use it as a Spec Kit folder with no git, and `process.run` must go
@@ -66,7 +66,7 @@ Shared references:
   budget, constitution III: with 200 prompts kept and `fs.read` and `fs.write` held unanswered, the
   hook returns `next(e)`'s answer, `e` unchanged, in under 50 ms. Existing read counts (`#95` :1273)
   stay as they are.
-- [ ] T005 [US1] Test in `test/e2e.test.mjs`, beside the #19 test :561, through `boardCommand` :530
+- [X] T005 [US1] Test in `test/e2e.test.mjs`, beside the #19 test :561, through `boardCommand` :530
   given a third argument `{ prompt?: string, holdUntil?: () => boolean }`: `prompt` is passed to `-p`
   instead of `/speckit-board <arg>`; with `holdUntil`, the fake API's first `/v1/messages` POST is
   answered and the child killed only once `holdUntil()` holds or `scaled(5_000)` has passed, checked
