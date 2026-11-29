@@ -64,6 +64,7 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
   const senders = Object.keys(script);
   const requests = Object.fromEntries(senders.map((k) => [k, []]));
   let n = 0;
+  let waiting = null;
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -76,7 +77,14 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
       const text = JSON.stringify(b.input ?? '');
       const who = agents || tools.includes('spawn_agent') ? MAIN : senders.find((k) => k !== MAIN && text.includes(`${k}: go`));
       let step = say('done');
-      if (who && requests[who]) step = script[who][requests[who].push(b) - 1] ?? step;
+      // A wait that ran out before the agent reported is asked again, and takes no step of the script: on a loaded
+      // machine an agent's two or three requests can take longer than one wait, and the main session would go on
+      // without the report (seen in the whole suite, 2026-11-29: both suites of real CLIs run side by side).
+      let lastOutput = '';
+      try { lastOutput = String((b.input ?? []).at(-1)?.output ?? ''); } catch { /* not a tool result */ }
+      const again = who === MAIN && waiting && /"timed_out":\s*true/.test(lastOutput);
+      if (again) step = { wait: true, target: waiting };
+      else if (who && requests[who]) step = script[who][requests[who].push(b) - 1] ?? step;
       const id = () => `e2e_${++n}`;
       const fn = (name, args, ns) => ({ type: 'function_call', id: id(), call_id: `call_${id()}`, name, arguments: JSON.stringify(args), ...(ns ? { namespace: 'multi_agent_v1' } : {}) });
       let item;
@@ -84,8 +92,9 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
       else if (step.shell !== undefined) item = tools.includes('exec_command') ? fn('exec_command', { cmd: step.shell }) : fn('shell_command', { command: step.shell });
       else if (step.spawn) item = fn('spawn_agent', step.spawn, Boolean(agents));
       else if (step.wait) {
-        let target = 'unknown';
-        try { target = JSON.parse((b.input ?? []).at(-1).output).agent_id ?? target; } catch { /* the launch was refused: wait for nothing */ }
+        let target = step.target ?? 'unknown';
+        if (!step.target) try { target = JSON.parse((b.input ?? []).at(-1).output).agent_id ?? target; } catch { /* the launch was refused: wait for nothing */ }
+        waiting = target;
         item = fn('wait_agent', { targets: [target], timeout_ms: 30000 }, Boolean(agents));
       } else item = fn(step.name, step.input ?? {});
       const rid = `resp_${id()}`;
@@ -110,7 +119,7 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { out += d; });
       child.on('error', reject);
-      const timer = setTimeout(() => { child.kill(); reject(new Error(`codex did not finish in ${90 * TIME_SCALE} s and was killed\n${out.slice(-1500)}`)); }, 90_000 * TIME_SCALE);
+      const timer = setTimeout(() => { child.kill(); reject(new Error(`codex did not finish in ${150 * TIME_SCALE} s and was killed\n${out.slice(-1500)}`)); }, 150_000 * TIME_SCALE);
       child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, requests }); });
     });
   } finally {
@@ -148,7 +157,7 @@ test('011 T022 US1-3: on Codex, every tool call of an implementer is refused unt
   assert.match(shown(r.requests[MAIN][2]), /RESULT: RED/, `the report did not reach the main session: ${story(r)}`);
 });
 
-test('011 T022 US1-4: on Codex, spec-auditor\'s verdict is recorded at its stop, and a later change to the spec shuts the gate again', { skip: noCodex, timeout: 240_000 }, async () => {
+test('011 T022 US1-4: on Codex, spec-auditor\'s verdict is recorded at its stop, and a later change to the spec shuts the gate again', { skip: noCodex, timeout: 330_000 }, async () => {
   const s = setup();
   const verdictFile = path.join(s.repo, '.git', 'speckit-team', 'verdicts', '001-x.json');
   const a = await session(s, { [MAIN]: [launch('spec-auditor', 'e2e auditor'), waitFor(), say('Main done.')], 'e2e auditor': [shell('git status --short'), say('No findings.\nVERDICT: PASS')] });
@@ -190,7 +199,7 @@ test('011 T022 FR-026: on Codex, what the start hook hands a role is in the role
   assert.match(shown(r.requests['e2e impl'][0]), /Repository commands \(speckit-team[^\n]*\n- npm test: node --test e2e-codex-marker/, story(r));
 });
 
-test('011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell', { skip: noCodex, timeout: 240_000 }, async () => {
+test('011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell', { skip: noCodex, timeout: 330_000 }, async () => {
   const s = setup();
   recordPass(s);
   const r = await session(s, {

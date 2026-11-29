@@ -161,11 +161,11 @@ and every case fails with the installed hook replaced by one that does nothing.
 
 **Slice C5**: hooks in force (FR-015, FR-016, US2)
 
-- [X] T018 [US2] Test in `test/hosts.test.mjs`. Covers FR-015, FR-016, US2-1, US2-2, US2-3, US2-5,
+- [X] T018 [US2] Test in `test/install-hosts.test.mjs` (`check` runs only from an installed copy). Covers FR-015, FR-016, US2-1, US2-2, US2-3, US2-5,
   SC-005, contracts/hosts.md section 4. `check` with `--host codex`: exit 1 naming the trust step with no
   armed record, with one older than 60 seconds, and with one of another build; exit 0 after a
   `PreToolUse` payload whose command is the hook's own `check` went through `role`; then one `weaker:`
-  line per `GUARDRAILS` entry that is weaker or not held on Codex, and none with no host; a `newer:` line
+  line per reason a `GUARDRAILS` entry is weaker or not held on Codex, naming its rules, and none with no host; a `newer:` line
   when a stand-in `codex` on `PATH` reports a version above `package.json`'s `config.codex`.
 - [X] T019 [US2] Implement the armed record in `role` mode and its test in `check`
   (hooks/speckit-team.mjs:1617), with the `weaker:` and `newer:` lines; `"codex"` in `package.json` `config`, held by a new case in
