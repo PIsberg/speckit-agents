@@ -31,7 +31,7 @@ Shared references:
 
 ### Phase 1: The memory's rules (US1, US4)
 
-- [ ] T001 [US1] Stub in `types/index.d.ts`: `SpeckitPrompt`, `SpeckitNote`, `SpeckitMemory`,
+- [X] T001 [US1] Stub in `types/index.d.ts`: `SpeckitPrompt`, `SpeckitNote`, `SpeckitMemory`,
   `SpeckitMemoryView` with data-model.md's fields, and `PluginState['speckit-board']` keys `memory:
   SpeckitMemoryView`, `isResumeShown: boolean`, `memoryOffset: number | null`.
 - [X] T002 [US1] Tests in new `tests/memory-model.test.ts` for `hooks/memory.ts`: FR-001 (the first line:
@@ -40,7 +40,7 @@ Shared references:
   all open: the oldest open goes and the answer names it, D5), FR-017 and data-model.md "Read as" (each
   row; a prompt field outside the rules makes the whole file M-1), `isRecorded` against contracts
   "Which prompts are kept". A refused change returns the memory it was given.
-- [ ] T003 [US1] Implement new `hooks/memory.ts` (no `$`, as `hooks/model.ts`): `MEMORY_VERSION = 1`,
+- [X] T003 [US1] Implement new `hooks/memory.ts` (no `$`, as `hooks/model.ts`): `MEMORY_VERSION = 1`,
   `EMPTY_MEMORY: SpeckitMemory`, `type MemoryNotice = { kind: 'unreadable' } | { kind: 'version';
   version: unknown }`, `parseMemory(text: string | null | undefined): { memory: SpeckitMemory } | {
   notice: MemoryNotice }`, `memoryNoticeText(n: MemoryNotice | 'no-git', file: string): string`

@@ -58,14 +58,35 @@ export type SpeckitAgent = {
   endedAt: number
 }
 
-// Stub (013 T001): fields are provisional until the memory tests and data-model pin them.
-export type SpeckitPrompt = { text: string; at: number }
+// 013: the board's memory between runs (hooks/memory.ts), as the file keeps it.
+export type SpeckitPrompt = {
+  id: string
+  at: number
+  text: string
+  status: 'open' | 'done' | 'dropped'
+  // The repo-relative active feature folder when it was sent; absent with none.
+  feature?: string
+}
 
-export type SpeckitNote = { text: string; at: number }
+export type SpeckitNote = { id: string; at: number; text: string; status: 'open' | 'done' }
 
-export type SpeckitMemory = { prompts: SpeckitPrompt[]; notes: SpeckitNote[] }
+export type SpeckitMemory = {
+  version: number
+  history: boolean
+  next: number
+  prompts: SpeckitPrompt[]
+  notes: SpeckitNote[]
+}
 
-export type SpeckitMemoryView = { memory: SpeckitMemory | null; lines: string[] }
+export type SpeckitMemoryView = {
+  // The memory file's absolute path; absent outside a git repository.
+  file?: string
+  // Null with a notice (the file cannot be read, or is another version).
+  memory: SpeckitMemory | null
+  notice: string
+  // Per feature folder a kept prompt names, from its tasks.md now.
+  progress: Record<string, { done: number; total: number }>
+}
 
 declare module 'claude-code' {
   // SubagentHandback is the internal tool a backgrounded agent reports through. The tool list Claude
