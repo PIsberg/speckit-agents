@@ -92,7 +92,8 @@ export const GUARDRAILS = [
   { rule: '`probe [--since <busy>,<ms>]`', claude: held('test/hook.test.mjs: 012 T014 FR-013 SC-006 contract 6: probe prints one reading line and exits 0 in any directory'), codex: B, antigravity: C },
   { rule: '`ends "VERDICT: PASS" "VERDICT: FAIL"`', claude: held('test/e2e.test.mjs: security-reviewer\'s report must end in VERDICT: PASS or VERDICT: FAIL'), codex: B, antigravity: C },
 ];
-const cellText = (c) => (c.status === 'held' ? `held: ${c.evidence}` : `${c.status}: ${c.reason}`).replace(/\|/g, '\\|');
+// A Markdown table cell: a backslash first, so the escape of a pipe cannot itself be undone by one in the text.
+const cellText = (c) => (c.status === 'held' ? `held: ${c.evidence}` : `${c.status}: ${c.reason}`).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 export function renderGuardrails() {
   return ['| Guardrail | Claude Code | Codex | Antigravity |', '|---|---|---|---|',
     ...GUARDRAILS.map((g) => `| ${g.rule} | ${cellText(g.claude)} | ${cellText(g.codex)} | ${cellText(g.antigravity)} |`)].join('\n');

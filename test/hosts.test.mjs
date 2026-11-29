@@ -195,6 +195,8 @@ test('011 T007 FR-014 FR-018: docs/hosts.md shows the table the data renders, an
   const { renderGuardrails } = await hosts();
   const docs = fs.readFileSync(path.join(ROOT, 'docs', 'hosts.md'), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(tableAfter(docs, '## Guardrails by host').join('\n'), renderGuardrails(), 'docs/hosts.md, "Guardrails by host", equals renderGuardrails()');
+  // A cell's text can hold a pipe or a backslash; neither may end the cell early (CodeQL js/incomplete-sanitization).
+  for (const row of renderGuardrails().split('\n').slice(2)) assert.equal(unescapedCells(row).length, 4, row);
   const measured = tableAfter(docs, '## Measured behaviour').slice(2).map(unescapedCells);
   assert.ok(measured.length >= 3, 'the measured rows the code depends on are listed');
   for (const cells of measured) {
