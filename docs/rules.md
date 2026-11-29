@@ -325,9 +325,10 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - The active feature and the constitution. text.
 
 ### agents/spec-auditor.md: Process
-<!-- fingerprint: cdfa21c5 -->
+<!-- fingerprint: c4113934 -->
 - speckit-analyze, read-only. hook `scope none`, `lane none` (#412).
-- The feature from `.specify/feature.json`, not the prerequisite script; the analyze hooks read once, with the first reads, a mandatory one reported as not run (#461), an optional one never named, nor an `## Extension Hooks` block or a line saying none is mandatory (#511). pinned; seen 2026-11-27: 6 of 6 reports named the optional ones before #511, and 4 of 4 after it still said none was mandatory.
+- The first call is `phase analyze`, which prints speckit-analyze with the feature found and the hooks checked; no preload, no prerequisite script, no read of `extensions.yml` (#531). pinned; script `phase` (`test/hook-phase.test.mjs`); e2e that the agent starts without the skill; no hook, and unseen: an auditor that skips the call audits without Spec Kit's detection passes. The scored audit cases of `tools/eval.mjs` would measure it.
+- A mandatory hook reported as not run (#461), an optional one never named, nor an `## Extension Hooks` block or a line saying none is mandatory (#511). pinned; the command's own lines say the same and name no optional hook. Seen 2026-11-27: 6 of 6 reports named the optional ones before #511, and 4 of 4 after it still said none was mandatory.
 - Read each artifact once; grep the rest. text, unseen (cost).
 - A second implementation of existing behaviour is HIGH. pinned.
 

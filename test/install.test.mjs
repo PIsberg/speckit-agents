@@ -451,17 +451,29 @@ test('#405: installed spec-auditor leaves speckit-analyze\'s next steps, offers 
   assert.match(report, /main session decides what runs next/i, 'and says why: the main session runs the pipeline');
 });
 
-// #461: speckit-analyze, which spec-auditor preloads, opens with a prerequisite script that only finds the feature
-// directory and checks that spec.md, plan.md and tasks.md exist, and checks .specify/extensions.yml once before
-// and once after the analysis. In 98 spec-auditor transcripts of the 2026-11 runs on this machine, 129 of 694
-// responses did nothing else, about 1.3 a launch. feature.json already names the directory, and the auditor
-// edits nothing (no Skill tool as an agent, lane none as a role skill), so one read of the hooks says all it can act on.
-test('#461: installed spec-auditor takes the feature from feature.json and reads the analyze hooks once', () => {
+// #461: speckit-analyze opens with a prerequisite script that only finds the feature directory and checks that spec.md,
+// plan.md and tasks.md exist, and checks .specify/extensions.yml once before and once after the analysis. In 98
+// spec-auditor transcripts of the 2026-11 runs on this machine, 129 of 694 responses did nothing else, about 1.3 a
+// launch. #531: the hook's `phase analyze` does both and prints the skill without them, so the auditor preloads
+// nothing and its first call is that command.
+test('#531: installed spec-auditor preloads no skill and starts with phase analyze, which finds the feature and checks the hooks', () => {
   const auditor = installedAgent('spec-auditor');
-  const work = auditor.slice(auditor.indexOf('## Process'), auditor.indexOf('## Verdict'));
-  assert.match(work, /from `\.specify\/feature\.json` instead of running the prerequisite script/, 'no prerequisite script');
-  assert.match(work, /`before_analyze` and `after_analyze` entries of `\.specify\/extensions\.yml` once, in the same Bash call as your first reads/, 'the hooks read once, with the first reads');
-  assert.match(work, /mandatory one \(`optional: false`\)[^.]*not run/, 'a mandatory hook is reported, not dropped');
+  assert.doesNotMatch(auditor, /skills: - speckit-analyze/, 'no preload: the command prints the skill');
+  const work = flat(auditor.slice(auditor.indexOf('## Process'), auditor.indexOf('## Verdict')));
+  assert.match(work, /Your first call is `node "[^"]+" phase analyze`, alone: follow what it prints on the active feature, read-only\./);
+  assert.match(work, /run no prerequisite script and read no `\.specify\/extensions\.yml`/, 'neither setup call is left to the model');
+  assert.match(work, /list a mandatory one as one line, not run/, 'a mandatory hook is reported, not dropped');
+  assert.match(work, /specify init --here --integration claude/, 'what a missing skill means');
+  assert.doesNotMatch(auditor, /preloaded/, 'nothing is preloaded any more');
+  // Both halves: the command the body names is one the installed hook takes, with the line the body acts on.
+  const [, hookPath] = /`node "([^"]+)" phase analyze`/.exec(work);
+  const r = spawnSync(process.execPath, [hookPath, 'phase', 'analyze'], { cwd: specRepo(), encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^speckit-team: phase: \.claude\/skills\/speckit-analyze\/SKILL\.md is missing: the repo needs `specify init --here --integration claude`\.$/m);
+  // The role skills are generated from the bodies, so none can name a preload either.
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'skills', 'speckit-role-spec-auditor', 'SKILL.md'), 'utf8'), /preloaded/);
 });
 
 // #511: all 6 spec-auditor reports of the runs of 2026-11-27 also named the two optional speckit.git.commit hooks they did
@@ -473,7 +485,7 @@ test('#511: installed spec-auditor says nothing of an optional hook', () => {
 });
 
 // #511 again: after that rule the 4 reports of 2026-11-27's second batch still said "None is mandatory, so none was run or
-// listed": the preloaded speckit-analyze prints an `## Extension Hooks` block for each optional hook, and the agent split
+// listed": speckit-analyze prints an `## Extension Hooks` block for each optional hook, and the agent split
 // the difference. The rule names the block and the sentence it put in its place.
 test("#511: installed spec-auditor prints no Extension Hooks block, not even to say none is mandatory", () => {
   const auditor = installedAgent('spec-auditor');
@@ -577,7 +589,7 @@ test("installed product-owner and architect read Spec Kit's skills on a first ru
   assert.equal(install(dir).status, 0);
   const raw = (a) => fs.readFileSync(path.join(dir, 'agents', `${a}.md`), 'utf8').replace(/\r\n/g, '\n');
   for (const a of ['product-owner', 'architect']) assert.doesNotMatch(raw(a).split(/^---$/m)[1], /^skills:/m, `${a} preloads no skill`);
-  assert.match(raw('spec-auditor').split(/^---$/m)[1], /^skills:\n {2}- speckit-analyze$/m, 'spec-auditor runs its whole phase on every launch');
+  assert.doesNotMatch(raw('spec-auditor').split(/^---$/m)[1], /^skills:/m, 'spec-auditor takes its skill from phase analyze (#531)');
   const owner = flat(raw('product-owner'));
   assert.match(owner, /New feature: run `node "[^"]+" phase specify <short-name>`, the short name 2 to 4 words in kebab case/, 'a first spec follows speckit-specify from the hook (#461)');
   assert.match(owner, /Leave the SKILL\.md file unread\. Existing feature: edit its `spec\.md` in place and do not run that command/);
