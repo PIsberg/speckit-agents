@@ -4174,9 +4174,10 @@ const PS_WRITERS = {
 // Cmdlets that write somewhere their parameters do not plainly name, or run what does: a write only the run can tell.
 const PS_UNSEEN = new Set(['start-process', 'start-job', 'start-threadjob', 'invoke-command', 'invoke-item', 'export-csv', 'export-clixml',
   'set-item', 'set-itemproperty', 'new-itemproperty', 'remove-itemproperty', 'expand-archive', 'compress-archive', 'set-acl',
-  'start-bitstransfer', 'new-psdrive', 'out-printer', 'set-variable']);
+  'start-bitstransfer', 'new-psdrive', 'out-printer', 'set-variable', 'clear-item', 'clear-itemproperty']);
 const PS_UNREADABLE = new Set(['new-object', 'add-type', 'set-alias', 'new-alias', 'import-alias']);
-const PS_WIN_UNSEEN = new Set(['mklink', 'fsutil', 'certutil', 'icacls', 'attrib', 'takeown', 'expand', 'compact', 'cipher', 'bitsadmin']);
+const PS_WIN_UNSEEN = new Set(['mklink', 'fsutil', 'certutil', 'icacls', 'attrib', 'takeown', 'expand', 'compact', 'cipher', 'bitsadmin',
+  'replace', 'esentutl', 'extrac32', 'makecab', 'wsl', '7z']);
 const PS_KEYWORDS = new Set(['if', 'elseif', 'else', 'while', 'for', 'foreach', 'switch', 'do', 'until', 'try', 'catch', 'finally', 'trap',
   'return', 'exit', 'throw', 'break', 'continue', 'function', 'filter', 'param', 'begin', 'process', 'end', 'data', 'in', 'class', 'enum']);
 const psBalanced = (src, i, open, close) => {
@@ -4364,6 +4365,10 @@ function psStatement(ws, writes, call, depth, extra, piped = false) {
   // An assignment: what is after = is the statement (its groups were read already).
   if (ws[0]?.variable && ws[0].parts === 1 && ws[1] && /^[-+*/%?]?=$/.test(ws[1].t)) ws = ws.slice(2);
   else if (ws[0]?.variable && ws[0].t.startsWith(DYN) && /^[-+*/%?]?=/.test(ws[0].t.slice(1))) ws = ws.slice(1);
+  // ForEach-Object given a member name calls it on each item (`| % Delete`): a property and a method look alike, so any
+  // name is refused; a script block was read already (the second security review of #551).
+  if (piped && ws[0] && !ws[0].quoted && ['foreach-object', '%', 'foreach'].includes(ws[0].t.toLowerCase())
+    && ws.slice(1).some((w) => !w.comma && !w.t.startsWith(DYN))) throw new Error('a member ForEach-Object calls on each item');
   while (ws.length && !ws[0].quoted && PS_KEYWORDS.has(ws[0].t.toLowerCase())) ws = ws.slice(1);
   if (!ws.length) return done([], writes);
   if (ws[0].t === '.' && !ws[0].quoted && call === null) { extra.push('the script . runs'); return done([], writes); }
@@ -4414,9 +4419,16 @@ function psStatement(ws, writes, call, depth, extra, piped = false) {
   // A script runs what it holds.
   if (/\.(ps1|psm1|bat|cmd)$/i.test(head)) { extra.push(`the script ${psPath(head)} runs`); return done([], writes); }
   // Windows' own copy programs write into their destination; its other file tools write where only the run can tell.
+  // Their source and destination come first; robocopy /MOV and /MOVE take the files out of the source as well, and a
+  // job file (/JOB) brings options this does not see (the second security review of #551).
   if (prog === 'robocopy' || prog === 'xcopy') {
-    const pos = rest.filter((w) => w.quoted || !w.t.startsWith('/')).map((w) => psPath(w.t).replace(/\/+$/, ''));
-    return done([], [...writes, `${pos[1] ?? '.'}/*`]);
+    const isSwitch = (w) => !w.quoted && w.t.startsWith('/');
+    if (rest.slice(0, 2).some(isSwitch)) throw new Error(`${prog} with a switch before its folders`);
+    const [from, to] = rest.slice(0, 2).map((w) => psPath(w.t).replace(/\/+$/, ''));
+    const switches = rest.slice(2).filter(isSwitch).map((w) => w.t.toLowerCase());
+    if (switches.some((s) => /^\/(job|sd|dd|if)\b/.test(s))) throw new Error(`${prog} with options from a file`);
+    const moved = prog === 'robocopy' && switches.some((s) => /^\/mov(e)?$/.test(s)) && from !== undefined ? [`${from}/*`] : [];
+    return done([], [...writes, `${to ?? '.'}/*`, ...moved]);
   }
   if (PS_WIN_UNSEEN.has(prog)) { extra.push(`what ${prog} writes`); return done([], writes); }
   if (prog === 'pwsh' || prog === 'powershell') {

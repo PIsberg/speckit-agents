@@ -376,6 +376,8 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     // Windows' own copy programs write into their destination.
     'robocopy src test',
     'xcopy src\\main\\App.java test\\',
+    // robocopy /MOV and /MOVE take the files out of the source too (the second security review of #551).
+    'robocopy test ../elsewhere /MOV',
   ]) {
     const out = psh(dir, impl, command, { agent_type: 'implementer' });
     assert.ok(denied(out), `implementer: ${command}`);
@@ -398,6 +400,7 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'Set-Content $out x',
     'Copy-Item test/a.test.js ../outside-copy.js',
     'npm test | Tee-Object -Variable out',
+    'Get-ChildItem src | ForEach-Object { $_.Name }',
     "Write-Output 'a::b'",
   ]) {
     assert.equal(psh(dir, impl, command, { agent_type: 'implementer' }), null, `implementer: ${command}`);
@@ -419,12 +422,20 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'Get-ChildItem test | Remove-Item',
     'Get-Item test/a.test.js | Set-Content -Value x',
     'Get-ChildItem src | Move-Item -Destination ../elsewhere',
+    // The second review: a method called on each item a pipeline feeds, and robocopy switches before its folders.
+    'Get-ChildItem test | ForEach-Object Delete',
+    'Get-ChildItem test | % -MemberName Delete',
+    'Get-ChildItem test | foreach Delete',
+    'Get-ChildItem src | % Name',
+    'robocopy /MIR src test',
+    'robocopy src test /JOB:x',
   ]) {
     assert.match(whyDenied(psh(dir, impl, command, { agent_type: 'implementer' })), /too involved to read/, `implementer: ${command}`);
   }
   // A read-only role is also denied a write only the run can tell.
   const ro = ['scope', 'none'];
-  for (const command of ['Set-Content $out x', 'Set-Content src/x.js x', "Start-Process node -ArgumentList 'x.js'", '(Get-Item a.txt).Delete()']) {
+  for (const command of ['Set-Content $out x', 'Set-Content src/x.js x', "Start-Process node -ArgumentList 'x.js'", '(Get-Item a.txt).Delete()',
+    'replace a.txt specs', 'esentutl /y a /d b', 'extrac32 /y a.cab b', 'makecab a b', 'wsl rm -rf x']) {
     assert.ok(denied(psh(dir, ro, command, { agent_type: 'spec-gatekeeper' })), `spec-gatekeeper: ${command}`);
   }
   for (const command of ['Get-Content specs/001-demo/spec.md', 'npm test 2>&1 | Select-Object -Last 20', 'git log -1']) {
