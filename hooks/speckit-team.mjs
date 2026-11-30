@@ -4178,6 +4178,9 @@ const PS_UNSEEN = new Set(['start-process', 'start-job', 'start-threadjob', 'inv
 const PS_UNREADABLE = new Set(['new-object', 'add-type', 'set-alias', 'new-alias', 'import-alias']);
 const PS_WIN_UNSEEN = new Set(['mklink', 'fsutil', 'certutil', 'icacls', 'attrib', 'takeown', 'expand', 'compact', 'cipher', 'bitsadmin',
   'replace', 'esentutl', 'extrac32', 'makecab', 'wsl', '7z']);
+// The switches of robocopy and xcopy that change nothing but the destination, which is judged whole.
+const ROBOCOPY_SWITCHES = /^\/(s|e|z|b|zb|j|copyall|nocopy|secfix|timfix|purge|mir|mov|move|create|fat|256|sl|sj|nodcopy|nooffload|compress|a|xc|xn|xo|xx|xl|is|it|xj|xjd|xjf|fft|dst|l|x|v|ts|fp|bytes|ns|nc|nfl|ndl|np|eta|tee|njh|njs|unicode|sec|im|xf|xd|r:\d+|w:\d+|mt(:\d+)?|lev:\d+|max:\d+|min:\d+|maxage:\d+|minage:\d+|maxlad:\d+|minlad:\d+|copy:[datsou]+|dcopy:[datex]+|ia:[rashcneto]+|xa:[rashcneto]+|a\+:[rashcnet]+|a-:[rashcnet]+|ipg:\d+)$/i;
+const XCOPY_SWITCHES = /^\/(s|e|i|y|-y|q|f|l|h|r|k|c|u|t|v|w|z|b|j|n|o|x|g|p|compress|d(:[\d/-]+)?|exclude:.+)$/i;
 const PS_KEYWORDS = new Set(['if', 'elseif', 'else', 'while', 'for', 'foreach', 'switch', 'do', 'until', 'try', 'catch', 'finally', 'trap',
   'return', 'exit', 'throw', 'break', 'continue', 'function', 'filter', 'param', 'begin', 'process', 'end', 'data', 'in', 'class', 'enum']);
 const psBalanced = (src, i, open, close) => {
@@ -4216,7 +4219,7 @@ function psCommands(src, depth = 0, extra = []) {
   if (depth > 8) throw new Error('nested more than 8 levels deep');
   const cmds = [];
   let words = []; let word = null; let writes = []; let redirect = false; let call = null; let piped = false;
-  const add = (s, kind) => { if (word === null) word = { t: '', quoted: false, variable: false, parts: 0 }; word.t += s; word.parts++; if (kind === 'q') word.quoted = true; if (kind === 'v') word.variable = true; };
+  const add = (s, kind) => { if (word === null) word = { t: '', quoted: false, variable: false, parts: 0 }; word.t += s; word.parts++; if (kind === 'q') word.quoted = true; if (kind === 'v' || kind === 'b') word.variable = true; if (kind === 'b') word.block = word.parts === 1; else word.block = false; };
   const push = () => {
     if (word === null) return;
     const w = word; word = null;
@@ -4269,7 +4272,7 @@ function psCommands(src, depth = 0, extra = []) {
     if (c === ',') { push(); words.push({ t: ',', comma: true }); i++; continue; }
     if (c === '(' || c === '{') {
       const [inner, after] = psBalanced(src, i, c, c === '(' ? ')' : '}');
-      sub(inner); add(DYN, 'v');
+      sub(inner); add(DYN, c === '{' ? 'b' : 'v');
       i = after; continue;
     }
     if (c === ')' || c === '}') throw new Error(`an unmatched ${c}`);
@@ -4367,8 +4370,19 @@ function psStatement(ws, writes, call, depth, extra, piped = false) {
   else if (ws[0]?.variable && ws[0].t.startsWith(DYN) && /^[-+*/%?]?=/.test(ws[0].t.slice(1))) ws = ws.slice(1);
   // ForEach-Object given a member name calls it on each item (`| % Delete`): a property and a method look alike, so any
   // name is refused; a script block was read already (the second security review of #551).
-  if (piped && ws[0] && !ws[0].quoted && ['foreach-object', '%', 'foreach'].includes(ws[0].t.toLowerCase())
-    && ws.slice(1).some((w) => !w.comma && !w.t.startsWith(DYN))) throw new Error('a member ForEach-Object calls on each item');
+  // Piped or not (-InputObject), and whatever the name is (the third review): only script blocks, by position or as
+  // -Begin, -Process, -End or -Parallel, and -ThrottleLimit's number pass.
+  const eachOne = ws[0] && !ws[0].quoted && (['foreach-object', '%'].includes(ws[0].t.toLowerCase()) || (piped && ws[0].t.toLowerCase() === 'foreach'));
+  if (eachOne) {
+    const args = ws.slice(1);
+    for (let k = 0; k < args.length; k++) {
+      const w = args[k];
+      if (w.block) continue;
+      if (!w.quoted && /^-(b|be|beg|begi|begin|p|pr|pro|proc|proce|proces|process|e|en|end|pa|par|para|paral|parall|paralle|parallel)$/i.test(w.t)) continue;
+      if (!w.quoted && /^-(t|th|thr|thro|throt|thrott|throttl|throttle|throttlel|throttleli|throttlelim|throttlelimi|throttlelimit)$/i.test(w.t) && /^\d+$/.test(args[k + 1]?.t ?? '')) { k++; continue; }
+      throw new Error('a member ForEach-Object calls on each item');
+    }
+  }
   while (ws.length && !ws[0].quoted && PS_KEYWORDS.has(ws[0].t.toLowerCase())) ws = ws.slice(1);
   if (!ws.length) return done([], writes);
   if (ws[0].t === '.' && !ws[0].quoted && call === null) { extra.push('the script . runs'); return done([], writes); }
@@ -4421,14 +4435,21 @@ function psStatement(ws, writes, call, depth, extra, piped = false) {
   // Windows' own copy programs write into their destination; its other file tools write where only the run can tell.
   // Their source and destination come first; robocopy /MOV and /MOVE take the files out of the source as well, and a
   // job file (/JOB) brings options this does not see (the second security review of #551).
+  // A native program gets a switch with its quotes taken off, so a quoted /MOV is a switch too; a switch not known to
+  // be harmless, and an argument only the run can tell, are refused, and a log switch writes its file (the third review).
   if (prog === 'robocopy' || prog === 'xcopy') {
-    const isSwitch = (w) => !w.quoted && w.t.startsWith('/');
+    if (rest.some((w) => w.t.includes(DYN))) throw new Error(`${prog} with an argument only the run can tell`);
+    const isSwitch = (w) => w.t.startsWith('/');
     if (rest.slice(0, 2).some(isSwitch)) throw new Error(`${prog} with a switch before its folders`);
     const [from, to] = rest.slice(0, 2).map((w) => psPath(w.t).replace(/\/+$/, ''));
-    const switches = rest.slice(2).filter(isSwitch).map((w) => w.t.toLowerCase());
-    if (switches.some((s) => /^\/(job|sd|dd|if)\b/.test(s))) throw new Error(`${prog} with options from a file`);
-    const moved = prog === 'robocopy' && switches.some((s) => /^\/mov(e)?$/.test(s)) && from !== undefined ? [`${from}/*`] : [];
-    return done([], [...writes, `${to ?? '.'}/*`, ...moved]);
+    const logs = [];
+    for (const s of rest.slice(2).filter(isSwitch).map((w) => w.t)) {
+      const log = /^\/(?:uni)?log\+?:(.+)$/i.exec(s);
+      if (prog === 'robocopy' && log) { logs.push(log[1]); continue; }
+      if (!(prog === 'robocopy' ? ROBOCOPY_SWITCHES : XCOPY_SWITCHES).test(s)) throw new Error(`${prog} ${s}`);
+    }
+    const moved = prog === 'robocopy' && rest.slice(2).some((w) => /^\/mov(e)?$/i.test(w.t)) && from !== undefined ? [`${from}/*`] : [];
+    return done([], [...writes, `${to ?? '.'}/*`, ...moved, ...logs]);
   }
   if (PS_WIN_UNSEEN.has(prog)) { extra.push(`what ${prog} writes`); return done([], writes); }
   if (prog === 'pwsh' || prog === 'powershell') {

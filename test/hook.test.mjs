@@ -378,6 +378,10 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'xcopy src\\main\\App.java test\\',
     // robocopy /MOV and /MOVE take the files out of the source too (the second security review of #551).
     'robocopy test ../elsewhere /MOV',
+    // The third review: a quoted switch is still a switch to a native program, and a log switch names a file it writes.
+    'robocopy test ../elsewhere "/MOV"',
+    'robocopy src ../elsewhere /LOG:test/a.test.js',
+    'robocopy src ../elsewhere /UNILOG+:test/run.test.js',
   ]) {
     const out = psh(dir, impl, command, { agent_type: 'implementer' });
     assert.ok(denied(out), `implementer: ${command}`);
@@ -401,6 +405,9 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'Copy-Item test/a.test.js ../outside-copy.js',
     'npm test | Tee-Object -Variable out',
     'Get-ChildItem src | ForEach-Object { $_.Name }',
+    'Get-ChildItem src | ForEach-Object -Process { $_.Name } -End { "done" }',
+    'robocopy src ../elsewhere /E /R:1 /W:1 /NP /XF a.txt b.txt',
+    'xcopy src ../elsewhere /E /I /Y',
     "Write-Output 'a::b'",
   ]) {
     assert.equal(psh(dir, impl, command, { agent_type: 'implementer' }), null, `implementer: ${command}`);
@@ -429,6 +436,13 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'Get-ChildItem src | % Name',
     'robocopy /MIR src test',
     'robocopy src test /JOB:x',
+    // The third review: a member name only the run can tell, -MemberName without a pipeline, a robocopy argument only the
+    // run can tell, and a switch not known to be harmless.
+    '$m = "Delete"; Get-ChildItem test | % $m',
+    'ForEach-Object -InputObject (Get-Item test/a.test.js) -MemberName Delete',
+    'robocopy $from ../elsewhere',
+    'robocopy src ../elsewhere /XYZ',
+    'xcopy src ../elsewhere /M',
   ]) {
     assert.match(whyDenied(psh(dir, impl, command, { agent_type: 'implementer' })), /too involved to read/, `implementer: ${command}`);
   }
