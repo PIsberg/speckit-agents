@@ -58,6 +58,45 @@ test('the pane variant leaves L5 unchecked, reported as such', () => {
   assert.match(l5.name, /not checked/);
 });
 
+// 013 T013 (constitution II, plan D6): the memory variant reads M1 and M2 off the screens of a tape that types a
+// prompt, opens the memory pane, gives it the keyboard and presses a scroll key. Screens written by hand.
+const TYPED = 'remember the milk';
+const memRow = (n, status = 'done') => `│${status === 'open' ? '○' : '✓'} p${n} ${status === 'open' ? '3s' : `${n}m`} ago ${status === 'open' ? TYPED : `seeded prompt ${n}`}   ${status === 'open' ? '[ done ] [ drop ]' : '[ reopen ]'}`;
+// The pane lists newest first; `top` is the first id drawn, eight rows fit.
+const memPane = (top) => [
+  '│MEMORY', '│Prompts', ...(top < 21 ? [`│↑ ${21 - top} more`] : []),
+  ...Array.from({ length: 8 }, (_, i) => memRow(top - i, top - i === 21 ? 'open' : 'done')),
+  `│↓ ${top - 8} more`, '│[ close ]',
+];
+const MEM_SCREENS = [
+  screen(`❯ ${TYPED}`, STATUS),
+  screen('❯ /speckit-board memory', ...memPane(21), STATUS),
+  screen(...memPane(21), STATUS),
+  screen(...memPane(13), STATUS),
+];
+
+test('the memory variant returns only M1 and M2 and passes them on screens that show each', () => {
+  const results = verdicts(join(MEM_SCREENS), { variant: 'memory' });
+  assert.deepEqual(results.map((r) => r.id), ['M1', 'M2']);
+  assert.deepEqual(failed(results), []);
+});
+
+test('the memory variant: each check fails on the screens that break it', () => {
+  const same = MEM_SCREENS[2];
+  const cases = [
+    ['M1', 'no MEMORY title', MEM_SCREENS.map((s) => s.replaceAll('MEMORY', 'MEMOIR'))],
+    ['M1', 'the typed prompt not an open row (shown done)', MEM_SCREENS.map((s) => s.replace(/○ p21/g, '✓ p21'))],
+    ['M1', 'the typed prompt not listed', MEM_SCREENS.map((s) => s.split('\n').filter((l) => !l.includes(`${TYPED}   `)).join('\n'))],
+    ['M1', 'no prompt typed in the session', MEM_SCREENS.map((s) => s.replace(`❯ ${TYPED}`, '❯ something else'))],
+    ['M2', 'the scroll key changed nothing', MEM_SCREENS.map((s, i) => (i === 3 ? same : s))],
+    ['M2', 'no pane after the scroll key', MEM_SCREENS.map((s, i) => (i === 3 ? screen(STATUS) : s))],
+  ];
+  for (const [id, what, screens] of cases) {
+    assert.ok(failed(verdicts(join(screens), { variant: 'memory' })).includes(id), `${id} passed with ${what}`);
+  }
+  assert.deepEqual(failed(verdicts(join(MEM_SCREENS.map((s, i) => (i === 3 ? same : s))), { variant: 'memory' })), ['M2']);
+});
+
 // #408: on Windows the first probe showed no typed line, only vhs's 80-character screen rules, and the search read
 // that as 80 columns: it went to 2972 px, never came back to 1692 within four probes, and returned an unprobed width,
 // so L3 failed at 141 columns. A fake vhs gives widthFor the readings: a probe that shows nothing typed is no reading.

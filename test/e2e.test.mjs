@@ -527,12 +527,25 @@ test("product-owner, architect and spec-auditor start without Spec Kit's skills,
 // #19: the board mod (mods/speckit-board) in a real headless session on every OS CI runs, loaded with
 // --plugin-dir: Claude Code starts it, it sets the status line and raises its startup toast, and its
 // commands answer with no model call (004 quickstart L1, L2). Needs no hook of the team.
-async function boardCommand({ repo, cfg }, arg) {
+// `prompt` (013) is passed to -p instead of `/speckit-board <arg>`. With `holdUntil`, the first model request is
+// answered at once but the child is killed only once `holdUntil()` holds or scaled(5_000) has passed, checked every
+// 50 ms: the board's record of a prompt is not awaited by prompt.submit, so a kill at the request would cut it off.
+async function boardCommand({ repo, cfg }, arg, { prompt, holdUntil } = {}) {
   let modelRequests = 0;
   let child;
+  let watcher;
   const server = http.createServer((req, res) => {
     req.resume();
-    if (req.method === 'POST' && req.url.startsWith('/v1/messages')) { modelRequests++; child?.kill(); }
+    if (req.method === 'POST' && req.url.startsWith('/v1/messages')) {
+      modelRequests++;
+      if (!holdUntil) child?.kill();
+      else if (!watcher) {
+        const from = Date.now();
+        watcher = setInterval(() => {
+          if (holdUntil() || Date.now() - from >= scaled(5_000)) { clearInterval(watcher); child?.kill(); }
+        }, 50);
+      }
+    }
     res.writeHead(400, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'fake API for speckit-agents e2e tests' } }));
   });
@@ -541,7 +554,7 @@ async function boardCommand({ repo, cfg }, arg) {
     return await new Promise((resolve, reject) => {
       let out = '';
       let err = '';
-      child = spawn('claude', ['--plugin-dir', path.join(ROOT, 'mods', 'speckit-board'), '-p', `/speckit-board ${arg}`, '--output-format', 'stream-json', '--verbose'],
+      child = spawn('claude', ['--plugin-dir', path.join(ROOT, 'mods', 'speckit-board'), '-p', prompt ?? `/speckit-board ${arg}`, '--output-format', 'stream-json', '--verbose'],
         { cwd: repo, env: fakeEnv(cfg, server.address().port), stdio: ['ignore', 'pipe', 'pipe'] });
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { err += d; });
@@ -554,6 +567,7 @@ async function boardCommand({ repo, cfg }, arg) {
       });
     });
   } finally {
+    clearInterval(watcher);
     server.close();
   }
 }
@@ -565,7 +579,8 @@ test('the board mod in a headless session sets its status line and toast, and it
   for (const [arg, answer] of [
     ['status', /^speckit-board: 001-x · .+\n.*spec .*plan .*tasks .*build/],
     ['clear', /^speckit-board: cleared the pane and the band\.$/],
-    ['foo', /^speckit-board: unknown argument "foo": use status, refresh, band or clear\.$/],
+    // 013 C-9 FR-009 FR-011 (T009): the unknown-argument answer names the memory's arguments too.
+    ['foo', /^speckit-board: unknown argument "foo": use status, refresh, band, clear, memory, history, mark, note, unpin or forget\.$/],
   ]) {
     const r = await boardCommand(s, arg);
     assert.equal(r.modelRequests, 0, seen(r));
@@ -575,6 +590,28 @@ test('the board mod in a headless session sets its status line and toast, and it
     assert.ok(ui(r, 'ui_status').some((t) => /^001-x · /.test(t)), seen(r));
     assert.ok(ui(r, 'ui_toast').includes('001-x. /speckit-board opens the board'), seen(r));
   }
+});
+
+// 013-board-standalone-memory FR-001, FR-016, US1-6 (T005): a real headless `claude -p hello` keeps the prompt in the
+// repository's .git folder through the mod's prompt.submit hook, on every OS; the board's own command keeps nothing.
+// With the hook removed the hold runs out and the file holds no prompt (constitution II).
+test('013 FR-001 FR-016 US1-6: a headless prompt is kept as an open prompt in .git/speckit-team, a board command is not', { skip: noClaude, timeout: 240_000 }, async () => {
+  const s = setup();
+  const file = path.join(s.repo, '.git', 'speckit-team', 'board-memory.json');
+  const empty = JSON.stringify({ version: 1, history: true, next: 1, prompts: [], notes: [] });
+  const kept = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).prompts; } catch { return []; } };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, empty);
+  const seen = (r) => `exit ${r.code}, ${r.modelRequests} model requests\nstdout: ${r.out.slice(-1500)}\nstderr: ${r.err.slice(0, 800)}\nfile: ${fs.readFileSync(file, 'utf8')}`;
+
+  const r = await boardCommand(s, '', { prompt: 'hello', holdUntil: () => fs.readFileSync(file, 'utf8').includes('hello') });
+  assert.ok(r.modelRequests >= 1, `the prompt reached the model: ${seen(r)}`);
+  assert.deepEqual(kept().map((p) => [p.text, p.status]), [['hello', 'open']], seen(r));
+
+  fs.writeFileSync(file, empty);
+  const c = await boardCommand(s, 'status');
+  assert.equal(c.modelRequests, 0, seen(c));
+  assert.deepEqual(kept(), [], seen(c));
 });
 
 test("architect's and product-owner's scope hooks deny a Write outside their lanes", { skip: noClaude, timeout: 120_000 }, async () => {
