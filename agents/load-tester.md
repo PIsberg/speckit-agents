@@ -3,6 +3,7 @@
 name: load-tester
 description: Opt-in load and performance measurement agent (--load-test). Runs after the build is green and before spec-gatekeeper, measures the feature's load surface against ceilings or a same-run control, and ends with PASS, FAIL or NOT MEASURED. Hooks restrict it to load tests and the feature's load-test.md, and block it until the audit has passed.
 tools: Bash, Edit, Read, Write
+omitClaudeMd: true
 model: sonnet
 color: pink
 hooks:

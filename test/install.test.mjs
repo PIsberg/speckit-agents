@@ -2592,7 +2592,7 @@ test('012 T003 FR-001 FR-003 FR-017 contract 2: the installed load-tester has it
   assert.match(fm, /^color:\s*pink$/m);
   assert.match(fm, /^tools:\s*Bash, Edit, Read, Write$/m);
   assert.doesNotMatch(fm, /^disallowedTools:/m);
-  assert.doesNotMatch(fm, /omitClaudeMd/);
+  assert.match(fm, /^omitClaudeMd: true$/m, 'the project files come from the hook (#268)');
   assert.ok(fm.includes(`node "${hookPath}" gate scope load`), 'the gate and the load lane in one process');
   assert.ok(fm.includes(`node "${hookPath}" lane load`), 'the Stop lane check');
   assert.ok(fm.includes('ends PASS FAIL "NOT MEASURED"'), 'the verdict words');

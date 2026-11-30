@@ -3,6 +3,7 @@
 name: test-writer
 description: Spec Kit TDD red phase. Writes the test tasks from tasks.md as failing tests and proves each one fails for the right reason. Use after spec-auditor PASS and before implementer. Hooks restrict it to test files and tasks.md, and it is blocked until the audit has passed.
 tools: Bash, Edit, Read, Write
+omitClaudeMd: true
 model: sonnet
 color: orange
 hooks:

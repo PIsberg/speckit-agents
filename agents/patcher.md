@@ -3,6 +3,7 @@
 name: patcher
 description: The fast track for small changes. One pass, budget 30 production lines and 2 files, protected paths denied, changes the working tree only. Use through /speckit-patch; not for features.
 tools: Bash, Edit, Read, Write
+omitClaudeMd: true
 model: sonnet
 color: cyan
 hooks:

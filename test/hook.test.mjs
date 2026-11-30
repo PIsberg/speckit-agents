@@ -5717,6 +5717,67 @@ test('#466: nothing to name gives no block, a broken package.json is skipped, an
   assert.ok(long.length <= 800 && /- npm test: x+…$/m.test(long), long.slice(0, 200));
 });
 
+// #268: every agent declares omitClaudeMd: true, so the hook gives the agents that write the project's instructions:
+// CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md and their @imports, and the rules in .claude/rules/, whole when they fit,
+// by name when they do not. The read-only agents get none. Claude Code's side (the files reach the agent, the user's file
+// does not) is in test/e2e.test.mjs.
+const ctxOf = (dir, type, id, env) => metaOf((env ? (d, a, p) => runEnv(d, a, p, { ...process.env, ...env }) : run)(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: type, agent_id: id, session_id: 's1' }));
+test("#268: SubagentStart gives the writers the project's CLAUDE.md files, imports and rules, and the read-only agents none", () => {
+  const { dir, write: w } = repo();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skhome-'));
+  fs.writeFileSync(path.join(home, 'shared.md'), 'HOME IMPORT\n');
+  w('CLAUDE.md', 'ROOT FILE\nSee @docs/a.md and @~/shared.md for more.\nNot `@docs/span.md`.\n```\n@docs/fenced.md\n```\n');
+  w('docs/a.md', 'IMPORTED A\n@b.md\n@../CLAUDE.md\n');
+  w('docs/b.md', 'IMPORTED B\n');
+  for (const f of ['span', 'fenced']) w(`docs/${f}.md`, `NOT ${f.toUpperCase()}\n`);
+  w('.claude/CLAUDE.md', 'DOT CLAUDE FILE\n');
+  w('CLAUDE.local.md', 'LOCAL FILE\n');
+  w('.claude/rules/always.md', 'RULE ALWAYS\n');
+  w('.claude/rules/web/scoped.md', '---\npaths:\n  - "src/**"\n  - lib/*.ts\n---\nRULE SCOPED BODY\n');
+  w('.claude/rules/inline.md', '---\npaths: test/**\n---\nRULE INLINE BODY\n');
+  for (const type of ['product-owner', 'architect', 'test-writer', 'implementer', 'load-tester', 'patcher']) {
+    const ctx = ctxOf(dir, type, `w-${type}`, { HOME: home, USERPROFILE: home });
+    assert.match(ctx, /^Project instructions \(speckit-team #268/, type);
+    const order = ['--- CLAUDE.md ---\nROOT FILE', '--- docs/a.md ---\nIMPORTED A', '--- docs/b.md ---\nIMPORTED B', 'HOME IMPORT',
+      '--- .claude/CLAUDE.md ---\nDOT CLAUDE FILE', '--- CLAUDE.local.md ---\nLOCAL FILE', '--- .claude/rules/always.md ---\nRULE ALWAYS'];
+    const at = order.map((m) => ctx.indexOf(m));
+    assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), `${type}: each file once, in Claude Code's order: ${at}`);
+    assert.equal(ctx.split('ROOT FILE').length, 2, `${type}: an import cycle loads a file once`);
+    assert.doesNotMatch(ctx, /NOT SPAN|NOT FENCED|RULE SCOPED BODY|RULE INLINE BODY/, type);
+    assert.match(ctx, /\.claude\/rules\/inline\.md \(test\/\*\*\); \.claude\/rules\/web\/scoped\.md \(src\/\*\*, lib\/\*\.ts\)\.$/m, `${type}: a rule that names paths is named with them`);
+  }
+  for (const type of ['spec-auditor', 'spec-gatekeeper', 'security-reviewer']) {
+    assert.doesNotMatch(ctxOf(dir, type, `r-${type}`), /ROOT FILE|Project instructions/, type);
+  }
+});
+
+// Claude Code moves an additionalContext of 10,000 characters or more to a file and shows 2 KB of it, which would hide
+// the commands, the slice and the reports after it as well (measured on 2.1.333 in the e2e case).
+test('#268: project instructions that do not fit are named for the agent to read, and the rest of the context stays whole', () => {
+  const { dir, write: w } = metaRepo();
+  w('CLAUDE.md', `BIG ROOT\n${'A line of the project instructions.\n'.repeat(400)}@notes.md\n`);
+  w('notes.md', 'NOTES\n');
+  w('.claude/rules/scoped.md', '---\npaths: src/**\n---\nSCOPED\n');
+  const ctx = ctxOf(dir, 'implementer', 'big1');
+  assert.ok(Buffer.byteLength(ctx) < 10000, `${ctx.length} characters`);
+  assert.doesNotMatch(ctx, /BIG ROOT|NOTES|SCOPED\n/);
+  assert.match(ctx, /read each of these files whole, in this order: CLAUDE\.md \(\d+ characters\), notes\.md \(5 characters\)\./);
+  assert.match(ctx, /\.claude\/rules\/scoped\.md \(src\/\*\*\)/);
+  assert.match(ctx, /^- npm test: node --test$/m, 'the repository commands still follow');
+});
+
+test('#268: a CLAUDE.md that cannot be read is left out, an import of a folder or a missing file is skipped, and the hook does not throw', () => {
+  const { dir, write: w } = repo();
+  fs.mkdirSync(path.join(dir, 'CLAUDE.md'));
+  w('.claude/CLAUDE.md', '@missing.md @../docs\nKEPT\n');
+  w('docs/x.md', 'X\n');
+  const ctx = ctxOf(dir, 'test-writer', 'u1');
+  assert.match(ctx, /--- \.claude\/CLAUDE\.md ---\n@missing\.md @\.\.\/docs\nKEPT/);
+  assert.doesNotMatch(ctx, /--- CLAUDE\.md ---|--- docs/);
+  const none = repo();
+  assert.equal(run(none.dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'test-writer', agent_id: 'u2', session_id: 's1' }), null, 'no files, no block');
+});
+
 // #486: deterministic Test-First commit causality at spec-gatekeeper APPROVED and post-edit Bash check for implementer GREEN.
 test('#486: implementer RESULT: GREEN is sent back once when a production file was written via Write/Edit with no Bash run after it', () => {
   const { dir } = repo();
