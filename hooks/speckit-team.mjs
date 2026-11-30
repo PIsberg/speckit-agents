@@ -4373,8 +4373,9 @@ function psStatement(ws, writes, call, depth, extra, piped = false) {
   // -Parallel, and -ThrottleLimit's number pass (the second and third security reviews of #551). The name is the one
   // the command runs (the fourth): module-qualified, quoted behind &, an alias, or `foreach` in a pipeline, which is
   // the alias there and not the keyword.
-  const viaAlias = piped && ws[0] && !ws[0].quoted && ws[0].t.toLowerCase() === 'foreach';
-  if (!viaAlias) while (ws.length && !ws[0].quoted && PS_KEYWORDS.has(ws[0].t.toLowerCase())) ws = ws.slice(1);
+  // Behind & or . a word is always a command, so no keyword is taken off there (the fifth review).
+  const viaAlias = ws[0] && ws[0].t.toLowerCase() === 'foreach' && (call !== null || (piped && !ws[0].quoted));
+  if (!viaAlias && call === null) while (ws.length && !ws[0].quoted && PS_KEYWORDS.has(ws[0].t.toLowerCase())) ws = ws.slice(1);
   const named = ws[0] && !ws[0].t.includes(DYN) && (!ws[0].quoted || call !== null) ? program(psPath(ws[0].t)) : '';
   if (viaAlias || (PS_ALIASES[named] ?? named) === 'foreach-object') {
     const args = ws.slice(1);

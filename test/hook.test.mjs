@@ -444,6 +444,9 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'Get-ChildItem test | Microsoft.PowerShell.Core\\ForEach-Object Delete',
     "Get-ChildItem test | & 'ForEach-Object' Delete",
     'Get-ChildItem test | FOREACH-OBJECT -MemberName Delete',
+    // The fifth review: behind the call operator a keyword is a command, so foreach is the alias there too.
+    'Get-ChildItem test | & foreach Delete',
+    "Get-ChildItem test | & 'foreach' Delete",
     'robocopy $from ../elsewhere',
     'robocopy src ../elsewhere /XYZ',
     'xcopy src ../elsewhere /M',
