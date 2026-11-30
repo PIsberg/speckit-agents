@@ -440,6 +440,10 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     // run can tell, and a switch not known to be harmless.
     '$m = "Delete"; Get-ChildItem test | % $m',
     'ForEach-Object -InputObject (Get-Item test/a.test.js) -MemberName Delete',
+    // The fourth review: the name as the command runs it.
+    'Get-ChildItem test | Microsoft.PowerShell.Core\\ForEach-Object Delete',
+    "Get-ChildItem test | & 'ForEach-Object' Delete",
+    'Get-ChildItem test | FOREACH-OBJECT -MemberName Delete',
     'robocopy $from ../elsewhere',
     'robocopy src ../elsewhere /XYZ',
     'xcopy src ../elsewhere /M',

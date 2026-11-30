@@ -4142,7 +4142,7 @@ const PS_ALIASES = { sc: 'set-content', ac: 'add-content', clc: 'clear-content',
   del: 'remove-item', erase: 'remove-item', rd: 'remove-item', rmdir: 'remove-item', cpi: 'copy-item', cp: 'copy-item', copy: 'copy-item',
   mi: 'move-item', mv: 'move-item', move: 'move-item', rni: 'rename-item', ren: 'rename-item', tee: 'tee-object', iwr: 'invoke-webrequest',
   irm: 'invoke-restmethod', sl: 'set-location', cd: 'set-location', chdir: 'set-location', pushd: 'push-location', popd: 'pop-location',
-  iex: 'invoke-expression', saps: 'start-process', start: 'start-process', sort: 'sort-object', si: 'set-item', sp: 'set-itemproperty',
+  iex: 'invoke-expression', '%': 'foreach-object', saps: 'start-process', start: 'start-process', sort: 'sort-object', si: 'set-item', sp: 'set-itemproperty',
   epcsv: 'export-csv', icm: 'invoke-command', ii: 'invoke-item', sajb: 'start-job' };
 const PS_COMMON_VALUED = ['erroraction', 'warningaction', 'informationaction', 'errorvariable', 'warningvariable', 'informationvariable',
   'outvariable', 'outbuffer', 'pipelinevariable', 'progressaction'];
@@ -4369,11 +4369,14 @@ function psStatement(ws, writes, call, depth, extra, piped = false) {
   if (ws[0]?.variable && ws[0].parts === 1 && ws[1] && /^[-+*/%?]?=$/.test(ws[1].t)) ws = ws.slice(2);
   else if (ws[0]?.variable && ws[0].t.startsWith(DYN) && /^[-+*/%?]?=/.test(ws[0].t.slice(1))) ws = ws.slice(1);
   // ForEach-Object given a member name calls it on each item (`| % Delete`): a property and a method look alike, so any
-  // name is refused; a script block was read already (the second security review of #551).
-  // Piped or not (-InputObject), and whatever the name is (the third review): only script blocks, by position or as
-  // -Begin, -Process, -End or -Parallel, and -ThrottleLimit's number pass.
-  const eachOne = ws[0] && !ws[0].quoted && (['foreach-object', '%'].includes(ws[0].t.toLowerCase()) || (piped && ws[0].t.toLowerCase() === 'foreach'));
-  if (eachOne) {
+  // name is refused. Piped or not (-InputObject), only script blocks, by position or as -Begin, -Process, -End or
+  // -Parallel, and -ThrottleLimit's number pass (the second and third security reviews of #551). The name is the one
+  // the command runs (the fourth): module-qualified, quoted behind &, an alias, or `foreach` in a pipeline, which is
+  // the alias there and not the keyword.
+  const viaAlias = piped && ws[0] && !ws[0].quoted && ws[0].t.toLowerCase() === 'foreach';
+  if (!viaAlias) while (ws.length && !ws[0].quoted && PS_KEYWORDS.has(ws[0].t.toLowerCase())) ws = ws.slice(1);
+  const named = ws[0] && !ws[0].t.includes(DYN) && (!ws[0].quoted || call !== null) ? program(psPath(ws[0].t)) : '';
+  if (viaAlias || (PS_ALIASES[named] ?? named) === 'foreach-object') {
     const args = ws.slice(1);
     for (let k = 0; k < args.length; k++) {
       const w = args[k];
@@ -4383,7 +4386,6 @@ function psStatement(ws, writes, call, depth, extra, piped = false) {
       throw new Error('a member ForEach-Object calls on each item');
     }
   }
-  while (ws.length && !ws[0].quoted && PS_KEYWORDS.has(ws[0].t.toLowerCase())) ws = ws.slice(1);
   if (!ws.length) return done([], writes);
   if (ws[0].t === '.' && !ws[0].quoted && call === null) { extra.push('the script . runs'); return done([], writes); }
   const head = ws[0].t;
