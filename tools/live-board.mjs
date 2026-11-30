@@ -13,11 +13,12 @@
 //     only while the band has no buttons, so the band is hidden first (ctrl+x ctrl+a). Claude Code
 //     ignores that chord while the cleared band draws nothing, so the band stays hidden and L5 is
 //     not checked.
-//   memory (013, M1 and M2): the memory pane. setup keeps `.git/speckit-team/board-memory.json` with the history
+//   memory (013, M1 to M4): the memory pane and the resume row. setup keeps `.git/speckit-team/board-memory.json` with the history
 //     on and more done prompts than the pane's body fits; the tape types a prompt, opens
 //     `/speckit-board memory`, hides the band, gives the pane the keyboard (ctrl+x tab, as the pane variant does) and presses PageDown and Down. M1: the pane
-//     lists the typed prompt as an open row; M2: the scroll key moved the list. The resume row is drawn before
-//     the first prompt only and is not seen live (plan D6).
+//     lists the typed prompt as an open row; M2: the scroll key moved the list. The newest seeded prompt is open, so
+//     M3 reads the resume row before the typed prompt is sent (its open count, that prompt and the feature's next
+//     step, FR-008) and M4 reads its absence on the pane screens that still draw the band (FR-015, #545).
 // Needs vhs (with ttyd), git and claude on PATH; vhs runs pwsh on Windows. Exits 1 if a check fails.
 // Written against Claude Code 2.1.296 and vhs 0.11.0; CI's live-board job runs it with 2.1.293 on
 // Linux and macOS (.github/workflows/test.yml).
@@ -59,13 +60,21 @@ const SEEDED = 60;
 const MEMORY_ID = /│\s*[○✓–]\s+(p\d+)\b/g;
 const idsOf = (screen) => new Set([...screen.matchAll(MEMORY_ID)].map((m) => m[1]));
 
+// The resume row (013 FR-008): open count, newest open prompt, feature and its next step.
+const RESUME_ROW = /resume · (\d+) open · "([^"]*)" · (\S+) next (T\d+)/;
+const RESUMED = `seeded prompt ${SEEDED}`;
+
 // M1: after the typed prompt, a MEMORY pane lists it as an open row. M2: the last MEMORY pane shows a prompt id the first did not.
+// M3: up to the screen with the typed prompt in the box, the band draws the resume row of the seeded memory. M4: no pane
+// screen that still draws the band draws the row, since a prompt was sent (#545).
 function memoryVerdicts(all) {
   const typed = all.findIndex((s) => s.includes(`❯ ${TYPED}`));
   const panes = all.map((s, i) => [s, i]).filter(([s, i]) => typed >= 0 && i > typed && /│\s*MEMORY/.test(s));
   const open = new RegExp(`│\\s*○\\s+p\\d+\\b.*${TYPED}`);
   const first = panes[0]?.[0];
   const last = panes.at(-1)?.[0];
+  const rows = typed >= 0 ? all.slice(0, typed + 1).map((s) => RESUME_ROW.exec(s)).filter(Boolean) : [];
+  const banded = panes.filter(([s]) => s.includes('◆ 001-greet'));
   return [
     {
       id: 'M1', name: 'the memory pane lists the prompt typed in the session as an open row',
@@ -76,6 +85,16 @@ function memoryVerdicts(all) {
       id: 'M2', name: 'a scroll key moves the pane: its last screen shows a prompt the first did not',
       ok: panes.length > 1 && [...idsOf(last)].some((id) => !idsOf(first).has(id)),
       note: panes.length < 2 ? 'no pane after the scroll key' : '',
+    },
+    {
+      id: 'M3', name: 'before the first prompt the band draws the resume row: 1 open, the newest open prompt, the next step',
+      ok: rows.some(([, n, text, feature, step]) => n === '1' && text === RESUMED && feature === '001-greet' && step === 'T002'),
+      note: rows.length ? rows[0][0] : 'no resume row before the prompt',
+    },
+    {
+      id: 'M4', name: 'once a prompt is sent the resume row is gone: no pane screen with the band draws it',
+      ok: banded.length > 0 && banded.every(([s]) => !/resume · /.test(s)),
+      note: `${banded.length} pane screens with the band`,
     },
   ];
 }
@@ -137,9 +156,9 @@ function setup(work) {
   write('specs/001-greet/tasks.md', '# Tasks: greet\n\n## Phase 1: Setup\n\n- [X] T001 Create src/greet.js\n\n## Phase 2: User Story 1\n\n- [ ] T002 [US1] Test greet in test/greet.test.js\n- [ ] T003 [US1] Implement greet in src/greet.js\n');
   git('add', '-A');
   git('commit', '-qm', 'spec, plan and tasks');
-  // 013: the memory the pane reads, with the history on and every seeded prompt done, so only the typed one is open.
+  // 013: the memory the pane reads, with the history on and every seeded prompt done but the newest, which the resume row names (M3).
   const now = Date.now();
-  const prompts = Array.from({ length: SEEDED }, (_, i) => ({ id: `p${i + 1}`, at: now - (SEEDED - i + 1) * 60000, text: `seeded prompt ${i + 1}`, status: 'done' }));
+  const prompts = Array.from({ length: SEEDED }, (_, i) => ({ id: `p${i + 1}`, at: now - (SEEDED - i + 1) * 60000, text: `seeded prompt ${i + 1}`, status: i + 1 === SEEDED ? 'open' : 'done' }));
   fs.mkdirSync(path.join(repo, '.git', 'speckit-team'), { recursive: true });
   fs.writeFileSync(path.join(repo, '.git', 'speckit-team', 'board-memory.json'), JSON.stringify({ version: 1, history: true, next: SEEDED + 1, prompts, notes: [] }));
   execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--claude-dir', cfg], { stdio: 'ignore' });

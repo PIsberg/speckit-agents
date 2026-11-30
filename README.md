@@ -1859,10 +1859,11 @@ first wording of both lines wrapped at 140 columns and failed L4.
 for every pull request ([CI](#ci)). The record is below. **Not seen live:** the status line updating
 within the 4-second poll without a command.
 
-The memory pane was seen live by `node tools/live-board.mjs memory` (checks M1 and M2: a prompt typed in the
-session is an open row in the pane, and a scroll key moves a list too long for it; CI runs it on Linux and macOS).
-**Not seen live:** the resume row, which draws only before a session's first prompt, a state the tape cannot hold
-once it has typed one (plan D6); the mod's unit tests hold it.
+The memory pane and the resume row were seen live by `node tools/live-board.mjs memory` (checks M1 to M4: a prompt
+typed in the session is an open row in the pane, and a scroll key moves a list too long for it; before that prompt is
+sent the band draws the resume row with the seeded memory's open count, its newest open prompt and the feature's next
+step, and once it is sent the row is gone, [#545](https://github.com/PIsberg/speckit-agents/issues/545); CI runs it on
+Linux and macOS).
 
 The record: [Live results, The board](docs/live-results.md#the-board).
 

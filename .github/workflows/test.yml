@@ -154,7 +154,7 @@ jobs:
           npx --no-install tsc -p mods/speckit-board --noEmit
       - name: L3, L4 and L6, pressing the pane's [ clear ]
         run: node tools/live-board.mjs pane "$RUNNER_TEMP/live-pane"
-      - name: M1 and M2, the memory pane
+      - name: M1 to M4, the memory pane and the resume row
         run: node tools/live-board.mjs memory "$RUNNER_TEMP/live-memory"
       # The screens vhs wrote, to read a failed check off.
       - name: Keep the screens

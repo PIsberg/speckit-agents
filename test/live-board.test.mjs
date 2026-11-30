@@ -58,7 +58,7 @@ test('the pane variant leaves L5 unchecked, reported as such', () => {
   assert.match(l5.name, /not checked/);
 });
 
-// 013 T013 (constitution II, plan D6): the memory variant reads M1 and M2 off the screens of a tape that types a
+// 013 T013 (constitution II, plan D6): the memory variant reads M1 and M2 (M3 and M4, the resume row, #545) off the screens of a tape that types a
 // prompt, opens the memory pane, gives it the keyboard and presses a scroll key. Screens written by hand.
 const TYPED = 'remember the milk';
 const memRow = (n, status = 'done') => `│${status === 'open' ? '○' : '✓'} p${n} ${status === 'open' ? '3s' : `${n}m`} ago ${status === 'open' ? TYPED : `seeded prompt ${n}`}   ${status === 'open' ? '[ done ] [ drop ]' : '[ reopen ]'}`;
@@ -68,33 +68,45 @@ const memPane = (top) => [
   ...Array.from({ length: 8 }, (_, i) => memRow(top - i, top - i === 21 ? 'open' : 'done')),
   `│↓ ${top - 8} more`, '│[ close ]',
 ];
+// #545: the band and the resume row as Claude Code 2.1.332 drew them in this tape, with the newest seeded prompt open.
+const MEM_BAND = '◆ 001-greet ✓ spec ✓ plan ✓ tasks ◐ build │ ███░░░░░░░ 1/3 │ [ board ] [ clear ] [ hide ]';
+const RESUME = 'resume · 1 open · "seeded prompt 60" · 001-greet next T002 [US1] Test greet in test/greet.test.js · /speckit-board memory';
 const MEM_SCREENS = [
-  screen(`❯ ${TYPED}`, STATUS),
-  screen('❯ /speckit-board memory', ...memPane(21), STATUS),
-  screen(...memPane(21), STATUS),
+  screen(RESUME, MEM_BAND, '❯', STATUS),
+  screen(RESUME, MEM_BAND, `❯ ${TYPED}`, STATUS),
+  screen('❯ /speckit-board memory', ...memPane(21), MEM_BAND, STATUS),
+  screen(...memPane(21), MEM_BAND, STATUS),
   screen(...memPane(13), STATUS),
 ];
 
-test('the memory variant returns only M1 and M2 and passes them on screens that show each', () => {
+test('the memory variant returns only M1 to M4 and passes them on screens that show each', () => {
   const results = verdicts(join(MEM_SCREENS), { variant: 'memory' });
-  assert.deepEqual(results.map((r) => r.id), ['M1', 'M2']);
+  assert.deepEqual(results.map((r) => r.id), ['M1', 'M2', 'M3', 'M4']);
   assert.deepEqual(failed(results), []);
 });
 
 test('the memory variant: each check fails on the screens that break it', () => {
-  const same = MEM_SCREENS[2];
+  const same = MEM_SCREENS[3];
   const cases = [
     ['M1', 'no MEMORY title', MEM_SCREENS.map((s) => s.replaceAll('MEMORY', 'MEMOIR'))],
     ['M1', 'the typed prompt not an open row (shown done)', MEM_SCREENS.map((s) => s.replace(/○ p21/g, '✓ p21'))],
     ['M1', 'the typed prompt not listed', MEM_SCREENS.map((s) => s.split('\n').filter((l) => !l.includes(`${TYPED}   `)).join('\n'))],
     ['M1', 'no prompt typed in the session', MEM_SCREENS.map((s) => s.replace(`❯ ${TYPED}`, '❯ something else'))],
-    ['M2', 'the scroll key changed nothing', MEM_SCREENS.map((s, i) => (i === 3 ? same : s))],
-    ['M2', 'no pane after the scroll key', MEM_SCREENS.map((s, i) => (i === 3 ? screen(STATUS) : s))],
+    ['M2', 'the scroll key changed nothing', MEM_SCREENS.map((s, i) => (i === 4 ? same : s))],
+    ['M2', 'no pane after the scroll key', MEM_SCREENS.map((s, i) => (i === 4 ? screen(STATUS) : s))],
+    // #545: the resume row (FR-008) before the first prompt, and gone once a prompt is sent (FR-015).
+    ['M3', 'no resume row before the prompt', MEM_SCREENS.map((s) => s.replace(`${RESUME}\n`, ''))],
+    ['M3', 'the resume row only after the prompt', MEM_SCREENS.map((s, i) => (i < 2 ? s.replace(`${RESUME}\n`, '') : i === 2 ? `${RESUME}\n${s}` : s))],
+    ['M3', 'the wrong open count', MEM_SCREENS.map((s) => s.replace('1 open', '0 open'))],
+    ['M3', 'no newest open prompt', MEM_SCREENS.map((s) => s.replace(' · "seeded prompt 60"', ''))],
+    ['M3', "no feature's next step", MEM_SCREENS.map((s) => s.replace(' next T002 [US1] Test greet in test/greet.test.js', ''))],
+    ['M4', 'the resume row still drawn after the prompt', MEM_SCREENS.map((s, i) => (i === 3 ? `${RESUME}\n${s}` : s))],
+    ['M4', 'no pane screen with the band, so nothing to read it on', MEM_SCREENS.map((s, i) => (i >= 2 ? s.replace(MEM_BAND, '') : s))],
   ];
   for (const [id, what, screens] of cases) {
     assert.ok(failed(verdicts(join(screens), { variant: 'memory' })).includes(id), `${id} passed with ${what}`);
   }
-  assert.deepEqual(failed(verdicts(join(MEM_SCREENS.map((s, i) => (i === 3 ? same : s))), { variant: 'memory' })), ['M2']);
+  assert.deepEqual(failed(verdicts(join(MEM_SCREENS.map((s, i) => (i === 4 ? same : s))), { variant: 'memory' })), ['M2']);
 });
 
 // #408: on Windows the first probe showed no typed line, only vhs's 80-character screen rules, and the search read
