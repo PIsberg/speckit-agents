@@ -291,6 +291,22 @@ test('011 T038: on Codex, a role\'s shell command that names another folder to r
   assert.equal(fs.existsSync(path.join(s.repo, 'src', 'sneaked.js')), false, `the command ran: ${story(r)}`);
 });
 
+// #541: on Windows Codex runs a role's shell command in PowerShell (research.md R9) and its payload does not say so; the
+// edge marks it, and scope refuses a PowerShell write outside the lane before it runs. Windows only: elsewhere the
+// shell is POSIX, which the case above holds.
+test('#541: on Codex for Windows, a role\'s PowerShell write outside its lane is refused before it runs', { skip: noCodex || process.platform !== 'win32', timeout: 180_000 }, async () => {
+  const s = setup();
+  recordPass(s);
+  fs.mkdirSync(path.join(s.repo, 'src'), { recursive: true });
+  const r = await session(s, {
+    [MAIN]: [launch('test-writer', 'e2e writer'), waitFor(), say('Main done.')],
+    'e2e writer': [shell("Set-Content -Path src/sneaked.js -Value 'x'"), say('Refused.\nBLOCKED')],
+  });
+  assert.ok(r.requests['e2e writer'].length >= 2, story(r));
+  assert.match(shown(r.requests['e2e writer'][1]), /test-writer writes only test files and ticks tasks\.md; src\/sneaked\.js is production code/, story(r));
+  assert.equal(fs.existsSync(path.join(s.repo, 'src', 'sneaked.js')), false, `the command ran: ${story(r)}`);
+});
+
 // research.md R4, pinned (FR-018): what makes the first step's check necessary. Without trust Codex runs no hook
 // and says nothing, so the very patch the first case sees refused is written.
 test('011 T022 R4: without trust, Codex runs none of the team\'s hooks and gives no sign of it', { skip: noCodex, timeout: 180_000 }, async () => {

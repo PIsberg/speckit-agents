@@ -320,6 +320,153 @@ test('scope on Bash (#210): a write outside the lane is denied before it runs, w
   assert.ok(!fs.existsSync(path.join(dir, 'src', 'main', 'Other.java')), 'the hook only reads the command, it never runs it');
 });
 
+// #541: on Codex for Windows a role's shell command runs in PowerShell (011 research.md R9), and Codex's payload does
+// not name the shell. The host edge marks it (`tool_shell`), and scope reads such a command with PowerShell's own
+// words: its write cmdlets and their aliases, parameters by name, prefix or position, its redirections, and the
+// commands inside a script block, a group, a subexpression or a nested pwsh -Command.
+const psh = (dir, args, command, extra = {}) => bash(dir, args, command, { tool_shell: 'powershell', ...extra });
+test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outside the lane is denied before it runs', () => {
+  const { dir, write: w } = repo();
+  w('test/a.test.js', 'test("a");\n');
+  const impl = ['scope', 'no-tests'];
+  for (const command of [
+    "Set-Content test/a.test.js 'x'",
+    'Set-Content -Path test/a.test.js -Value x',
+    'set-content -pat test/a.test.js -va x',
+    'Set-Content -Path:test/a.test.js x -NoNewline',
+    "Add-Content -LiteralPath 'test/a.test.js' -Value 'x'",
+    'ac test/a.test.js x',
+    "'x' | Out-File test/a.test.js",
+    "'x' | Out-File -FilePath test\\a.test.js -Encoding utf8 -Append",
+    "'x' | Tee-Object -FilePath test/a.test.js",
+    'Clear-Content test/a.test.js',
+    'New-Item test/new.test.js -ItemType File',
+    'New-Item -Path test -Name new.test.js -ItemType File -Force',
+    'ni test/new.test.js',
+    'Remove-Item test/a.test.js -Force',
+    'del test\\a.test.js',
+    'Copy-Item src/main/App.java test/App.test.js',
+    'Copy-Item -Path src/main/App.java -Destination test',
+    'cp src/main/App.java test/App.test.js',
+    'Move-Item src/main/App.java test/App.test.js',
+    'Rename-Item test/a.test.js b.test.js',
+    'Invoke-WebRequest https://example.invalid/a -OutFile test/a.test.js',
+    'Microsoft.PowerShell.Management\\Set-Content test/a.test.js x',
+    'echo x > test/a.test.js',
+    'npm test *> test/a.test.js',
+    'npm test 2>> test/a.test.js',
+    'Set-Location test; Set-Content a.test.js x',
+    "cd test\n'x' > a.test.js",
+    'Get-ChildItem src | ForEach-Object { Copy-Item $_ test/x.test.js }',
+    'if (Test-Path test) { Remove-Item test/a.test.js }',
+    '$n = (Set-Content test/a.test.js x)',
+    'Write-Output "$(Set-Content test/a.test.js x)"',
+    'pwsh -NoProfile -Command "Set-Content test/a.test.js x"',
+    "powershell -c 'Remove-Item test/a.test.js'",
+    'Invoke-Expression "Set-Content test/a.test.js x"',
+    "Set-Content 'test/a.test.js' 'it''s'",
+    'Set-Content "test/a.test.js" "a`"b"',
+    'Set-Content ‘test/a.test.js’ x',
+    'npm test && Set-Content test/a.test.js x',
+    'git rm -q test/a.test.js',
+    'Set-Content .specify/feature.json x',
+    // A redirection needs no space before it (security review of #551).
+    'echo x>test/a.test.js',
+    'npm test>>test/a.test.js',
+    // Windows' own copy programs write into their destination.
+    'robocopy src test',
+    'xcopy src\\main\\App.java test\\',
+    // robocopy /MOV and /MOVE take the files out of the source too (the second security review of #551).
+    'robocopy test ../elsewhere /MOV',
+    // The third review: a quoted switch is still a switch to a native program, and a log switch names a file it writes.
+    'robocopy test ../elsewhere "/MOV"',
+    'robocopy src ../elsewhere /LOG:test/a.test.js',
+    'robocopy src ../elsewhere /UNILOG+:test/run.test.js',
+  ]) {
+    const out = psh(dir, impl, command, { agent_type: 'implementer' });
+    assert.ok(denied(out), `implementer: ${command}`);
+    assert.match(whyDenied(out), /^implementer may not (change tests: \S+ is part of the executable spec|write \.specify\/feature\.json)/, command);
+  }
+  for (const command of [
+    'npm test',
+    'npm test 2>&1 | Select-Object -Last 5',
+    'npm test > $null; npm test *> $null',
+    'npm test 2>&1 > ../outside-repo.log',
+    'Get-Content test/a.test.js',
+    'Select-String -Path test/a.test.js -Pattern x',
+    "Set-Content src/main/Other.java 'x'",
+    'New-Item -ItemType Directory -Force src/main/util; Set-Content src/main/util/Util.java x',
+    'git diff -- test/; git status',
+    "Write-Output 'Set-Content test/a.test.js x'",
+    '# Set-Content test/a.test.js x',
+    '<# Set-Content test/a.test.js x #> npm test',
+    "$env:CI = '1'; npm test",
+    'Set-Content $out x',
+    'Copy-Item test/a.test.js ../outside-copy.js',
+    'npm test | Tee-Object -Variable out',
+    'Get-ChildItem src | ForEach-Object { $_.Name }',
+    'Get-ChildItem src | ForEach-Object -Process { $_.Name } -End { "done" }',
+    'robocopy src ../elsewhere /E /R:1 /W:1 /NP /XF a.txt b.txt',
+    'xcopy src ../elsewhere /E /I /Y',
+    "Write-Output 'a::b'",
+  ]) {
+    assert.equal(psh(dir, impl, command, { agent_type: 'implementer' }), null, `implementer: ${command}`);
+  }
+  // What cannot be read with certainty is refused for every role with a lane, never let through.
+  for (const command of [
+    "[IO.File]::WriteAllText('src/main/Other.java', 'x')",
+    'Invoke-Expression $cmd',
+    'Set-Content -Bogus x src/main/Other.java',
+    'pwsh -EncodedCommand AAAA',
+    "Set-Content 'src/main/Other.java x",
+    // The security review of #551: a .NET call anywhere in the command, an object that writes, an alias made on the
+    // spot, and a write cmdlet that takes its path from the pipeline.
+    "Write-Output ([IO.File]::WriteAllText('test/a.test.js', 'x'))",
+    '$x=[IO.File]::WriteAllText("test/a.test.js", "x")',
+    "New-Object IO.StreamWriter 'test/a.test.js'",
+    'Add-Type -TypeDefinition $code',
+    'Set-Alias w Set-Content; w test/a.test.js x',
+    'Get-ChildItem test | Remove-Item',
+    'Get-Item test/a.test.js | Set-Content -Value x',
+    'Get-ChildItem src | Move-Item -Destination ../elsewhere',
+    // The second review: a method called on each item a pipeline feeds, and robocopy switches before its folders.
+    'Get-ChildItem test | ForEach-Object Delete',
+    'Get-ChildItem test | % -MemberName Delete',
+    'Get-ChildItem test | foreach Delete',
+    'Get-ChildItem src | % Name',
+    'robocopy /MIR src test',
+    'robocopy src test /JOB:x',
+    // The third review: a member name only the run can tell, -MemberName without a pipeline, a robocopy argument only the
+    // run can tell, and a switch not known to be harmless.
+    '$m = "Delete"; Get-ChildItem test | % $m',
+    'ForEach-Object -InputObject (Get-Item test/a.test.js) -MemberName Delete',
+    // The fourth review: the name as the command runs it.
+    'Get-ChildItem test | Microsoft.PowerShell.Core\\ForEach-Object Delete',
+    "Get-ChildItem test | & 'ForEach-Object' Delete",
+    'Get-ChildItem test | FOREACH-OBJECT -MemberName Delete',
+    // The fifth review: behind the call operator a keyword is a command, so foreach is the alias there too.
+    'Get-ChildItem test | & foreach Delete',
+    "Get-ChildItem test | & 'foreach' Delete",
+    'robocopy $from ../elsewhere',
+    'robocopy src ../elsewhere /XYZ',
+    'xcopy src ../elsewhere /M',
+  ]) {
+    assert.match(whyDenied(psh(dir, impl, command, { agent_type: 'implementer' })), /too involved to read/, `implementer: ${command}`);
+  }
+  // A read-only role is also denied a write only the run can tell.
+  const ro = ['scope', 'none'];
+  for (const command of ['Set-Content $out x', 'Set-Content src/x.js x', "Start-Process node -ArgumentList 'x.js'", '(Get-Item a.txt).Delete()',
+    'replace a.txt specs', 'esentutl /y a /d b', 'extrac32 /y a.cab b', 'makecab a b', 'wsl rm -rf x']) {
+    assert.ok(denied(psh(dir, ro, command, { agent_type: 'spec-gatekeeper' })), `spec-gatekeeper: ${command}`);
+  }
+  for (const command of ['Get-Content specs/001-demo/spec.md', 'npm test 2>&1 | Select-Object -Last 20', 'git log -1']) {
+    assert.equal(psh(dir, ro, command, { agent_type: 'spec-gatekeeper' }), null, `spec-gatekeeper: ${command}`);
+  }
+  // Without the mark the command is read as POSIX shell, as on Claude Code.
+  assert.equal(bash(dir, impl, 'Set-Content test/a.test.js x', { agent_type: 'implementer' }), null, 'no tool_shell: POSIX, where Set-Content is no writer');
+  assert.ok(!fs.existsSync(path.join(dir, 'src', 'main', 'Other.java')), 'the hook only reads the command, it never runs it');
+});
+
 // #209: spec-auditor, spec-gatekeeper and security-reviewer have no Write or Edit, but Bash could still
 // change the repo, and no lane check runs at their Stop.
 // #378: commands that name the file they write, or that say they write, passed scope none: a gatekeeper running the

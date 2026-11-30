@@ -389,6 +389,29 @@ test('011 T012 FR-006: fromHost turns Codex\'s recorded payloads into the shape 
   }
 });
 
+// #541: Codex's payload does not name the shell, and on Windows it runs a role's command in PowerShell (research.md
+// R9): the edge marks a shell command there, and only there, so scope reads it with PowerShell's words.
+test('#541: fromHost marks a Codex shell command as PowerShell\'s on Windows and leaves it unmarked elsewhere and on Claude Code', async () => {
+  const { fromHost } = await hosts();
+  const dir = '/work/repo';
+  const shell = fixture('PreToolUse-Bash-sub', dir, { tool_input: { command: 'Set-Content src/a.js x' } });
+  assert.equal(fromHost('codex', shell, 'win32').tool_shell, 'powershell');
+  assert.equal(fromHost('codex', shell, 'win32').tool_input.command, 'Set-Content src/a.js x', 'the command is passed as it is');
+  for (const platform of ['linux', 'darwin']) assert.equal(fromHost('codex', shell, platform).tool_shell, undefined, platform);
+  assert.equal(fromHost('claude', shell, 'win32').tool_shell, undefined, 'Claude Code\'s Bash tool is bash on every OS');
+  assert.equal(fromHost('codex', fixture('PreToolUse-Bash-sub', dir), 'win32').tool_name, 'Edit', 'a patch through the shell is still read as a patch');
+  // Through the hook on Windows: the edge's mark reaches scope, which refuses a PowerShell write outside the lane.
+  if (process.platform === 'win32') {
+    const hook = teamCopy();
+    const { dir: d, write } = repo();
+    write('test/a.test.js', 'x');
+    recordPass(d);
+    const who = { agent_type: 'implementer', agent_id: 'implementer-1', session_id: 's1', permission_mode: 'default' };
+    const out = json(raw(d, ROLE, payload(d, { ...who, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'Set-Content test/a.test.js x' } }), hook));
+    assert.match(deniedBy(out) ?? '', /implementer may not change tests: test\/a\.test\.js/);
+  }
+});
+
 test('011 T012 FR-008: patchPaths reads every file a patch adds, updates, deletes or moves, and null for what is no patch', async () => {
   const { patchPaths } = await hosts();
   assert.deepEqual(patchPaths(PATCH('*** Add File: src/a.js', '+x', '*** Update File: test/b.test.js', '*** Move to: test/c.test.js', '@@', '-y', '+z', '*** Delete File: docs/old.md')),
