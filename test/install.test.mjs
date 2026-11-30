@@ -460,7 +460,9 @@ test('#531: installed spec-auditor preloads no skill and starts with phase analy
   const auditor = installedAgent('spec-auditor');
   assert.doesNotMatch(auditor, /skills: - speckit-analyze/, 'no preload: the command prints the skill');
   const work = flat(auditor.slice(auditor.indexOf('## Process'), auditor.indexOf('## Verdict')));
-  assert.match(work, /Your first call is `node "[^"]+" phase analyze`, alone: follow what it prints on the active feature, read-only\./);
+  // #536: the reads go beside the command, so the first response is not the command alone.
+  assert.match(work, /Your first response is `node "[^"]+" phase analyze` and, beside it, one read each of the constitution and of `spec\.md`, `plan\.md` and `tasks\.md` in the feature directory your launch names: follow what the command prints on the active feature, read-only\./);
+  assert.doesNotMatch(work, /phase analyze`, alone/);
   assert.match(work, /run no prerequisite script and read no `\.specify\/extensions\.yml`/, 'neither setup call is left to the model');
   assert.match(work, /list a mandatory one as one line, not run/, 'a mandatory hook is reported, not dropped');
   assert.match(work, /specify init --here --integration claude/, 'what a missing skill means');
