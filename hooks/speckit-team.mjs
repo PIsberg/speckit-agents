@@ -1973,7 +1973,8 @@ function scopeCheck(sargs) {
     ruleArgs = ROLE_LANES[rec.role];
     actor = rec.role;
   }
-  if (viaBash) scopeBash = { command: file, actor, ruleArgs };
+  // #541: a command the host edge marked as PowerShell's is read with PowerShell's words.
+  if (viaBash) scopeBash = { command: file, actor, ruleArgs, shell: input.tool_shell };
   else {
     const files = [...(file ? [file] : []), ...more];
     for (const f of files) {
@@ -3980,6 +3981,11 @@ function toolWrites(prog, a) {
   return out.targets.length || out.unknown ? out : null;
 }
 function bashWrites(command) {
+  const assigned = {};
+  return writesOf([...shellCommands(command, null, assigned, 0, {}, true)], command, assigned);
+}
+// What the simple commands of a shell command write, in bashWrites' shape; psWrites (#541) gives it PowerShell's.
+function writesOf(cmds, command, assigned) {
   const found = { targets: [], unknown: [], tree: [] };
   let dir = cwd;
   const shown = (w) => w.replaceAll(DYN, '$(...)');
@@ -3991,8 +3997,6 @@ function bashWrites(command) {
   };
   const isDir = (w) => dir !== null && !w.includes(DYN) && (() => { try { return fs.statSync(path.resolve(dir, w)).isDirectory(); } catch { return false; } })();
   const exists = (w, base) => base !== null && !w.includes(DYN) && fs.existsSync(path.resolve(base, w));
-  const assigned = {};
-  const cmds = [...shellCommands(command, null, assigned, 0, {}, true)];
   for (const cmd of cmds) {
     for (const t of cmd.writes ?? []) at(t);
     const words = unprefixed(cmd);
@@ -4121,13 +4125,319 @@ function bashWrites(command) {
   return found;
 }
 
+// #541: a role's shell command under PowerShell (Codex on Windows, 011 research.md R9), read into the simple commands
+// writesOf judges: each write cmdlet and its aliases become the POSIX command or the redirection that writes the same
+// paths, other programs (git, npm, node) keep their words, and the commands inside a script block, a group, a
+// subexpression, Invoke-Expression of a literal or a nested pwsh -Command are read as well. A \ is a path separator on
+// Windows and never an escape in PowerShell, so it is read as /. What this cannot read with certainty throws, and the
+// caller denies the command for every role with a lane: a .NET call, splatting, an unknown or ambiguous parameter of a
+// write cmdlet, Invoke-Expression of a value, an encoded command, an unclosed quote. A write only the run can tell (a
+// variable target, Start-Process, a method call on a value) goes to `extra`, as bashWrites' unknown.
+const PS_DASH = '-\u{2013}\u{2014}\u{2015}';
+const PS_SQ = "'\u{2018}\u{2019}\u{201a}\u{201b}";
+const PS_DQ = '"\u{201c}\u{201d}\u{201e}';
+// One character of a quote set: never the empty string, which String.includes finds in any string.
+const psIn = (set, ch) => typeof ch === 'string' && ch.length === 1 && set.includes(ch);
+const PS_ALIASES = { sc: 'set-content', ac: 'add-content', clc: 'clear-content', ni: 'new-item', md: 'mkdir', ri: 'remove-item', rm: 'remove-item',
+  del: 'remove-item', erase: 'remove-item', rd: 'remove-item', rmdir: 'remove-item', cpi: 'copy-item', cp: 'copy-item', copy: 'copy-item',
+  mi: 'move-item', mv: 'move-item', move: 'move-item', rni: 'rename-item', ren: 'rename-item', tee: 'tee-object', iwr: 'invoke-webrequest',
+  irm: 'invoke-restmethod', sl: 'set-location', cd: 'set-location', chdir: 'set-location', pushd: 'push-location', popd: 'pop-location',
+  iex: 'invoke-expression', saps: 'start-process', start: 'start-process', sort: 'sort-object', si: 'set-item', sp: 'set-itemproperty',
+  epcsv: 'export-csv', icm: 'invoke-command', ii: 'invoke-item', sajb: 'start-job' };
+const PS_COMMON_VALUED = ['erroraction', 'warningaction', 'informationaction', 'errorvariable', 'warningvariable', 'informationvariable',
+  'outvariable', 'outbuffer', 'pipelinevariable', 'progressaction'];
+const PS_COMMON_SWITCHES = ['verbose', 'debug', 'whatif', 'confirm'];
+const PS_COMMON_ALIASES = { ea: 'erroraction', wa: 'warningaction', infa: 'informationaction', ev: 'errorvariable', wv: 'warningvariable',
+  iv: 'informationvariable', ov: 'outvariable', ob: 'outbuffer', pv: 'pipelinevariable', proga: 'progressaction', vb: 'verbose', db: 'debug',
+  wi: 'whatif', cf: 'confirm' };
+const PS_LITERAL = { pspath: 'literalpath', lp: 'literalpath' };
+const PS_ITEM = ['path', 'literalpath', 'filter', 'include', 'exclude', 'credential'];
+const psContent = { pos: ['path', 'value'], valued: [...PS_ITEM, 'value', 'encoding', 'stream'], switches: ['force', 'nonewline', 'passthru', 'asbytestream'], aliases: PS_LITERAL, kind: 'write' };
+const psNew = { pos: ['path'], valued: ['path', 'name', 'itemtype', 'value', 'credential'], switches: ['force'], aliases: { type: 'itemtype', target: 'value' }, kind: 'new' };
+const psCopy = { pos: ['path', 'destination'], valued: [...PS_ITEM, 'destination', 'fromsession', 'tosession'], switches: ['container', 'force', 'recurse', 'passthru'], aliases: PS_LITERAL };
+const psFile = { pos: ['filepath'], valued: ['filepath', 'literalpath', 'inputobject', 'encoding'], switches: ['append'], aliases: { path: 'filepath', ...PS_LITERAL }, kind: 'write' };
+// The cmdlets that write a path their parameters name, with the parameters they take: a parameter is matched by its
+// name, an alias, or a prefix of one name only, as PowerShell binds it.
+const PS_WRITERS = {
+  'set-content': psContent, 'add-content': psContent,
+  'clear-content': { ...psContent, pos: ['path'], valued: [...PS_ITEM, 'stream'], switches: ['force'] },
+  'out-file': { ...psFile, pos: ['filepath', 'encoding'], valued: [...psFile.valued, 'width'], switches: ['append', 'force', 'noclobber', 'nonewline'] },
+  'tee-object': { ...psFile, valued: [...psFile.valued, 'variable'] },
+  'new-item': psNew, mkdir: { ...psNew, kind: 'new' },
+  'remove-item': { pos: ['path'], valued: [...PS_ITEM, 'stream'], switches: ['force', 'recurse'], aliases: PS_LITERAL, kind: 'write' },
+  'copy-item': { ...psCopy, kind: 'cp' },
+  'move-item': { ...psCopy, kind: 'mv' },
+  'rename-item': { pos: ['path', 'newname'], valued: ['path', 'literalpath', 'newname', 'credential'], switches: ['force', 'passthru'], aliases: PS_LITERAL, kind: 'rename' },
+  'set-location': { pos: ['path'], valued: ['path', 'literalpath', 'stackname'], switches: ['passthru'], aliases: PS_LITERAL, kind: 'cd' },
+  'push-location': { pos: ['path'], valued: ['path', 'literalpath', 'stackname'], switches: ['passthru'], aliases: PS_LITERAL, kind: 'cd' },
+};
+// Cmdlets that write somewhere their parameters do not plainly name, or run what does: a write only the run can tell.
+const PS_UNSEEN = new Set(['start-process', 'start-job', 'start-threadjob', 'invoke-command', 'invoke-item', 'export-csv', 'export-clixml',
+  'set-item', 'set-itemproperty', 'new-itemproperty', 'remove-itemproperty', 'expand-archive', 'compress-archive', 'set-acl',
+  'start-bitstransfer', 'new-psdrive', 'out-printer', 'set-variable']);
+const PS_KEYWORDS = new Set(['if', 'elseif', 'else', 'while', 'for', 'foreach', 'switch', 'do', 'until', 'try', 'catch', 'finally', 'trap',
+  'return', 'exit', 'throw', 'break', 'continue', 'function', 'filter', 'param', 'begin', 'process', 'end', 'data', 'in', 'class', 'enum']);
+const psBalanced = (src, i, open, close) => {
+  // From src[i] === open: the text inside and the index after the matching close, skipping quoted text.
+  let depth = 0;
+  for (let j = i; j < src.length; j++) {
+    const c = src[j];
+    if (c === '\u{60}') { j++; continue; }
+    if (psIn(PS_SQ, c)) { j = psSingle(src, j)[1] - 1; continue; }
+    if (psIn(PS_DQ, c)) { j = psDoubleEnd(src, j) - 1; continue; }
+    if (c === '#' && (j === 0 || /[\s;|&({]/.test(src[j - 1]))) { const e = src.indexOf('\n', j); j = e < 0 ? src.length : e; continue; }
+    if (c === open) depth++;
+    else if (c === close && --depth === 0) return [src.slice(i + 1, j), j + 1];
+  }
+  throw new Error(`an unclosed ${open}`);
+};
+// A single-quoted string from src[i]: its text ('' is one ') and the index after it.
+function psSingle(src, i) {
+  let text = '';
+  for (let j = i + 1; j < src.length; j++) {
+    if (psIn(PS_SQ, src[j])) { if (psIn(PS_SQ, src[j + 1])) { text += "'"; j++; continue; } return [text, j + 1]; }
+    text += src[j];
+  }
+  throw new Error('an unclosed quote');
+}
+function psDoubleEnd(src, i) {
+  for (let j = i + 1; j < src.length; j++) {
+    if (src[j] === '\u{60}') { j++; continue; }
+    if (src[j] === '$' && src[j + 1] === '(') { j = psBalanced(src, j + 1, '(', ')')[1] - 1; continue; }
+    if (psIn(PS_DQ, src[j])) { if (psIn(PS_DQ, src[j + 1])) { j++; continue; } return j + 1; }
+  }
+  throw new Error('an unclosed quote');
+}
+const PS_ESCAPES = { n: '\n', t: '\t', r: '\r', 0: '\0', a: '\x07', b: '\b', e: '\x1b', f: '\f', v: '\v' };
+function psCommands(src, depth = 0, extra = []) {
+  if (depth > 8) throw new Error('nested more than 8 levels deep');
+  const cmds = [];
+  let words = []; let word = null; let writes = []; let redirect = false; let call = null;
+  const add = (s, kind) => { if (word === null) word = { t: '', quoted: false, variable: false, parts: 0 }; word.t += s; word.parts++; if (kind === 'q') word.quoted = true; if (kind === 'v') word.variable = true; };
+  const push = () => {
+    if (word === null) return;
+    const w = word; word = null;
+    if (redirect) { redirect = false; if (!(w.variable && /^\$null$/i.test(w.raw ?? ''))) writes.push(w.t); return; }
+    words.push(w);
+  };
+  const sub = (inner) => { cmds.push(...psCommands(inner, depth + 1, extra)); };
+  const end = () => {
+    push();
+    if (redirect) throw new Error('a redirection with no target');
+    const ws = words; const wr = writes; const op = call;
+    words = []; writes = []; call = null;
+    if (ws.length || wr.length) cmds.push(...psStatement(ws, wr, op, depth, extra));
+  };
+  // $... at src[i] outside single quotes: adds its value (DYN, or $null as written) and returns the index after it.
+  const dollar = (i) => {
+    const c = src[i + 1];
+    if (c === '(') { const [inner, after] = psBalanced(src, i + 1, '(', ')'); sub(inner); add(DYN, 'v'); return after; }
+    if (c === '{') { const [, after] = psBalanced(src, i + 1, '{', '}'); add(DYN, 'v'); return after; }
+    const m = /^(?:[A-Za-z]+:)?[\w?]+/.exec(src.slice(i + 1)) ?? /^[$^?_]/.exec(src.slice(i + 1));
+    if (!m) { add('$'); return i + 1; }
+    const raw = src.slice(i, i + 1 + m[0].length);
+    add(DYN, 'v'); if (word.parts === 1) word.raw = raw;
+    return i + 1 + m[0].length;
+  };
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '\u{60}') { if (src[i + 1] === '\n') i += 2; else if (src.startsWith('\r\n', i + 1)) i += 3; else { add(src[i + 1] ?? ''); i += 2; } continue; }
+    if (word === null && c === '<' && src[i + 1] === '#') { const e = src.indexOf('#>', i + 2); if (e < 0) throw new Error('an unclosed comment'); i = e + 2; continue; }
+    if (word === null && c === '#') { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e; continue; }
+    if (c === '\n' || c === ';') { end(); i++; continue; }
+    if (c === ' ' || c === '\t' || c === '\r') { push(); i++; continue; }
+    if (c === '|') { end(); i += src[i + 1] === '|' ? 2 : 1; continue; }
+    if (c === '&') {
+      if (src[i + 1] === '&') { end(); i += 2; continue; }
+      push();
+      if (!words.length && call === null) { call = '&'; i++; continue; }
+      end(); i++; continue;
+    }
+    if (word === null && (c === '>' || (/[*1-6]/.test(c) && src[i + 1] === '>'))) {
+      push();
+      let j = c === '>' ? i + 1 : i + 2;
+      if (src[j] === '>') j++;
+      if (src[j] === '&' && /[1-6]/.test(src[j + 1] ?? '')) { i = j + 2; continue; }
+      redirect = true; i = j; continue;
+    }
+    if (c === '<') throw new Error('a < (PowerShell has no input redirection)');
+    if (c === ',') { push(); words.push({ t: ',', comma: true }); i++; continue; }
+    if (c === '(' || c === '{') {
+      const [inner, after] = psBalanced(src, i, c, c === '(' ? ')' : '}');
+      sub(inner); add(DYN, 'v');
+      i = after; continue;
+    }
+    if (c === ')' || c === '}') throw new Error(`an unmatched ${c}`);
+    if (c === '[' && word === null && /^\[[\w.\u{60}, [\]]*\](::|\s*[$(]|$)/u.test(src.slice(i, i + 200).split('\n')[0])) throw new Error('a .NET type or call');
+    if (c === '@' && word === null) {
+      const n = src[i + 1];
+      if (n === '(' || n === '{') { const [inner, after] = psBalanced(src, i + 1, n, n === '(' ? ')' : '}'); sub(inner); add(DYN, 'v'); i = after; continue; }
+      if (psIn(PS_SQ, n) || psIn(PS_DQ, n)) {
+        const close = `\n${psIn(PS_SQ, n) ? "'" : '"'}@`;
+        const e = src.indexOf(close, i + 2);
+        if (e < 0) throw new Error('an unclosed here-string');
+        const body = src.slice(src.indexOf('\n', i) + 1, e);
+        if (psIn(PS_DQ, n) && body.includes('$')) { if (/\$\(/.test(body)) throw new Error('a subexpression in a here-string'); add(DYN, 'q'); } else add(body, 'q');
+        i = e + close.length; continue;
+      }
+      if (/[A-Za-z_]/.test(n ?? '')) throw new Error('splatting');
+    }
+    if (c === '$') { i = dollar(i); continue; }
+    if (psIn(PS_SQ, c)) { const [text, after] = psSingle(src, i); add(text, 'q'); i = after; continue; }
+    if (psIn(PS_DQ, c)) {
+      const e = psDoubleEnd(src, i);
+      add('', 'q');
+      for (let j = i + 1; j < e - 1; j++) {
+        const d = src[j];
+        if (d === '\u{60}') { const n = src[j + 1] ?? ''; add(PS_ESCAPES[n] ?? n); j++; continue; }
+        if (psIn(PS_DQ, d) && psIn(PS_DQ, src[j + 1])) { add('"'); j++; continue; }
+        if (d === '$' && /[A-Za-z_{(?^$:]/.test(src[j + 1] ?? '')) {
+          if (src[j + 1] === '(') { const [inner, after] = psBalanced(src, j + 1, '(', ')'); sub(inner); add(DYN); j = after - 1; continue; }
+          if (src[j + 1] === '{') { const [, after] = psBalanced(src, j + 1, '{', '}'); add(DYN); j = after - 1; continue; }
+          const m = /^(?:[A-Za-z]+:)?[\w?]+|^[$^?_]/.exec(src.slice(j + 1));
+          add(DYN); j += m ? m[0].length : 0; continue;
+        }
+        add(d);
+      }
+      i = e; continue;
+    }
+    // A method call on a value: (Get-Item a).Delete(), $f.MoveTo(...).
+    if (c === '.' && word !== null && word.t.endsWith(DYN) && /^\.\w+\(/.test(src.slice(i))) {
+      extra.push(`what the method call ${/^\.(\w+)/.exec(src.slice(i))[1]}() changes`);
+      const open = src.indexOf('(', i);
+      const [inner, after] = psBalanced(src, open, '(', ')'); sub(inner); i = after; continue;
+    }
+    add(c); i++;
+  }
+  end();
+  return cmds;
+}
+// The words a parameter of a write cmdlet binds: { name: [values] }. Throws on what PowerShell would not bind as written.
+function psBind(name, spec, ws) {
+  const all = [...spec.valued, ...spec.switches, ...PS_COMMON_VALUED, ...PS_COMMON_SWITCHES];
+  const aliases = { ...PS_COMMON_ALIASES, ...(spec.aliases ?? {}) };
+  const resolve = (typed) => {
+    const t = typed.toLowerCase();
+    if (aliases[t]) return aliases[t];
+    if (all.includes(t)) return t;
+    const hits = all.filter((p) => p.startsWith(t));
+    if (hits.length !== 1) throw new Error(`the parameter -${typed} of ${name}`);
+    return hits[0];
+  };
+  const bound = {}; let next = 0;
+  const take = (k) => {
+    const vals = [];
+    let j = k;
+    if (ws[j] === undefined || ws[j].comma) throw new Error(`a parameter of ${name} with no value`);
+    vals.push(ws[j].t);
+    while (ws[j + 1]?.comma && ws[j + 2] && !ws[j + 2].comma) { vals.push(ws[j + 2].t); j += 2; }
+    return [vals, j];
+  };
+  for (let k = 0; k < ws.length; k++) {
+    const w = ws[k];
+    if (w.comma) throw new Error(`a list where ${name} takes none`);
+    if (!w.quoted && w.t.length > 1 && PS_DASH.includes(w.t[0]) && !w.t.startsWith(DYN, 1) && /^[A-Za-z]/.test(w.t[1])) {
+      const colon = w.t.indexOf(':');
+      const p = resolve(colon < 0 ? w.t.slice(1) : w.t.slice(1, colon));
+      if (spec.switches.includes(p) || PS_COMMON_SWITCHES.includes(p)) continue;
+      if (colon >= 0 && colon < w.t.length - 1) { (bound[p] ??= []).push(w.t.slice(colon + 1)); continue; }
+      const [vals, j] = take(k + 1); (bound[p] ??= []).push(...vals); k = j; continue;
+    }
+    while (next < spec.pos.length && bound[spec.pos[next]]) next++;
+    if (next >= spec.pos.length) throw new Error(`more positional values than ${name} takes`);
+    const [vals, j] = take(k); (bound[spec.pos[next++]] ??= []).push(...vals); k = j;
+  }
+  return bound;
+}
+const psPath = (w) => w.replaceAll('\\', '/');
+// One statement's words as the simple commands writesOf reads.
+function psStatement(ws, writes, call, depth, extra) {
+  const out = [];
+  const done = (words, w = []) => { const cmd = words.map(psPath); if (w.length) cmd.writes = w.map(psPath); out.push(cmd); return out; };
+  // An assignment: what is after = is the statement (its groups were read already).
+  if (ws[0]?.variable && ws[0].parts === 1 && ws[1] && /^[-+*/%?]?=$/.test(ws[1].t)) ws = ws.slice(2);
+  else if (ws[0]?.variable && ws[0].t.startsWith(DYN) && /^[-+*/%?]?=/.test(ws[0].t.slice(1))) ws = ws.slice(1);
+  while (ws.length && !ws[0].quoted && PS_KEYWORDS.has(ws[0].t.toLowerCase())) ws = ws.slice(1);
+  if (!ws.length) return done([], writes);
+  if (ws[0].t === '.' && !ws[0].quoted && call === null) { extra.push('the script . runs'); return done([], writes); }
+  const head = ws[0].t;
+  if (head.includes(DYN)) {
+    if (call !== null) extra.push('a command only the run can name');
+    return done(ws.map((w) => w.t), writes);
+  }
+  const prog = program(psPath(head));
+  const name = PS_ALIASES[prog] ?? prog;
+  const rest = ws.slice(1);
+  const spec = PS_WRITERS[name];
+  if (spec) {
+    const b = psBind(name, spec, rest);
+    const paths = [...(b.path ?? []), ...(b.literalpath ?? []), ...(b.filepath ?? [])];
+    if (spec.kind === 'write') return done([], [...writes, ...paths]);
+    if (spec.kind === 'new') {
+      const at = paths.length ? paths : ['.'];
+      const made = b.name ? at.flatMap((p) => b.name.map((n) => path.posix.join(psPath(p), psPath(n)))) : at;
+      return done([], [...writes, ...made]);
+    }
+    if (spec.kind === 'rename') return done([], [...writes, ...paths, ...paths.flatMap((p) => (b.newname ?? []).map((n) => path.posix.join(path.posix.dirname(psPath(p)), psPath(n))))]);
+    if (spec.kind === 'cd') return done(['cd', ...paths.slice(0, 1)], writes);
+    const safe = (w) => (w.startsWith('-') ? `./${w}` : w);
+    return done([spec.kind, '--', ...paths.map(safe), safe((b.destination ?? ['.'])[0])], writes);
+  }
+  if (name === 'pop-location') return done(['popd'], writes);
+  if (name === 'invoke-webrequest' || name === 'invoke-restmethod') {
+    const outs = rest.flatMap((w, k) => {
+      const m = /^[-\u{2013}\u{2014}\u{2015}](outf(?:i(?:le?)?)?)(?::(.+))?$/iu.exec(w.quoted ? '' : w.t);
+      if (!m) return [];
+      return m[2] !== undefined ? [m[2]] : rest[k + 1] ? [rest[k + 1].t] : [];
+    });
+    return done([], [...writes, ...outs]);
+  }
+  if (name === 'invoke-expression') {
+    const arg = rest.filter((w) => !(!w.quoted && /^-command$/i.test(w.t)));
+    if (arg.length !== 1 || arg[0].t.includes(DYN)) throw new Error('Invoke-Expression of a value only the run can tell');
+    out.push(...psCommands(arg[0].t, depth + 1, extra));
+    return done([], writes);
+  }
+  if (PS_UNSEEN.has(name)) { extra.push(`what ${name} writes`); return done([], writes); }
+  if (prog === 'pwsh' || prog === 'powershell') {
+    for (let k = 0; k < rest.length; k++) {
+      const w = rest[k].quoted ? '' : rest[k].t.toLowerCase();
+      if (/^[-/]e(c|n|nc|nco|ncod|ncode|ncoded|ncodedc|ncodedco|ncodedcom|ncodedcomm|ncodedcomma|ncodedcomman|ncodedcommand)?$/.test(w)) throw new Error('an encoded command');
+      if (/^[-/](c|co|com|comm|comma|comman|command)$/.test(w)) {
+        const text = rest.slice(k + 1).map((x) => x.t).join(' ');
+        if (text.includes(DYN)) throw new Error('a nested command only the run can tell');
+        out.push(...psCommands(text, depth + 1, extra));
+        return done([], writes);
+      }
+      if (/^[-/](wd|workingdirectory)$/.test(w)) throw new Error('a nested shell in another folder');
+      if (/^[-/]/.test(w) && !/^[-/](f|file)$/.test(w)) { if (/^[-/](ex|executionpolicy|of|outputformat|if|inputformat|w|windowstyle|config|configurationname|settingsfile|custompipename)$/.test(w)) k++; continue; }
+      extra.push(`what ${prog} runs`);
+      return done([], writes);
+    }
+    return done([], writes);
+  }
+  if (prog === 'cmd') { extra.push('what cmd runs'); return done([], writes); }
+  if (SHELLS.has(prog)) {
+    const k = rest.findIndex((w) => /^-[a-z]*c[a-z]*$/i.test(w.t));
+    if (k >= 0 && rest[k + 1]) { out.push(...shellCommands(rest[k + 1].t, null, {}, depth + 1, {}, true)); return done([], writes); }
+  }
+  return done(ws.filter((w) => !w.comma).map((w) => w.t), writes);
+}
+function psWrites(command) {
+  const extra = [];
+  const found = writesOf(psCommands(command, 0, extra), command, {});
+  found.unknown.push(...extra);
+  return found;
+}
+
 // scope on a Bash call (#209, #210): every target the command writes is judged as a Write to it would be.
 // A read-only role is also denied a target only the run can tell and a git command that changes the
 // tree; a writing role is not, since its lane check at Stop still sees what the command did.
 if (scopeBash) {
-  const { command, actor, ruleArgs } = scopeBash;
+  const { command, actor, ruleArgs, shell } = scopeBash;
   let found;
-  try { found = bashWrites(command); } catch (e) {
+  try { found = shell === 'powershell' ? psWrites(command) : bashWrites(command); } catch (e) {
     deny(`${actor} may not run this command: it is too involved to read (${e.message}), so what it writes cannot be checked against its lane. Write it more simply.`);
   }
   // A file git ignores (a test log, a coverage report) is no change the lane check would see either.

@@ -89,7 +89,7 @@ const asPatch = (raw, text, what, dir) => {
 // The agent tools by the exact names Codex sends: bare, or with the namespace of its multi-agent tools in front.
 const AGENT_TOOL_NAMES = ['spawn_agent', 'wait_agent', 'wait', 'send_input', 'send_message', 'close_agent', 'resume_agent', 'list_agents', 'interrupt_agent'];
 export const isAgentTool = (name, only = AGENT_TOOL_NAMES) => typeof name === 'string' && only.includes(name.startsWith('multi_agent_v1') ? name.slice('multi_agent_v1'.length) : name);
-function fromCodex(raw) {
+function fromCodex(raw, platform) {
   const event = raw.hook_event_name;
   const name = raw.tool_name;
   const ti = raw.tool_input;
@@ -114,6 +114,10 @@ function fromCodex(raw) {
       // A patch's paths were resolved against the folder above. A shell command's cannot be: its relative paths are
       // the shell's to resolve, so it is read only when it runs from the session's folder.
       if (folder.dir) return { ...raw, host_unreadable: 'a shell command run from another folder than the session\'s (run it from the repository\'s folder)' };
+      // #541: on Windows Codex runs a role's command as `pwsh.exe -Command '<command>'` (research.md R9), and its payload
+      // does not name the shell (test/fixtures/hosts/codex/PreToolUse-Bash-sub.json), so the edge says so and scope
+      // reads the command with PowerShell's words.
+      if (platform === 'win32') return { ...raw, tool_shell: 'powershell' };
     }
   }
   // write_stdin continues a command the shell tool started. A poll (no text) belongs to that tool, for a role's tools
@@ -136,8 +140,8 @@ function fromCodex(raw) {
 }
 
 // A host's payload in Claude Code's shape. Antigravity's translation lands with its pull request (011 T030).
-export function fromHost(host, raw) {
-  return host === 'codex' && isObject(raw) ? fromCodex(raw) : raw;
+export function fromHost(host, raw, platform = process.platform) {
+  return host === 'codex' && isObject(raw) ? fromCodex(raw, platform) : raw;
 }
 
 const joined = (...parts) => parts.filter((p) => typeof p === 'string' && p).join('\n');
@@ -181,7 +185,7 @@ const held = (evidence) => ({ status: 'held', evidence });
 // `role` on a Codex payload; the others are the cases that exercise that one row.
 const CODEX_ROLES = 'test/hosts.test.mjs: 011 T026 FR-011: on Codex each role\'s own commands decide as they do on Claude Code, for a patch, a shell write and a stop';
 const CODEX_CLI = 'test/hosts.test.mjs: 011 T026: the hook\'s shell commands print the same with the host named';
-const CODEX_SHELL = { status: 'weaker', reason: "held for a patch and at the role's stop; before a shell command runs, the check cannot read a PowerShell write (Codex on Windows) or text typed into a running command, for which Codex sends no hook" };
+const CODEX_SHELL = { status: 'weaker', reason: "held for a patch, for a shell write before it runs (PowerShell's on Windows too, #541) and at the role's stop; text typed into a running command is not read before it takes effect, for which Codex sends no hook" };
 const CODEX_NO_SKILL_HOOKS = { status: 'not held', reason: "--team skill-agents and --team hybrid are not available on Codex: their rules are declared in a skill's hooks, which Codex does not have, so the hook stops a request typed with either" };
 const C = { status: 'not held', reason: 'not built yet: pull request C of feature 011' };
 export const GUARDRAILS = [
