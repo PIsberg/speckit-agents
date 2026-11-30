@@ -3089,28 +3089,34 @@ function assignedSlice(type, launch) {
 // #268: every agent declares omitClaudeMd: true, so none gets Claude Code's CLAUDE.md files, the user's ~/.claude/CLAUDE.md
 // among them (about 8% of a full run's input, #256). The agents that write get the project's instructions here instead,
 // as Claude Code loads them for the main session at start: CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md at the
-// repository root, each followed by the files it @imports (relative to it, or ~/, five deep, none inside a code block or
-// span, each once), then the rules in .claude/rules/ that name no paths, whole, and one line naming each rule that does,
+// repository root, each followed by the files it @imports (five deep, none inside a code block or span, each once), then the rules in .claude/rules/ that name no paths, whole, and one line naming each rule that does,
 // which Claude Code loads only when a matching file is read. Not the CLAUDE.md files of folders above the repository:
 // for a repository under the home folder those include ~/.claude/CLAUDE.md, the file this leaves out. Claude Code moves
 // an additionalContext of 10,000 characters or more to a file and shows its first 2 KB (seen on 2.1.333, #268), which
 // would hide the blocks after it too; so when the files do not fit in `room` bytes, the agent gets their names to read
 // instead. Only Claude Code's agents: another host reads its own instruction files. Never throws: a file that cannot be
-// read is left out.
+// read is left out, and so is any file whose real path is outside the repository: an import of ~/ or ../, an absolute
+// one, a symlink out. Claude Code asks the user before it follows such an import; this hook cannot ask, and a cloned
+// repository's CLAUDE.md must not pull the user's other files into an agent.
 const WRITER_AGENTS = ['product-owner', 'architect', 'test-writer', 'implementer', 'load-tester', 'patcher'];
 const CONTEXT_ROOM = 9800;
 function projectInstructions(room) {
   const seen = new Set();
   const files = [];
   const top = path.resolve(root);
-  const name = (abs) => { const r = path.relative(top, abs); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : abs; };
+  let realTop = top;
+  try { realTop = fs.realpathSync.native(top); } catch { /* compared as given */ }
+  const inside = (real) => { const r = path.relative(realTop, real); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : ''; };
+  const name = (abs) => { try { return inside(fs.realpathSync.native(abs)) || abs; } catch { return abs; } };
   const load = (abs, depth) => {
-    const key = path.resolve(abs);
-    if (seen.has(key) || depth > 5) return;
+    let key;
+    try { key = fs.realpathSync.native(path.resolve(abs)); } catch { return; }
+    const rel = inside(key);
+    if (!rel || seen.has(key) || depth > 5) return;
     let text;
     try { if (!fs.statSync(key).isFile()) return; text = fs.readFileSync(key, 'utf8'); } catch { return; }
     seen.add(key);
-    files.push({ name: name(key), text: text.trimEnd() });
+    files.push({ name: rel, text: text.trimEnd() });
     let fenced = false;
     for (const line of text.split(/\r?\n/)) {
       if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue; }

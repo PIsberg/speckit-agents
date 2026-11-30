@@ -5726,7 +5726,8 @@ test("#268: SubagentStart gives the writers the project's CLAUDE.md files, impor
   const { dir, write: w } = repo();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skhome-'));
   fs.writeFileSync(path.join(home, 'shared.md'), 'HOME IMPORT\n');
-  w('CLAUDE.md', 'ROOT FILE\nSee @docs/a.md and @~/shared.md for more.\nNot `@docs/span.md`.\n```\n@docs/fenced.md\n```\n');
+  fs.writeFileSync(path.join(path.dirname(dir), `${path.basename(dir)}-outside.md`), 'OUTSIDE FILE\n');
+  w('CLAUDE.md', `ROOT FILE\nSee @docs/a.md and @~/shared.md for more, @../${path.basename(dir)}-outside.md and @${path.join(home, 'shared.md').split(path.sep).join('/')} too.\n` + 'Not `@docs/span.md`.\n```\n@docs/fenced.md\n```\n');
   w('docs/a.md', 'IMPORTED A\n@b.md\n@../CLAUDE.md\n');
   w('docs/b.md', 'IMPORTED B\n');
   for (const f of ['span', 'fenced']) w(`docs/${f}.md`, `NOT ${f.toUpperCase()}\n`);
@@ -5738,12 +5739,13 @@ test("#268: SubagentStart gives the writers the project's CLAUDE.md files, impor
   for (const type of ['product-owner', 'architect', 'test-writer', 'implementer', 'load-tester', 'patcher']) {
     const ctx = ctxOf(dir, type, `w-${type}`, { HOME: home, USERPROFILE: home });
     assert.match(ctx, /^Project instructions \(speckit-team #268/, type);
-    const order = ['--- CLAUDE.md ---\nROOT FILE', '--- docs/a.md ---\nIMPORTED A', '--- docs/b.md ---\nIMPORTED B', 'HOME IMPORT',
+    const order = ['--- CLAUDE.md ---\nROOT FILE', '--- docs/a.md ---\nIMPORTED A', '--- docs/b.md ---\nIMPORTED B',
       '--- .claude/CLAUDE.md ---\nDOT CLAUDE FILE', '--- CLAUDE.local.md ---\nLOCAL FILE', '--- .claude/rules/always.md ---\nRULE ALWAYS'];
     const at = order.map((m) => ctx.indexOf(m));
     assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), `${type}: each file once, in Claude Code's order: ${at}`);
     assert.equal(ctx.split('ROOT FILE').length, 2, `${type}: an import cycle loads a file once`);
     assert.doesNotMatch(ctx, /NOT SPAN|NOT FENCED|RULE SCOPED BODY|RULE INLINE BODY/, type);
+    assert.doesNotMatch(ctx, /HOME IMPORT|OUTSIDE FILE/, `${type}: an import outside the repository is never read, as Claude Code asks first`);
     assert.match(ctx, /\.claude\/rules\/inline\.md \(test\/\*\*\); \.claude\/rules\/web\/scoped\.md \(src\/\*\*, lib\/\*\.ts\)\.$/m, `${type}: a rule that names paths is named with them`);
   }
   for (const type of ['spec-auditor', 'spec-gatekeeper', 'security-reviewer']) {

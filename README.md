@@ -856,7 +856,8 @@ The agents that write get the project's files from the hook instead, for the rep
 and conventions, and never your personal `~/.claude/CLAUDE.md`
 ([#268](https://github.com/PIsberg/speckit-agents/issues/268)): at their `SubagentStart`, `CLAUDE.md`,
 `.claude/CLAUDE.md` and `CLAUDE.local.md` at the repository root, each followed by the files it
-`@`-imports (five deep, none inside a code block or span), and the rules in `.claude/rules/` that name
+`@`-imports (five deep, none inside a code block or span, and only files inside the repository, since
+Claude Code asks you before it follows an import outside it and the hook cannot ask), and the rules in `.claude/rules/` that name
 no `paths:`, whole, with one line naming each rule that does and its paths, which the agent reads when
 it works on one. Claude Code moves a hook's context of 10,000 characters or more to a file and shows
 its first 2 KB, so when the files do not fit beside the hook's other blocks, the agent gets their names
@@ -2678,7 +2679,10 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   `CLAUDE.md` files and rules. A rule of yours that the code must follow (a test style, a commit
   rule) belongs in the project's `CLAUDE.md` or the constitution. Also left out: the `CLAUDE.md` of a
   folder above the repository (for a repository under your home folder that includes
-  `~/.claude/CLAUDE.md` itself), and your rules in `~/.claude/rules/`. Whether Claude Code still loads
+  `~/.claude/CLAUDE.md` itself), your rules in `~/.claude/rules/`, and any import or rule whose real
+  path is outside the repository (`@~/...`, `@../...`, a symlink out). A project file you list in
+  `claudeMdExcludes` still reaches the writers
+  ([#555](https://github.com/PIsberg/speckit-agents/issues/555)). Whether Claude Code still loads
   a subfolder's `CLAUDE.md` into an agent with `omitClaudeMd` when it reads a file there was not
   checked.
 - **The drift check matches IDs as text.** `tools/drift.mjs` tells feature 003's FR-014 from
