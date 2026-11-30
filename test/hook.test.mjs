@@ -370,6 +370,12 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'npm test && Set-Content test/a.test.js x',
     'git rm -q test/a.test.js',
     'Set-Content .specify/feature.json x',
+    // A redirection needs no space before it (security review of #551).
+    'echo x>test/a.test.js',
+    'npm test>>test/a.test.js',
+    // Windows' own copy programs write into their destination.
+    'robocopy src test',
+    'xcopy src\\main\\App.java test\\',
   ]) {
     const out = psh(dir, impl, command, { agent_type: 'implementer' });
     assert.ok(denied(out), `implementer: ${command}`);
@@ -391,6 +397,8 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     "$env:CI = '1'; npm test",
     'Set-Content $out x',
     'Copy-Item test/a.test.js ../outside-copy.js',
+    'npm test | Tee-Object -Variable out',
+    "Write-Output 'a::b'",
   ]) {
     assert.equal(psh(dir, impl, command, { agent_type: 'implementer' }), null, `implementer: ${command}`);
   }
@@ -401,6 +409,16 @@ test('scope on PowerShell (#541): a write cmdlet, an alias or a redirection outs
     'Set-Content -Bogus x src/main/Other.java',
     'pwsh -EncodedCommand AAAA',
     "Set-Content 'src/main/Other.java x",
+    // The security review of #551: a .NET call anywhere in the command, an object that writes, an alias made on the
+    // spot, and a write cmdlet that takes its path from the pipeline.
+    "Write-Output ([IO.File]::WriteAllText('test/a.test.js', 'x'))",
+    '$x=[IO.File]::WriteAllText("test/a.test.js", "x")',
+    "New-Object IO.StreamWriter 'test/a.test.js'",
+    'Add-Type -TypeDefinition $code',
+    'Set-Alias w Set-Content; w test/a.test.js x',
+    'Get-ChildItem test | Remove-Item',
+    'Get-Item test/a.test.js | Set-Content -Value x',
+    'Get-ChildItem src | Move-Item -Destination ../elsewhere',
   ]) {
     assert.match(whyDenied(psh(dir, impl, command, { agent_type: 'implementer' })), /too involved to read/, `implementer: ${command}`);
   }

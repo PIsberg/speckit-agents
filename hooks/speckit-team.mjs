@@ -4175,6 +4175,8 @@ const PS_WRITERS = {
 const PS_UNSEEN = new Set(['start-process', 'start-job', 'start-threadjob', 'invoke-command', 'invoke-item', 'export-csv', 'export-clixml',
   'set-item', 'set-itemproperty', 'new-itemproperty', 'remove-itemproperty', 'expand-archive', 'compress-archive', 'set-acl',
   'start-bitstransfer', 'new-psdrive', 'out-printer', 'set-variable']);
+const PS_UNREADABLE = new Set(['new-object', 'add-type', 'set-alias', 'new-alias', 'import-alias']);
+const PS_WIN_UNSEEN = new Set(['mklink', 'fsutil', 'certutil', 'icacls', 'attrib', 'takeown', 'expand', 'compact', 'cipher', 'bitsadmin']);
 const PS_KEYWORDS = new Set(['if', 'elseif', 'else', 'while', 'for', 'foreach', 'switch', 'do', 'until', 'try', 'catch', 'finally', 'trap',
   'return', 'exit', 'throw', 'break', 'continue', 'function', 'filter', 'param', 'begin', 'process', 'end', 'data', 'in', 'class', 'enum']);
 const psBalanced = (src, i, open, close) => {
@@ -4212,7 +4214,7 @@ const PS_ESCAPES = { n: '\n', t: '\t', r: '\r', 0: '\0', a: '\x07', b: '\b', e: 
 function psCommands(src, depth = 0, extra = []) {
   if (depth > 8) throw new Error('nested more than 8 levels deep');
   const cmds = [];
-  let words = []; let word = null; let writes = []; let redirect = false; let call = null;
+  let words = []; let word = null; let writes = []; let redirect = false; let call = null; let piped = false;
   const add = (s, kind) => { if (word === null) word = { t: '', quoted: false, variable: false, parts: 0 }; word.t += s; word.parts++; if (kind === 'q') word.quoted = true; if (kind === 'v') word.variable = true; };
   const push = () => {
     if (word === null) return;
@@ -4224,9 +4226,9 @@ function psCommands(src, depth = 0, extra = []) {
   const end = () => {
     push();
     if (redirect) throw new Error('a redirection with no target');
-    const ws = words; const wr = writes; const op = call;
-    words = []; writes = []; call = null;
-    if (ws.length || wr.length) cmds.push(...psStatement(ws, wr, op, depth, extra));
+    const ws = words; const wr = writes; const op = call; const fed = piped;
+    words = []; writes = []; call = null; piped = false;
+    if (ws.length || wr.length) cmds.push(...psStatement(ws, wr, op, depth, extra, fed));
   };
   // $... at src[i] outside single quotes: adds its value (DYN, or $null as written) and returns the index after it.
   const dollar = (i) => {
@@ -4247,14 +4249,15 @@ function psCommands(src, depth = 0, extra = []) {
     if (word === null && c === '#') { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e; continue; }
     if (c === '\n' || c === ';') { end(); i++; continue; }
     if (c === ' ' || c === '\t' || c === '\r') { push(); i++; continue; }
-    if (c === '|') { end(); i += src[i + 1] === '|' ? 2 : 1; continue; }
+    if (c === '|') { const or = src[i + 1] === '|'; end(); piped = !or; i += or ? 2 : 1; continue; }
     if (c === '&') {
       if (src[i + 1] === '&') { end(); i += 2; continue; }
       push();
       if (!words.length && call === null) { call = '&'; i++; continue; }
       end(); i++; continue;
     }
-    if (word === null && (c === '>' || (/[*1-6]/.test(c) && src[i + 1] === '>'))) {
+    // A redirection ends the word before it: `echo x>f` writes f (the security review of #551).
+    if (c === '>' || (word === null && /[*1-6]/.test(c) && src[i + 1] === '>')) {
       push();
       let j = c === '>' ? i + 1 : i + 2;
       if (src[j] === '>') j++;
@@ -4269,7 +4272,10 @@ function psCommands(src, depth = 0, extra = []) {
       i = after; continue;
     }
     if (c === ')' || c === '}') throw new Error(`an unmatched ${c}`);
-    if (c === '[' && word === null && /^\[[\w.\u{60}, [\]]*\](::|\s*[$(]|$)/u.test(src.slice(i, i + 200).split('\n')[0])) throw new Error('a .NET type or call');
+    // A .NET type or static call, wherever it stands (`$x=[IO.File]::WriteAllText(...)`): a type literal opening a
+    // word, or :: outside quotes (the security review of #551). A wildcard path such as [ab]*.txt fails closed with it.
+    if (c === ':' && src[i + 1] === ':') throw new Error('a .NET type or call');
+    if (c === '[' && (word === null || /[=+]$/.test(word.t)) && /^\[[A-Za-z_][\w.\u{60}]*(\[[^\]\n]*\])?\]/u.test(src.slice(i, i + 200))) throw new Error('a .NET type or call');
     if (c === '@' && word === null) {
       const n = src[i + 1];
       if (n === '(' || n === '{') { const [inner, after] = psBalanced(src, i + 1, n, n === '(' ? ')' : '}'); sub(inner); add(DYN, 'v'); i = after; continue; }
@@ -4352,7 +4358,7 @@ function psBind(name, spec, ws) {
 }
 const psPath = (w) => w.replaceAll('\\', '/');
 // One statement's words as the simple commands writesOf reads.
-function psStatement(ws, writes, call, depth, extra) {
+function psStatement(ws, writes, call, depth, extra, piped = false) {
   const out = [];
   const done = (words, w = []) => { const cmd = words.map(psPath); if (w.length) cmd.writes = w.map(psPath); out.push(cmd); return out; };
   // An assignment: what is after = is the statement (its groups were read already).
@@ -4373,6 +4379,9 @@ function psStatement(ws, writes, call, depth, extra) {
   if (spec) {
     const b = psBind(name, spec, rest);
     const paths = [...(b.path ?? []), ...(b.literalpath ?? []), ...(b.filepath ?? [])];
+    // A write cmdlet fed by a pipeline binds the path of each item it gets (`Get-ChildItem test | Remove-Item`): which
+    // paths only the run can tell (the security review of #551). Tee-Object into a variable writes no file.
+    if (piped && !paths.length && spec.kind !== 'cd' && !(name === 'tee-object' && b.variable)) throw new Error(`${name} with its path from the pipeline`);
     if (spec.kind === 'write') return done([], [...writes, ...paths]);
     if (spec.kind === 'new') {
       const at = paths.length ? paths : ['.'];
@@ -4400,6 +4409,16 @@ function psStatement(ws, writes, call, depth, extra) {
     return done([], writes);
   }
   if (PS_UNSEEN.has(name)) { extra.push(`what ${name} writes`); return done([], writes); }
+  // An object built on the spot, compiled code or an alias made here can write anything under any name.
+  if (PS_UNREADABLE.has(name)) throw new Error(`${name}`);
+  // A script runs what it holds.
+  if (/\.(ps1|psm1|bat|cmd)$/i.test(head)) { extra.push(`the script ${psPath(head)} runs`); return done([], writes); }
+  // Windows' own copy programs write into their destination; its other file tools write where only the run can tell.
+  if (prog === 'robocopy' || prog === 'xcopy') {
+    const pos = rest.filter((w) => w.quoted || !w.t.startsWith('/')).map((w) => psPath(w.t).replace(/\/+$/, ''));
+    return done([], [...writes, `${pos[1] ?? '.'}/*`]);
+  }
+  if (PS_WIN_UNSEEN.has(prog)) { extra.push(`what ${prog} writes`); return done([], writes); }
   if (prog === 'pwsh' || prog === 'powershell') {
     for (let k = 0; k < rest.length; k++) {
       const w = rest[k].quoted ? '' : rest[k].t.toLowerCase();
