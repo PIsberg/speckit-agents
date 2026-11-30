@@ -1676,6 +1676,21 @@ added response.
 What it does not show: a defect neither arm always finds. All three cases are CRITICAL constitution findings, as on
 2026-11-27. What it led to: [#536](https://github.com/PIsberg/speckit-agents/issues/536), the reads beside the command.
 
+The reads beside the command (#536), 2026-11-30, the same command with the arm on the branch that asks for them
+(`--arm reads=<checkout>`), Claude Code 2.1.332, the main session on sonnet and spec-auditor on opus. Responses and
+input are spec-auditor's own over the 18 launches, from each run's `run.json`; tool calls are counted once per
+`tool_use` id in its transcripts, a count the rows above may not have made the same way, so compare them with care.
+
+| Arm | `audit-defect` (`FAIL`) | `audit-control` (`PASS`) | `audit-subtle` (`FAIL`) | Cost | Responses | Input tokens | Tool calls |
+|---|---|---|---|--:|--:|--:|--:|
+| reads beside `phase analyze` | 6/6, $1.69 | 6/6, $1.52 | 6/6, $1.66 | $4.87 | 66 | 627,683 | 120 |
+
+What it shows. The first response carried the command and the four reads in 18 of 18 launches, and every verdict was
+right. Against main's `phase analyze` arm, responses fell 14% (77 to 66, 4.3 to 3.7 a launch) and input 11.8%
+(711,400 to 627,683 tokens); against the preload, input fell 13.4% with 5 more responses. The cost did not fall:
+$4.87 against $4.77 and $4.79, a run's whole cost, the main session included, which moves this much between arms.
+What it does not show: a dollar saving, which needs more runs than one arm of 18 to tell from that spread.
+
 ### Spec Kit's phases from the hook's `phase` command (#461)
 
 One pair of default full runs (`node tools/full-run.mjs --login`), the first from a worktree of 9b41f52 with its own

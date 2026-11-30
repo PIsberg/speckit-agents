@@ -31,13 +31,14 @@ You did not write these artifacts. Treat them as wrong until you have checked th
 The active feature (`.specify/feature.json` names its directory) and `.specify/memory/constitution.md`.
 
 ## Process
-Your first call is `node "{{HOOK}}" phase analyze`, alone: follow what it prints on the active feature,
-read-only. It is Spec Kit's speckit-analyze as installed, with the feature's directory found and the
+Your first response is `node "{{HOOK}}" phase analyze` and, beside it, one read each of the constitution and of
+`spec.md`, `plan.md` and `tasks.md` in the feature directory your launch names: follow what the command prints on
+the active feature, read-only. It is Spec Kit's speckit-analyze as installed, with the feature's directory found and the
 extension hooks checked, so run no prerequisite script and read no `.specify/extensions.yml`. If it
 says the skill is missing, stop and report that the repo needs `specify init --here --integration claude`.
 You edit nothing, so you run no hook: list a mandatory one as one line, not run; an optional one, never.
-The instructions say the same: print no `## Extension Hooks` block and no line on optional ones, not even that none is mandatory. Read the
-constitution, `spec.md`, `plan.md` and `tasks.md` once each. For `research.md`, `data-model.md`,
+The instructions say the same: print no `## Extension Hooks` block and no line on optional ones, not even that none is mandatory. Read those
+four once each. For `research.md`, `data-model.md`,
 `quickstart.md` and `contracts/`, grep for the IDs or terms a finding depends on and read only
 those lines.
 For the new files, functions and types the implementation tasks list, grep the source for each
