@@ -672,6 +672,15 @@ on `--model haiku`, $0.045 in all.
 
 ## The board
 
+- **The resume row and the memory pane ([#545](https://github.com/PIsberg/speckit-agents/issues/545), feature 013).**
+  On 2026-11-30 (Windows 11, Claude Code 2.1.332, vhs 0.12.1), at $0: `node tools/live-board.mjs memory`, with 60
+  seeded prompts in `.git/speckit-team/board-memory.json`, the history on and the newest one open. From session
+  start until the typed prompt was sent, the band drew one row above its own:
+  `resume · 1 open · "seeded prompt 60" · 001-greet next T002 [US1] Test greet in test/greet.test.js · /speckit-board memory`.
+  On the screen after the prompt was sent it was gone, and none of the 4 memory-pane screens that still drew the band
+  showed it (M3, M4). The pane listed the typed prompt as an open row and moved on PageDown (M1, M2). The run before
+  M3 and M4 existed, with every seeded prompt done, drew `resume · 0 open · 001-greet next T002 ...` the same way.
+
 - **The task window, seated inline ([#348](https://github.com/PIsberg/speckit-agents/issues/348), [#347](https://github.com/PIsberg/speckit-agents/issues/347)).**
   On 2026-11-20 (Windows 11, Claude Code 2.1.329, vhs 0.12.1), at $0: a copy of
   `tools/live-board.mjs` with a 46-task `tasks.md` (two ticked), 100 columns wide and without
