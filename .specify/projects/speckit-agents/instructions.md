@@ -20,7 +20,7 @@ trust the source file in the repo, not your own instructions.
   (README.md, "Where each version is pinned"), held by `test/versions.test.mjs`.
 - Every file `install.mjs` writes keeps the `speckit-agents: managed by install.mjs` marker line.
   Agent files name the hook as `{{HOOK}}`, never a literal path or `$HOME`.
-- An agent declares `omitClaudeMd: true` exactly when its `disallowedTools` has `Write`.
+- Every agent declares `omitClaudeMd: true`; the hook gives the six that write the project's `CLAUDE.md` files (#268).
 - Docs change in the same change: README.md (the guardrail table, counts, troubleshooting, known
   limits), `docs/architecture.md`, and `CLAUDE.md` when it changes how to work here. A count stated
   in prose (tests, agents, body lengths) matches what a test enforces.

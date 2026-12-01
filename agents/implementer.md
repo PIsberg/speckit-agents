@@ -3,6 +3,7 @@
 name: implementer
 description: Spec Kit TDD green phase. Writes the minimal production code that makes test-writer's failing tests pass, task by task from tasks.md. Use after test-writer; can run several in parallel worktrees for disjoint [P] tasks. Hooks block it until the audit passes and forbid changing tests.
 tools: Bash, Edit, Read, Write
+omitClaudeMd: true
 model: sonnet
 color: green
 hooks:

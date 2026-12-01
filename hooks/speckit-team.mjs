@@ -3086,6 +3086,69 @@ function assignedSlice(type, launch) {
   const block = parts.join('\n\n');
   return block.length > 1500 ? `${block.slice(0, 1499)}…` : block;
 }
+// #268: every agent declares omitClaudeMd: true, so none gets Claude Code's CLAUDE.md files, the user's ~/.claude/CLAUDE.md
+// among them (about 8% of a full run's input, #256). The agents that write get the project's instructions here instead,
+// as Claude Code loads them for the main session at start: CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md at the
+// repository root, each followed by the files it @imports (five deep, none inside a code block or span, each once), then the rules in .claude/rules/ that name no paths, whole, and one line naming each rule that does,
+// which Claude Code loads only when a matching file is read. Not the CLAUDE.md files of folders above the repository:
+// for a repository under the home folder those include ~/.claude/CLAUDE.md, the file this leaves out. Claude Code moves
+// an additionalContext of 10,000 characters or more to a file and shows its first 2 KB (seen on 2.1.333, #268), which
+// would hide the blocks after it too; so when the files do not fit in `room` bytes, the agent gets their names to read
+// instead. Only Claude Code's agents: another host reads its own instruction files. Never throws: a file that cannot be
+// read is left out, and so is any file whose real path is outside the repository: an import of ~/ or ../, an absolute
+// one, a symlink out. Claude Code asks the user before it follows such an import; this hook cannot ask, and a cloned
+// repository's CLAUDE.md must not pull the user's other files into an agent.
+const WRITER_AGENTS = ['product-owner', 'architect', 'test-writer', 'implementer', 'load-tester', 'patcher'];
+const CONTEXT_ROOM = 9800;
+function projectInstructions(room) {
+  const seen = new Set();
+  const files = [];
+  const top = path.resolve(root);
+  let realTop = top;
+  try { realTop = fs.realpathSync.native(top); } catch { /* compared as given */ }
+  const inside = (real) => { const r = path.relative(realTop, real); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : ''; };
+  const name = (abs) => { try { return inside(fs.realpathSync.native(abs)) || abs; } catch { return abs; } };
+  const load = (abs, depth) => {
+    let key;
+    try { key = fs.realpathSync.native(path.resolve(abs)); } catch { return; }
+    const rel = inside(key);
+    if (!rel || seen.has(key) || depth > 5) return;
+    let text;
+    try { if (!fs.statSync(key).isFile()) return; text = fs.readFileSync(key, 'utf8'); } catch { return; }
+    seen.add(key);
+    files.push({ name: rel, text: text.trimEnd() });
+    let fenced = false;
+    for (const line of text.split(/\r?\n/)) {
+      if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue; }
+      if (fenced) continue;
+      const bare = line.replace(/`[^`]*`/g, '');
+      for (const m of bare.matchAll(/(?:^|\s)@((?:~\/|\.{1,2}\/)?[^\s@]+)/g)) {
+        const target = m[1].startsWith('~/') ? path.join(os.homedir(), m[1].slice(2)) : path.resolve(path.dirname(key), m[1]);
+        load(target, depth + 1);
+      }
+    }
+  };
+  for (const f of ['CLAUDE.md', path.join('.claude', 'CLAUDE.md'), 'CLAUDE.local.md']) load(path.join(top, f), 0);
+  const scoped = [];
+  let rules = [];
+  try { rules = fs.readdirSync(path.join(top, '.claude', 'rules'), { recursive: true }).map(String).filter((n) => n.endsWith('.md')).sort(); } catch { /* no rules */ }
+  for (const n of rules) {
+    const abs = path.join(top, '.claude', 'rules', n);
+    let text;
+    try { text = fs.readFileSync(abs, 'utf8'); } catch { continue; }
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+    const m = /^paths:[ \t]*(.*)$/m.exec(front);
+    if (!m) { load(abs, 0); continue; }
+    const listed = m[1].trim() ? [m[1].trim()] : [...front.slice(m.index + m[0].length).matchAll(/^\s+-\s*(.+)$/gm)].map((x) => x[1]);
+    scoped.push(`${name(abs)} (${listed.map((p) => p.replace(/^['"]|['"]$/g, '')).join(', ')})`);
+  }
+  const rest = scoped.length ? [`Rules for some paths, which Claude Code would load when a matching file is read: read one before you work on a path it names: ${scoped.join('; ')}.`] : [];
+  if (!files.length && !rest.length) return '';
+  const whole = ["Project instructions (speckit-team #268: this repository's CLAUDE.md files and rules, which this agent does not load itself; the user's own CLAUDE.md is left out):",
+    ...files.map((f) => `--- ${f.name} ---\n${f.text}`), ...rest].join('\n\n');
+  if (Buffer.byteLength(whole) <= room) return whole;
+  return [`Project instructions (speckit-team #268): this repository's CLAUDE.md files and rules are too long to give here, and this agent does not load them itself. Before your first other step, read each of these files whole, in this order: ${files.map((f) => `${f.name} (${f.text.length} characters)`).join(', ')}.`, ...rest].join('\n\n');
+}
 // #492: zero-copy agent-to-agent report handoff at SubagentStart.
 function upstreamReport(type, launch) {
   const feat = feature();
@@ -3133,9 +3196,16 @@ if (mode === 'start') {
   const meta = META_AGENTS.includes(type) ? repoMeta() : '';
   const slice = (type === 'implementer' || type === 'test-writer') ? assignedSlice(type, claimedLaunch) : '';
   const handoff = upstreamReport(type, claimedLaunch);
-  const give = (block) => emit({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: [block, meta, slice, handoff].filter(Boolean).join('\n\n') } });
+  const writer = HOST === 'claude' && WRITER_AGENTS.includes(type);
+  const give = (block, quiet) => {
+    const others = [block, meta, slice, handoff].filter(Boolean).join('\n\n');
+    let instructions = '';
+    try { instructions = writer ? projectInstructions(CONTEXT_ROOM - Buffer.byteLength(others) - 2) : ''; } catch { /* starts without them */ }
+    const context = [instructions, others].filter(Boolean).join('\n\n');
+    if (context || !quiet) emit({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } });
+  };
   const rec = readState(projectFile(id));
-  if (rec === undefined) { if (meta || slice || handoff) give(''); if (recordActivity) recordActivity('start'); process.exit(0); }
+  if (rec === undefined) { give('', true); if (recordActivity) recordActivity('start'); process.exit(0); }
   if (!rec || typeof rec !== 'object') emit({ systemMessage: `speckit-team: the project record ${projectFile(id)} is unreadable; ${type} starts without project context.` });
   const r = renderProject(rec.name);
   if (r.refused) emit({ systemMessage: `speckit-team: project ${rec.name} could not be given to ${type} (${r.refused}); it starts without project context.` });

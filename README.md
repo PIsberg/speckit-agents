@@ -116,7 +116,7 @@ idea ─► product-owner ─► architect ─► spec-auditor ─► per round:
 
 | Tool | Why | Check |
 |---|---|---|
-| [Claude Code](https://code.claude.com) | runs the agents. Needs subagent frontmatter `hooks:` and `skills:`, and the `UserPromptExpansion` hook event (verified on 2.1.291); for `--team skill-agents` also skill frontmatter `hooks:` and a model-invoked skill with `user-invocable: false` (verified on 2.1.310); the `omitClaudeMd` agent field for the read-only agents to start without your `CLAUDE.md` (verified on 2.1.293 and 2.1.310) | `claude --version` |
+| [Claude Code](https://code.claude.com) | runs the agents. Needs subagent frontmatter `hooks:` and `skills:`, and the `UserPromptExpansion` hook event (verified on 2.1.291); for `--team skill-agents` also skill frontmatter `hooks:` and a model-invoked skill with `user-invocable: false` (verified on 2.1.310); the `omitClaudeMd` agent field for every agent to start without your `CLAUDE.md` (verified on 2.1.293 and 2.1.310), and a `SubagentStart` hook's `additionalContext` under 10,000 characters reaching the agent whole, which is how the agents that write get the project's files (verified on 2.1.333) | `claude --version` |
 | [Codex CLI](https://github.com/openai/codex) (instead, experimental) | runs the agents with `node install.mjs --host codex`. Needs its `hooks` and `multi_agent` features on and the team's hooks trusted ([docs/hosts.md](docs/hosts.md#codex-install-and-first-run)) | `codex --version`, `codex features list` |
 | [Node](https://nodejs.org) 22+ | every hook is a Node script, run as `node` from your `PATH`; `setup.sh`, `setup.ps1` and `install.mjs` refuse an older one by name. 22 since [#223](https://github.com/PIsberg/speckit-agents/issues/223): CI tests that version, and 18 and 20 are past end of life | `node --version` |
 | [git](https://git-scm.com) | the hooks use it to find the repo and diff an agent's work | `git --version` |
@@ -843,16 +843,25 @@ implementer gets the slice's task IDs and test-writer's report for them, and its
 it to read `tasks.md`, the failing tests and the code they touch, not `spec.md`, `plan.md`,
 `research.md` or `data-model.md`. The tests are its spec.
 
-The three agents that cannot write, spec-auditor, spec-gatekeeper and security-reviewer, also start
-without your `CLAUDE.md` files, the user's and the project's (`omitClaudeMd: true` in their
-frontmatter). What they check is in the files their Inputs name, and a rule they must hold belongs in
+Every agent starts without Claude Code's `CLAUDE.md` files, the user's and the project's
+(`omitClaudeMd: true` in its frontmatter). The three agents that cannot write, spec-auditor,
+spec-gatekeeper and security-reviewer, get none of them. What they check is in the files their Inputs name, and a rule they must hold belongs in
 the constitution, which all three read. spec-gatekeeper still opens the project's `CLAUDE.md` as a
 file when the CI workflow does not name the gates. The idea is the Goldfish reviewer of
 [google/elephant-goldfish-model](https://github.com/google/elephant-goldfish-model), which reads only
 the target and the sources it is pointed at. Claude Code writes that context again on every launch,
 so each of these launches skips it: 17,351 characters less in the first message on the machine
 measured ([CLAUDE.md in the read-only agents](docs/measurements.md#claudemd-in-the-read-only-agents)).
-The agents that write keep both files, for the repo's build commands and conventions.
+The agents that write get the project's files from the hook instead, for the repo's build commands
+and conventions, and never your personal `~/.claude/CLAUDE.md`
+([#268](https://github.com/PIsberg/speckit-agents/issues/268)): at their `SubagentStart`, `CLAUDE.md`,
+`.claude/CLAUDE.md` and `CLAUDE.local.md` at the repository root, each followed by the files it
+`@`-imports (five deep, none inside a code block or span, and only files inside the repository, since
+Claude Code asks you before it follows an import outside it and the hook cannot ask), and the rules in `.claude/rules/` that name
+no `paths:`, whole, with one line naming each rule that does and its paths, which the agent reads when
+it works on one. Claude Code moves a hook's context of 10,000 characters or more to a file and shows
+its first 2 KB, so when the files do not fit beside the hook's other blocks, the agent gets their names
+and sizes to read first instead.
 
 What the architect found is handed on in `tasks.md`: every task names the file and symbol of each
 function, type, test helper and API member it uses, so test-writer and implementer go straight to
@@ -1225,7 +1234,7 @@ in `GUARDRAILS` ([`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs)), or `test
 | `lane tests` / `lane no-tests` | test-writer, implementer: Stop | finishing with out-of-lane changes, including ones made through Bash or already committed |
 | `lane only <prefixes>` | product-owner, architect: Stop | finishing with changes outside the prefixes of their `scope only` rule, including ones made through Bash or already committed ([#88](https://github.com/PIsberg/speckit-agents/issues/88)); for the architect, also finishing while a requirement `spec.md` defines is cited by no test task that names its test file and excused by none, sent back once naming it, as agent and as role ([#465](https://github.com/PIsberg/speckit-agents/issues/465)); and while its report's `Round <n>:` lines leave an unticked task of `tasks.md` out, sent back once naming the tasks, as agent and as role ([#482](https://github.com/PIsberg/speckit-agents/issues/482)) |
 | `lane none` | spec-auditor, spec-gatekeeper, security-reviewer: Stop | finishing with any changed file, including ones written through an interpreter or a package script that `scope none` cannot read, or through a link made after it checked ([#412](https://github.com/PIsberg/speckit-agents/issues/412), [#404](https://github.com/PIsberg/speckit-agents/issues/404)): spec-auditor and security-reviewer are sent back once, as the writers are; spec-gatekeeper, whose test runs may leave files, only gets a `WARNING` that `relay` hands the main session (009 D7, revised 2026-11-22). The `lane role` Stop of the three role skills does the same |
-| `start` | `settings.json`: `SubagentStart` of the nine agents | records where product-owner, architect and the three read-only agents start for their Stop's `lane only` and `lane none`, where load-tester starts for its Stop's `lane load`, and the files spec-auditor's audit starts from for `verdict` (#445); injects the session's project block as `additionalContext` for all nine when a project is active (007); gives architect, test-writer, implementer, spec-gatekeeper, load-tester and patcher a block of the repo's commands (the `test`, `lint`, `typecheck` and `build` scripts of `package.json` and the `run:` steps of `.github/workflows`, under 800 characters, none when the repo names none), so none spends its first turns reading those files ([#466](https://github.com/PIsberg/speckit-agents/issues/466)); never decides |
+| `start` | `settings.json`: `SubagentStart` of the nine agents | records where product-owner, architect and the three read-only agents start for their Stop's `lane only` and `lane none`, where load-tester starts for its Stop's `lane load`, and the files spec-auditor's audit starts from for `verdict` (#445); injects the session's project block as `additionalContext` for all nine when a project is active (007); gives architect, test-writer, implementer, spec-gatekeeper, load-tester and patcher a block of the repo's commands (the `test`, `lint`, `typecheck` and `build` scripts of `package.json` and the `run:` steps of `.github/workflows`, under 800 characters, none when the repo names none), so none spends its first turns reading those files ([#466](https://github.com/PIsberg/speckit-agents/issues/466)); gives product-owner, architect, test-writer, implementer, load-tester and patcher the project's `CLAUDE.md` files, their imports and `.claude/rules/`, which their `omitClaudeMd` leaves out, whole when the whole context stays under 10,000 characters and by name to read otherwise ([#268](https://github.com/PIsberg/speckit-agents/issues/268)); never decides |
 | `project <name> [--init]` | CLI | prints the formatted project block and knowledge file listing, enforcing size/file limits; `--init` creates the starter `instructions.md` |
 | `check` | CLI: the first step of `/speckit-team` and `/speckit-patch` | a run whose team is not this install alone: mixed builds, a second install of another build, a project install in a folder Claude Code has not trusted (exit 1, the skill stops); `note:` lines for the rest. `check team`, which `/speckit-team` runs, adds one `state:` line each for the working tree, the constitution (rules, template or missing) and the branch, so step 0 is one call ([#230](https://github.com/PIsberg/speckit-agents/issues/230), [Troubleshooting](#troubleshooting)). `--project <name>` after either adds the `project` mode's block, or exits 1 with its refusal line ([#338](https://github.com/PIsberg/speckit-agents/issues/338)) |
 | `decisions --recommended` | CLI: the plan stop of `/speckit-team`, when every answer is the recommended option | hand-written edits at the plan stop: it records each answer in `plan.md` and applies the recommended options' `Spec:` lines to `spec.md`, or changes nothing and names the line it could not place (exit 1). The `Skill\|Agent` `gate` refuses a spec-auditor launch while `plan.md` still lists an open decision, so a failed record is not followed by an audit of an unsettled plan ([measurements](docs/measurements.md#the-plan-stop-in-one-call)) |
@@ -1492,12 +1501,13 @@ with it and 0.24M to 0.27M without (2026-11-20, [#42](https://github.com/PIsberg
 [the runs](docs/measurements.md#the-constitution-self-check-on-another-constitution-42)). The check stays:
 nothing shows it costs a round, and the case it was written for is one this constitution does not have.
 
-The agents that write also carry your personal `~/.claude/CLAUDE.md` on every launch, which no agent
-setting can drop on its own: `omitClaudeMd` takes the project's file too. A 19,610-byte file came to
-an estimated 8% to 9% of a full run's input
-([the measurement](docs/measurements.md#your-personal-claudemd-in-the-agents-that-write)). So keep that
-file short, or leave it out of one repository for the whole session, your main session included, in
-that repository's `.claude/settings.local.json`, with the file's absolute path and forward slashes:
+Your personal `~/.claude/CLAUDE.md` reaches no agent: every agent declares `omitClaudeMd`, and the
+hook gives the agents that write only the project's files
+([#268](https://github.com/PIsberg/speckit-agents/issues/268)). Before that, a 19,610-byte personal file
+came to an estimated 8% to 9% of a full run's input in the writers alone
+([the measurement](docs/measurements.md#your-personal-claudemd-in-the-agents-that-write)). Your main
+session still loads it. To leave it out of one repository's sessions, put the file's absolute path,
+with forward slashes, in that repository's `.claude/settings.local.json`:
 
 ```json
 { "claudeMdExcludes": ["C:/Users/you/.claude/CLAUDE.md"] }
@@ -1871,11 +1881,11 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 924 tests:
+`npm test` runs 928 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 324 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 327 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
@@ -1884,9 +1894,9 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 249 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
-| [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on exactly the agents that cannot write |
+| [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 10 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 77 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 78 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
@@ -2086,16 +2096,19 @@ need no login and cost nothing.
   not ([#133](https://github.com/PIsberg/speckit-agents/issues/133)); the real API does not count
   that header in the cache key. An eighth pins what does cost a relaunch: Claude Code's context
   blocks come ahead of the launch prompt in the first message with no cache breakpoint between them,
-  so a relaunch with another prompt writes them again. A ninth pins what `omitClaudeMd: true` leaves
-  out: with a marker in the project's `CLAUDE.md` and in the user's, test-writer's first request
-  carries both, and spec-auditor's, spec-gatekeeper's and security-reviewer's carry neither, but
-  still their launch prompt. Without the field on those three it fails. A tenth pins that no agent
+  so a relaunch with another prompt writes them again. A ninth pins what `omitClaudeMd: true` and the hook leave
+  out: with markers in the project's `CLAUDE.md`, an import, `CLAUDE.local.md`, two rules and the user's
+  `CLAUDE.md`, test-writer's first request carries each project marker once and the scoped rule by name,
+  not the user's, and spec-auditor's, spec-gatekeeper's and security-reviewer's carry none, but still
+  their launch prompt; a second case makes the project file too long for the hook and pins the list
+  test-writer gets instead, with no `persisted-output`. Both fail with the hook off
+  ([#268](https://github.com/PIsberg/speckit-agents/issues/268)). A tenth pins that no agent
   preloads a Spec Kit skill: with a marker in each one, product-owner's, architect's and
   spec-auditor's first requests carry none, while the session lists the skills
   ([#461](https://github.com/PIsberg/speckit-agents/issues/461),
   [#531](https://github.com/PIsberg/speckit-agents/issues/531)). An eleventh pins `claudeMdExcludes` in
-  `.claude/settings.local.json`: the main session and test-writer lose the user's `CLAUDE.md` and keep
-  the project's.
+  `.claude/settings.local.json`: the main session, which loads the user's `CLAUDE.md` without it, loses
+  that file and keeps the project's.
 
 The fake model tells the main session from each agent by a marker in its first prompt, and
 recognises auto mode's safety classifier by its prompt. The tests set `CLAUDE_CODE_AUTO_MODE_SERVER=0`
@@ -2659,8 +2672,19 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
 - **A rule only in `CLAUDE.md` does not reach the read-only agents.** spec-auditor, spec-gatekeeper
   and security-reviewer start without the user's and the project's `CLAUDE.md`
   ([Handoffs are lossy on purpose](#handoffs-are-lossy-on-purpose)). A rule they must check goes in
-  the constitution. A Claude Code older than the `omitClaudeMd` field gives them the files as
-  before; which versions lack it was not checked.
+  the constitution. A Claude Code older than the `omitClaudeMd` field gives every agent the files as
+  before, and the writers then get the project's twice; which versions lack it was not checked.
+- **Your personal rules do not reach the agents that write.** Since
+  [#268](https://github.com/PIsberg/speckit-agents/issues/268) they get only the repository's
+  `CLAUDE.md` files and rules. A rule of yours that the code must follow (a test style, a commit
+  rule) belongs in the project's `CLAUDE.md` or the constitution. Also left out: the `CLAUDE.md` of a
+  folder above the repository (for a repository under your home folder that includes
+  `~/.claude/CLAUDE.md` itself), your rules in `~/.claude/rules/`, and any import or rule whose real
+  path is outside the repository (`@~/...`, `@../...`, a symlink out). A project file you list in
+  `claudeMdExcludes` still reaches the writers
+  ([#555](https://github.com/PIsberg/speckit-agents/issues/555)). Whether Claude Code still loads
+  a subfolder's `CLAUDE.md` into an agent with `omitClaudeMd` when it reads a file there was not
+  checked.
 - **The drift check matches IDs as text.** `tools/drift.mjs` tells feature 003's FR-014 from
   feature 007's only on a line that names the feature by its number (`003 T012 FR-014 ...`, as this
   repo's tests do, [#212](https://github.com/PIsberg/speckit-agents/issues/212)). In tests that name

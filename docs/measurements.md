@@ -400,10 +400,14 @@ Whether a writer can drop only that file, checked on 2.1.316 at $0 against the f
 
 The agent field list in the 2.1.316 binary has nothing else for this (read, not tested).
 
-What it led to: no change to the agents, since no setting does this per agent. README's "Context budget"
-states the cost and the session-wide setting, and `test/e2e.test.mjs` pins the setting. Dropping the file
-from the writers some other way changes which of your rules reach the agents that write:
-[#268](https://github.com/PIsberg/speckit-agents/issues/268).
+What it led to, first: no change to the agents, since no setting does this per agent. README's "Context
+budget" stated the cost and the session-wide setting. Then, by the owner's decision of 2026-11-30
+([#268](https://github.com/PIsberg/speckit-agents/issues/268)): every agent declares `omitClaudeMd: true`,
+and the hook gives the six that write the project's `CLAUDE.md` files, their imports and
+`.claude/rules/` at `SubagentStart`, so your personal file reaches no agent and your personal rules no
+longer reach the writers. Checked at $0 against the fake API on 2.1.333: an `additionalContext` of
+8,928 characters reached the agent whole, one of about 10,158 was moved to a file with a 2 KB preview,
+so the hook names the files for the agent to read when they do not fit.
 
 ## Preloaded skills on a revision
 

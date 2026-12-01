@@ -455,14 +455,25 @@ test("an agent's first message puts Claude Code's context ahead of the launch pr
   assert.ok(blocks.slice(at + 1).some((b) => b.cache_control), 'the first breakpoint comes after the prompt');
 });
 
-// The agents that cannot write declare omitClaudeMd: true, so their first message carries no CLAUDE.md:
-// they take everything from the launch prompt and the files their Inputs name, as the Goldfish reviewers
-// of google/elephant-goldfish-model do. That context block is written again on every launch (#133), so
-// each of these launches skips it. test-writer, which can write, keeps both files as the control.
-test("the agents that cannot write start without the user's and the project's CLAUDE.md", { skip: noClaude, timeout: 180_000 }, async () => {
+// Every agent declares omitClaudeMd: true, so no first message carries Claude Code's CLAUDE.md: the agents that
+// cannot write take everything from the launch prompt and the files their Inputs name, as the Goldfish reviewers
+// of google/elephant-goldfish-model do, and the agents that write get the project's instructions from the
+// SubagentStart hook (#268): CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md, their @imports and the rules in
+// .claude/rules/ that name no paths, whole, and a rule that names paths by its file. The user's ~/.claude/CLAUDE.md,
+// about 8% of a full run's input (#256), reaches no agent. That context block is written again on every launch (#133).
+// With SPECKIT_E2E_NO_HOOK=1 test-writer gets no project file and this fails.
+function instructionsRepo(lines) {
   const s = setup();
-  s.write('CLAUDE.md', 'E2E PROJECT CLAUDE MD\n');
+  s.write('CLAUDE.md', `E2E PROJECT CLAUDE MD\n${'Filler line of the project instructions.\n'.repeat(lines)}@docs/extra.md\nE2E PROJECT END\n`);
+  s.write('docs/extra.md', 'E2E IMPORTED\n');
+  s.write('CLAUDE.local.md', 'E2E LOCAL\n');
+  s.write('.claude/rules/always.md', 'E2E RULE ALWAYS\n');
+  s.write('.claude/rules/scoped.md', '---\npaths:\n  - "src/**"\n---\nE2E RULE SCOPED BODY\n');
   fs.writeFileSync(path.join(s.cfg, 'CLAUDE.md'), 'E2E USER CLAUDE MD\n');
+  return s;
+}
+test("#268: the agents that write get only the project's instructions, whole, from the hook; the others start without", { skip: noClaude, timeout: 180_000 }, async () => {
+  const s = instructionsRepo(20);
   const r = await session(s, {
     [MAIN]: [agent('test-writer', 'e2e writer'), agent('spec-auditor', 'e2e auditor'), agent('spec-gatekeeper', 'e2e gatekeeper'), agent('security-reviewer', 'e2e security')],
     'e2e writer': [say('RED')],
@@ -472,32 +483,47 @@ test("the agents that cannot write start without the user's and the project's CL
   });
   // The whole first request, system blocks included, so the file cannot move somewhere unchecked.
   const context = (k) => strings(r.requests[k][0] ?? []).join('\n');
-  assert.match(context('e2e writer'), /E2E PROJECT CLAUDE MD/, `test-writer keeps the project CLAUDE.md: ${story(r)}`);
-  assert.match(context('e2e writer'), /E2E USER CLAUDE MD/, `test-writer keeps the user CLAUDE.md: ${story(r)}`);
+  const writer = context('e2e writer');
+  for (const mark of ['E2E PROJECT CLAUDE MD', 'E2E PROJECT END', 'E2E IMPORTED', 'E2E LOCAL', 'E2E RULE ALWAYS', '.claude/rules/scoped.md']) {
+    assert.ok(writer.includes(mark), `test-writer gets ${mark}: ${story(r)}`);
+  }
+  assert.equal(writer.split('E2E PROJECT CLAUDE MD').length, 2, 'once, not from Claude Code and the hook both');
+  assert.doesNotMatch(writer, /persisted-output/, 'whole, not moved to a file');
+  assert.doesNotMatch(writer, /E2E RULE SCOPED BODY/, 'a rule that names paths is named, not loaded');
+  assert.doesNotMatch(writer, /E2E USER CLAUDE MD/, `test-writer starts without the user's CLAUDE.md: ${story(r)}`);
   for (const k of ['e2e auditor', 'e2e gatekeeper', 'e2e security']) {
     assert.ok(r.requests[k][0], `${k} was launched: ${story(r)}`);
-    assert.doesNotMatch(context(k), /E2E (PROJECT|USER) CLAUDE MD/, `${k} starts without CLAUDE.md`);
+    assert.doesNotMatch(context(k), /E2E (PROJECT|USER) CLAUDE MD|E2E LOCAL|E2E RULE/, `${k} starts without CLAUDE.md`);
     assert.match(context(k), new RegExp(`${k}: go`), `${k} still gets its launch prompt`);
   }
 });
 
-// #256: no agent field drops only the user's CLAUDE.md (omitClaudeMd drops the project's too), and agent
-// frontmatter has no settings. What a user can do, per repository, is the session-wide claudeMdExcludes, which
-// README's "Context budget" offers. It costs the main session the file as well, so this pins both halves.
-// The control is the case above, where test-writer carries the user's file with no such setting.
-test("claudeMdExcludes drops the user's CLAUDE.md for the session and its agents, and keeps the project's", { skip: noClaude, timeout: 180_000 }, async () => {
+// Claude Code moves a hook's additionalContext of 10,000 characters or more to a file and shows its first 2 KB
+// (2.1.333: 8,928 characters came whole, 10,158 did not). Project files that big are named for the agent to read.
+test('#268: project instructions too long for the hook are named for the agent to read, never cut by Claude Code', { skip: noClaude, timeout: 180_000 }, async () => {
+  const s = instructionsRepo(400);
+  const r = await session(s, { [MAIN]: [agent('test-writer', 'e2e writer')], 'e2e writer': [say('RED')] });
+  const writer = strings(r.requests['e2e writer'][0] ?? []).join('\n');
+  assert.match(writer, /read each of these files whole, in this order: CLAUDE\.md \(\d+ characters\), docs\/extra\.md \(12 characters\), CLAUDE\.local\.md \(9 characters\), \.claude\/rules\/always\.md \(15 characters\)\./, `test-writer gets the list: ${story(r)}`);
+  assert.match(writer, /\.claude\/rules\/scoped\.md \(src\/\*\*\)/);
+  assert.doesNotMatch(writer, /persisted-output|Filler line|E2E USER CLAUDE MD/);
+});
+
+// #256: no agent field drops only the user's CLAUDE.md (omitClaudeMd drops the project's too). Since #268 no agent
+// loads it, so what the session-wide claudeMdExcludes, which README's "Context budget" offers, still saves is the main
+// session's copy. This pins that it drops the user's file there and keeps the project's.
+test("claudeMdExcludes drops the user's CLAUDE.md from the main session and keeps the project's", { skip: noClaude, timeout: 180_000 }, async () => {
   const s = setup();
   const userFile = path.join(s.cfg, 'CLAUDE.md');
   fs.writeFileSync(userFile, 'E2E USER CLAUDE MD\n');
   s.write('CLAUDE.md', 'E2E PROJECT CLAUDE MD\n');
+  const plain = await session(s, { [MAIN]: [say('done')] });
+  assert.match(strings(plain.requests[MAIN][0]).join('\n'), /E2E USER CLAUDE MD/, `the control loads the user's file: ${story(plain)}`);
   s.write('.claude/settings.local.json', JSON.stringify({ claudeMdExcludes: [userFile.replaceAll('\\', '/')] }));
-  const r = await session(s, { [MAIN]: [agent('test-writer', 'e2e writer')], 'e2e writer': [say('RED')] });
-  for (const k of [MAIN, 'e2e writer']) {
-    assert.ok(r.requests[k][0], `${k} ran: ${story(r)}`);
-    const context = strings(r.requests[k][0]).join('\n');
-    assert.match(context, /E2E PROJECT CLAUDE MD/, `${k} keeps the project's file`);
-    assert.doesNotMatch(context, /E2E USER CLAUDE MD/, `${k} loses the user's file`);
-  }
+  const r = await session(s, { [MAIN]: [say('done')] });
+  const context = strings(r.requests[MAIN][0]).join('\n');
+  assert.match(context, /E2E PROJECT CLAUDE MD/, 'the session keeps the project\'s file');
+  assert.doesNotMatch(context, /E2E USER CLAUDE MD/, 'the session loses the user\'s file');
 });
 
 // #257: a preloaded skill sits ahead of the launch prompt on every launch, so a revision of product-owner or
