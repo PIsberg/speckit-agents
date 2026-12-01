@@ -5780,6 +5780,33 @@ test('#268: a CLAUDE.md that cannot be read is left out, an import of a folder o
   assert.equal(run(none.dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'test-writer', agent_id: 'u2', session_id: 's1' }), null, 'no files, no block');
 });
 
+// #555: claudeMdExcludes from the user's, the project's and the local settings holds for the files the hook gives, as
+// Claude Code applies it to the files it loads: globs and exact paths, against the absolute path.
+test('#555: a file claudeMdExcludes names is not given to the writers, and settings that are not JSON change nothing', () => {
+  const { dir, write: w } = repo();
+  const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skcfg-'));
+  const real = fs.realpathSync.native(dir).split(path.sep).join('/');
+  w('CLAUDE.md', 'ROOT FILE\n@docs/skip.md\n@docs/keep.md\n');
+  w('docs/skip.md', 'SKIPPED IMPORT\n');
+  w('docs/keep.md', 'KEPT IMPORT\n');
+  w('CLAUDE.local.md', 'LOCAL FILE\n');
+  w('.claude/rules/a.md', 'RULE A\n');
+  w('.claude/rules/b.md', '---\npaths: src/**\n---\nRULE B\n');
+  w('.claude/settings.json', JSON.stringify({ claudeMdExcludes: ['**/CLAUDE.local.md', `${real}/docs/s*.md`] }));
+  w('.claude/settings.local.json', JSON.stringify({ claudeMdExcludes: [`${real}/.claude/rules/b.md`] }));
+  fs.writeFileSync(path.join(cfgDir, 'settings.json'), JSON.stringify({ claudeMdExcludes: [`${real}/.claude/rules/a.md`, 7] }));
+  const ctx = ctxOf(dir, 'implementer', 'x1', { CLAUDE_CONFIG_DIR: cfgDir });
+  assert.match(ctx, /ROOT FILE/);
+  assert.match(ctx, /KEPT IMPORT/);
+  assert.doesNotMatch(ctx, /SKIPPED IMPORT|LOCAL FILE|RULE A|rules\/b\.md/);
+  w('.claude/settings.json', '{ not json');
+  fs.writeFileSync(path.join(cfgDir, 'settings.json'), '[]');
+  const plain = ctxOf(dir, 'implementer', 'x2', { CLAUDE_CONFIG_DIR: cfgDir });
+  assert.match(plain, /LOCAL FILE/);
+  assert.match(plain, /RULE A/);
+  assert.doesNotMatch(plain, /rules\/b\.md/, 'the local settings still apply');
+});
+
 // #486: deterministic Test-First commit causality at spec-gatekeeper APPROVED and post-edit Bash check for implementer GREEN.
 test('#486: implementer RESULT: GREEN is sent back once when a production file was written via Write/Edit with no Bash run after it', () => {
   const { dir } = repo();

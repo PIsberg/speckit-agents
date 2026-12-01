@@ -509,6 +509,25 @@ test('#268: project instructions too long for the hook are named for the agent t
   assert.doesNotMatch(writer, /persisted-output|Filler line|E2E USER CLAUDE MD/);
 });
 
+// #555: claudeMdExcludes, which Claude Code applies to every CLAUDE.md and rule file it loads, holds for the files the
+// hook gives the writers too: a glob in the project's settings and an exact path in the user's. The main session is
+// the control for what Claude Code itself does with the same patterns.
+test('#555: a file claudeMdExcludes names reaches neither the main session nor a writer', { skip: noClaude, timeout: 180_000 }, async () => {
+  const s = instructionsRepo(20);
+  const rule = path.join(s.repo, '.claude', 'rules', 'always.md');
+  s.write('.claude/settings.json', JSON.stringify({ claudeMdExcludes: ['**/CLAUDE.local.md'] }));
+  const userSettings = path.join(s.cfg, 'settings.json');
+  const prior = fs.existsSync(userSettings) ? JSON.parse(fs.readFileSync(userSettings, 'utf8')) : {};
+  fs.writeFileSync(userSettings, JSON.stringify({ ...prior, claudeMdExcludes: [fs.realpathSync.native(rule).replaceAll('\\', '/')] }));
+  const r = await session(s, { [MAIN]: [agent('test-writer', 'e2e writer')], 'e2e writer': [say('RED')] });
+  const main = strings(r.requests[MAIN][0] ?? []).join('\n');
+  const writer = strings(r.requests['e2e writer'][0] ?? []).join('\n');
+  assert.match(main, /E2E PROJECT CLAUDE MD/, `the session keeps what is not excluded: ${story(r)}`);
+  assert.doesNotMatch(main, /E2E LOCAL|E2E RULE ALWAYS/, 'Claude Code drops both for the session');
+  assert.match(writer, /E2E PROJECT CLAUDE MD/, `the writer keeps what is not excluded: ${story(r)}`);
+  assert.doesNotMatch(writer, /E2E LOCAL|E2E RULE ALWAYS/, 'the hook drops both for the writer');
+});
+
 // #256: no agent field drops only the user's CLAUDE.md (omitClaudeMd drops the project's too). Since #268 no agent
 // loads it, so what the session-wide claudeMdExcludes, which README's "Context budget" offers, still saves is the main
 // session's copy. This pins that it drops the user's file there and keeps the project's.

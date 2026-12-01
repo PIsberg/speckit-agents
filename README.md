@@ -1881,11 +1881,11 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 928 tests:
+`npm test` runs 930 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 327 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 328 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
@@ -1896,7 +1896,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 10 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 78 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 79 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
@@ -2102,7 +2102,10 @@ need no login and cost nothing.
   not the user's, and spec-auditor's, spec-gatekeeper's and security-reviewer's carry none, but still
   their launch prompt; a second case makes the project file too long for the hook and pins the list
   test-writer gets instead, with no `persisted-output`. Both fail with the hook off
-  ([#268](https://github.com/PIsberg/speckit-agents/issues/268)). A tenth pins that no agent
+  ([#268](https://github.com/PIsberg/speckit-agents/issues/268)). A third excludes `CLAUDE.local.md` by a
+  glob in the project's settings and a rule by its path in the user's `claudeMdExcludes`: neither
+  reaches the main session or test-writer
+  ([#555](https://github.com/PIsberg/speckit-agents/issues/555)). A tenth pins that no agent
   preloads a Spec Kit skill: with a marker in each one, product-owner's, architect's and
   spec-auditor's first requests carry none, while the session lists the skills
   ([#461](https://github.com/PIsberg/speckit-agents/issues/461),
@@ -2680,9 +2683,10 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   rule) belongs in the project's `CLAUDE.md` or the constitution. Also left out: the `CLAUDE.md` of a
   folder above the repository (for a repository under your home folder that includes
   `~/.claude/CLAUDE.md` itself), your rules in `~/.claude/rules/`, and any import or rule whose real
-  path is outside the repository (`@~/...`, `@../...`, a symlink out). A project file you list in
-  `claudeMdExcludes` still reaches the writers
-  ([#555](https://github.com/PIsberg/speckit-agents/issues/555)). Whether Claude Code still loads
+  path is outside the repository (`@~/...`, `@../...`, a symlink out). A file `claudeMdExcludes` names in your,
+  the project's or the local settings is left out for the writers as Claude Code leaves it out for
+  the session ([#555](https://github.com/PIsberg/speckit-agents/issues/555)); the managed settings'
+  list is not read. Whether Claude Code still loads
   a subfolder's `CLAUDE.md` into an agent with `omitClaudeMd` when it reads a file there was not
   checked.
 - **The drift check matches IDs as text.** `tools/drift.mjs` tells feature 003's FR-014 from
