@@ -3100,7 +3100,24 @@ function assignedSlice(type, launch) {
 // repository's CLAUDE.md must not pull the user's other files into an agent.
 const WRITER_AGENTS = ['product-owner', 'architect', 'test-writer', 'implementer', 'load-tester', 'patcher'];
 const CONTEXT_ROOM = 9800;
+// #555: Claude Code skips a CLAUDE.md or rule file that claudeMdExcludes names, in the user's, the project's or the local
+// settings (arrays from each, together), as a glob or an exact path matched against the file's absolute path; the hook
+// does the same for the files it gives. Managed settings are not read. A settings file that is not JSON adds nothing.
+function claudeMdExcluded() {
+  const cfg = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const patterns = [];
+  for (const f of [path.join(cfg, 'settings.json'), path.join(root, '.claude', 'settings.json'), path.join(root, '.claude', 'settings.local.json')]) {
+    let list;
+    try { list = JSON.parse(fs.readFileSync(f, 'utf8'))?.claudeMdExcludes; } catch { continue; }
+    if (Array.isArray(list)) patterns.push(...list.filter((p) => typeof p === 'string' && p.trim()));
+  }
+  const flags = process.platform === 'win32' ? 'i' : '';
+  const res = patterns.map((p) => new RegExp(`^${p.trim().replaceAll('\\', '/').split(/(\*\*\/|\*\*|\*|\?)/).map((part) => (
+    part === '**/' ? '(?:.*/)?' : part === '**' ? '.*' : part === '*' ? '[^/]*' : part === '?' ? '[^/]' : part.replace(/[.+^${}()|[\]\\]/g, '\\$&'))).join('')}$`, flags));
+  return (abs) => { const p = abs.split(path.sep).join('/'); return res.some((re) => re.test(p)); };
+}
 function projectInstructions(room) {
+  const excluded = claudeMdExcluded();
   const seen = new Set();
   const files = [];
   const top = path.resolve(root);
@@ -3112,7 +3129,7 @@ function projectInstructions(room) {
     let key;
     try { key = fs.realpathSync.native(path.resolve(abs)); } catch { return; }
     const rel = inside(key);
-    if (!rel || seen.has(key) || depth > 5) return;
+    if (!rel || seen.has(key) || depth > 5 || excluded(key)) return;
     let text;
     try { if (!fs.statSync(key).isFile()) return; text = fs.readFileSync(key, 'utf8'); } catch { return; }
     seen.add(key);
@@ -3134,6 +3151,7 @@ function projectInstructions(room) {
   try { rules = fs.readdirSync(path.join(top, '.claude', 'rules'), { recursive: true }).map(String).filter((n) => n.endsWith('.md')).sort(); } catch { /* no rules */ }
   for (const n of rules) {
     const abs = path.join(top, '.claude', 'rules', n);
+    try { if (excluded(fs.realpathSync.native(abs))) continue; } catch { continue; }
     let text;
     try { text = fs.readFileSync(abs, 'utf8'); } catch { continue; }
     const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';

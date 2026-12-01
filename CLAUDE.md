@@ -57,7 +57,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   when it builds features here.
 
 ## Verify
-- `npm test`: every suite, no network beyond localhost, 928 tests (the files and what each runs:
+- `npm test`: every suite, no network beyond localhost, 930 tests (the files and what each runs:
   README.md, "Test suite"), through `tools/test.mjs`, which takes `node --test` options and files
   (`node tools/test.mjs --test-name-pattern=x test/hook.test.mjs`). Tests that need `claude` skip
   without it, and `test/e2e-codex.test.mjs` without `codex`. `SPECKIT_E2E_CONCURRENCY=1` runs the e2e tests one by one; `SPECKIT_E2E_TIME_SCALE=3`
@@ -88,7 +88,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
 - Hooks fail open when they crash. Any change that can make the script throw needs a test.
 - Every agent declares `omitClaudeMd: true`, so none starts with the user's or the project's `CLAUDE.md`;
   the six that write get the project's files and `.claude/rules/` from `projectInstructions` in the hook at
-  `SubagentStart`, never the user's (#268). Held by `test/prompt-caching.test.mjs` and `test/hook.test.mjs`;
+  `SubagentStart`, never the user's (#268), skipping what `claudeMdExcludes` names (#555). Held by `test/prompt-caching.test.mjs` and `test/hook.test.mjs`;
   that Claude Code leaves them out and the hook's block arrives whole, by `test/e2e.test.mjs`. A rule a read-only
   agent must check goes in the constitution.
 - `ROLE_LANES` in the hook equals each agent's `scope` rule in its frontmatter (the role skills'
