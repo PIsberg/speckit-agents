@@ -5000,6 +5000,27 @@ test('012 T014 FR-013 contract 6: a start probe of 10^9 ms and idle start gives 
   assert.doesNotMatch(r.stdout, /slower/);
 });
 
+// #559: 35 of 35 load runs warned noisy; nothing showed the reading follows the machine's load at all.
+test('#559 012 FR-013: with every core spinning, the probe reads 80% busy or more and warns', async () => {
+  const loop = 'const end = Date.now() + 20000; while (Date.now() < end) {}';
+  const kids = Array.from({ length: os.availableParallelism() }, () => spawn(process.execPath, ['-e', loop], { stdio: 'ignore' }));
+  try {
+    await new Promise((r) => setTimeout(r, 500));
+    const r = await new Promise((resolve) => {
+      const p = spawn(process.execPath, [HOOK, 'probe', '--since', '0,1000000000'], { cwd: os.tmpdir() });
+      let out = '';
+      p.stdout.on('data', (d) => { out += d; });
+      p.on('close', (status) => resolve({ status, out }));
+    });
+    assert.equal(r.status, 0, r.out);
+    const busy = Number(/^probe: busy (\d+)%/m.exec(r.out)?.[1]);
+    assert.ok(busy >= 80, `busy ${busy}% with ${kids.length} spinning processes: ${r.out}`);
+    assert.match(r.out, /^noisy: other processes used \d+% of the machine \(10% or more\)$/m);
+  } finally {
+    for (const k of kids) k.kill();
+  }
+});
+
 test('012 T014 FR-013 contract 6: malformed --since values exit 1 with one refusal line and no stack', () => {
   for (const v of ['abc', '5', '1,2,3', '-1,5', '5,0', '5,x', '']) {
     const r = probe('--since', v);

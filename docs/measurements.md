@@ -1760,10 +1760,13 @@ Then the same with `--skill-agents --case load-quadratic`. All six cases ran fre
 35 runs, $12.15 (the cells are rounded; the attempt of `load-skipped` #5 the interruption cut short is not counted). Every run
 said its word; none was refused or cut short by the plan's limit.
 
-- **`load-noisy` does not show SC-006 here.** All 35 reports carried a `noisy:` line, not only the 5 with busy loops:
-  other processes at 46% to 81% in `load-noisy`, 10% to 100% in the other cases. The probe reads the whole machine,
-  with the session driving the agent in it, against a fixed 10%, so on this machine every `load-linear` run would also
-  have scored right as `load-noisy` ([#559](https://github.com/PIsberg/speckit-agents/issues/559)).
+- **Every run warned `noisy:`, and the warnings were most likely true.** All 35 reports carried a `noisy:` line, not
+  only the 5 with busy loops: other processes at 46% to 81% in `load-noisy`, 10% to 100% in the other cases. Other
+  sessions shared the machine all day: at 21:48 UTC, with no eval running, 12 probes read 34% to 100%, a vitest run
+  of another repository and the virus scanner the largest users. The probe reads the whole machine against a fixed 10%, so it was right to
+  warn. What this sweep cannot show is the other half: no run was quiet, so a quiet run that stays silent is still
+  unmeasured, and on this machine every `load-linear` run would also have scored right as `load-noisy`
+  ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). `test/hook.test.mjs` now shows, at $0, that the reading rises past 80% with every core spinning.
 - **How the line was written.** 9 of 35 reports wrote it as a list item, some in backticks, where
   `agents/load-tester.md` asks for lines starting `noisy:`; `load-noisy` #3 was one, and the scorer, which read only
   the bare form, marked it wrong. Nothing else reads that line, so `tools/eval.mjs` now accepts a list marker and a
