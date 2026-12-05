@@ -2021,10 +2021,11 @@ test('#548 on Windows with USERPROFILE and a Git Bash HOME, the memory goes unde
   const seen = await plainWorld(on)
   await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
   expect((await cmd($, 'note here')).text).toBe('pinned n1.')
-  // The kit's fs hooks log paths through posix(), which drops the drive letter.
-  expect(seen.writes.map(w => w.path)).toEqual([
-    '/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.json', '/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.folder',
-  ])
+  // On Windows the kit's posix() drops the drive letter; elsewhere the engine reads C:/... as a relative path.
+  // Either way the path ends in USERPROFILE's folder, and H: is nowhere.
+  const tails = seen.writes.map(w => w.path.slice(w.path.indexOf('/Users/me/')))
+  expect(tails).toEqual(['/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.json', '/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.folder'])
+  expect(seen.writes.some(w => w.path.includes('H:'))).toBe(false)
 })
 
 test('#548 M-8 inside a git repository whose git does not answer, no second memory is kept under the config folder', async ($, on) => {
