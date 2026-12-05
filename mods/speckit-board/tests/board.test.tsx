@@ -1896,7 +1896,8 @@ const some = (n: number, status = (_i: number) => 'open') =>
 const quiet = async (seen: { clock: MockClock }) => { await seen.clock.settle(); await sleep(60); await seen.clock.settle() }
 const M1 = `memory not read: ${MEM} cannot be read; /speckit-board forget starts it over.`
 const M2 = `memory not read: ${MEM} is version 2, this board reads version 1; it is left as it is.`
-const M6 = 'no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME or USERPROFILE is set to find the Claude Code config folder.'
+const M6 = 'no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.'
+const M8 = 'no memory here: this folder is in a git repository, but git did not answer, so its .git folder was not found; the next session start tries again.'
 // #548: outside git the memory is a file per folder under the config folder, named by a hash of the folder's path.
 const CFG_MEM = '/cfg/speckit-board/memory'
 const PLAIN_MEM = `${CFG_MEM}/9131cfbdac9dd607.json`
@@ -1949,6 +1950,8 @@ test('013 FR-002 US1-4 SC-003 with the history off no prompt text is kept; turni
 })
 
 test('013 FR-010 D2 a git repository with no .specify/: no toast, band row or write at start; history on works there, nothing else does', async ($, on) => {
+  // #548: the config folder is known, and a git repository still keeps its memory in .git.
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/home/me' })
   const seen = await world(on, {}, NO_RECORDS)
   await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
   expect(seen.toasts).toEqual([])
@@ -2007,6 +2010,48 @@ test('#548 a session start reads the memory folder to forget gone folders, and s
   expect(seen.listed).toContain(CFG_MEM)
   expect(seen.toasts).toEqual(['001-x. /speckit-board opens the board'])
   expect((await cmd($, 'status')).text).toMatch(/^001-x/)
+  // The kit answers no fs.remove on any version CI runs (#557): both files stay.
+  await quiet(seen)
+  expect(seen.files[`${CFG_MEM}/aa.json`]).toBeDefined()
+  expect(seen.files[`${CFG_MEM}/aa.folder`]).toBeDefined()
+})
+
+test('#548 on Windows with USERPROFILE and a Git Bash HOME, the memory goes under USERPROFILE', async ($, on) => {
+  mock.env(on, { USERPROFILE: 'C:\\Users\\me', HOME: 'H:\\' })
+  const seen = await plainWorld(on)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  expect((await cmd($, 'note here')).text).toBe('pinned n1.')
+  // The kit's fs hooks log paths through posix(), which drops the drive letter.
+  expect(seen.writes.map(w => w.path)).toEqual([
+    '/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.json', '/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.folder',
+  ])
+})
+
+test('#548 M-8 inside a git repository whose git does not answer, no second memory is kept under the config folder', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const seen = await world(on, {
+    '/plain/.git/HEAD': 'ref: refs/heads/main',
+    '/plain/.specify/feature.json': JSON.stringify({ feature_directory: FEATURE }),
+    [`/plain/${FEATURE}/tasks.md`]: UNTICKED,
+  }, NO_RECORDS)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  for (const arg of ['history on', 'note x', 'memory']) expect((await cmd($, arg)).text, arg).toBe(M8)
+  await send($, 'not kept')
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+})
+
+test('#548 the folder file is written again by the next change when another session removed it', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const seen = await plainWorld(on)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  await cmd($, 'note one')
+  expect(seen.files[PLAIN_SIDE]).toBe('/plain\n')
+  delete seen.files[PLAIN_SIDE]
+  await cmd($, 'note two')
+  expect(seen.writes.map(w => w.path)).toEqual([PLAIN_MEM, PLAIN_SIDE, PLAIN_MEM, PLAIN_SIDE])
+  await cmd($, 'note three')
+  expect(seen.writes.filter(w => w.path === PLAIN_SIDE)).toHaveLength(2)
 })
 
 test("013 FR-013 D4 a file changed by another session between two prompts keeps both sessions' entries", async ($, on) => {

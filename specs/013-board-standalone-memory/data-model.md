@@ -7,6 +7,12 @@
 is `${repo.stateDir}/board-memory.json` (`hooks/register.tsx: findRepo`). One per repository; never in
 the work tree, never sent anywhere (FR-010).
 
+Outside git (#548): `<config>/speckit-board/memory/<hash>.json`, where `<config>` is `CLAUDE_CONFIG_DIR`, else
+`USERPROFILE/.claude`, else `HOME/.claude` (`memory.ts: configDirOf`), and `<hash>` the first 16 hex digits of the
+SHA-256 of the folder's path (a Windows path lower-cased with forward slashes; `memoryFileFor`). Beside it,
+`<hash>.folder` holds the folder's path and a newline, for the cleanup of gone folders (`forgetGoneFolders`). The
+memory file's form is the same.
+
 **Form** (version 1):
 
 ```json

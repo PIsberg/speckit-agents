@@ -46,8 +46,9 @@ export function parseMemory(text: string | null | undefined): { memory: SpeckitM
   return { memory: v as unknown as SpeckitMemory }
 }
 
-export function memoryNoticeText(n: MemoryNotice | 'no-place', file: string): string {
-  if (n === 'no-place') return 'no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME or USERPROFILE is set to find the Claude Code config folder.'
+export function memoryNoticeText(n: MemoryNotice | 'no-place' | 'git-silent', file: string): string {
+  if (n === 'no-place') return 'no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.'
+  if (n === 'git-silent') return 'no memory here: this folder is in a git repository, but git did not answer, so its .git folder was not found; the next session start tries again.'
   if (n.kind === 'version') {
     return `memory not read: ${file} is version ${String(n.version)}, this board reads version 1; it is left as it is.`
   }
@@ -188,23 +189,37 @@ export function resumeLine(view: SpeckitMemoryView, feature: string | undefined,
 }
 
 // #548: outside a git repository the memory is a file per folder under the Claude Code config folder:
-// CLAUDE_CONFIG_DIR, else HOME/.claude, else USERPROFILE/.claude (Windows). Null when none is set.
-const slashed = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '')
+// CLAUDE_CONFIG_DIR, else USERPROFILE/.claude, else HOME/.claude. USERPROFILE before HOME because on Windows
+// Claude Code's home is USERPROFILE (Node's os.homedir() ignores HOME there), and a Git Bash HOME may differ;
+// elsewhere USERPROFILE is unset. Null when none is set.
+const isWindowsPath = (p: string) => /^[A-Za-z]:|^\\\\/.test(p)
+// Forward slashes for a Windows path only (a backslash is an ordinary character in a POSIX name), no trailing slash.
+const slashed = (p: string) => (isWindowsPath(p) ? p.replace(/\\/g, '/') : p).replace(/(?<=.)\/+$/, '')
 export function configDirOf(env: { claudeConfigDir?: string, home?: string, userProfile?: string }): string | null {
   if (env.claudeConfigDir) return slashed(env.claudeConfigDir)
-  const home = env.home || env.userProfile
+  const home = env.userProfile || env.home
   return home ? `${slashed(home)}/.claude` : null
 }
 
 // The folder's memory file and the file beside it that names the folder, which the cleanup reads. The name
-// is the first 16 hex digits of the SHA-256 of the folder's path, with forward slashes and a lower-case
-// drive letter, so C:\x and c:/x share one memory.
+// is the first 16 hex digits of the SHA-256 of the folder's path; a Windows path is compared with forward
+// slashes and in lower case, as Windows compares names, so C:\Users\Me and c:/users/me share one memory.
 export async function memoryFileFor(configDir: string, folder: string): Promise<{ file: string, sidecar: string }> {
-  const key = slashed(folder).replace(/^([A-Za-z]):/, (_, d: string) => `${d.toLowerCase()}:`)
+  const key = isWindowsPath(folder) ? slashed(folder).toLowerCase() : slashed(folder)
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
   const name = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16)
   const dir = `${configDir}/speckit-board/memory`
   return { file: `${dir}/${name}.json`, sidecar: `${dir}/${name}.folder` }
+}
+
+// The folder above, for the cleanup's check; null for a drive root, a child of / and a relative name, which
+// the cleanup never removes. A drive's top folder has the drive root as parent (`C:/x` gives `C:/`, not the
+// drive-relative `C:`).
+export function parentFolder(folder: string): string | null {
+  const cut = folder.lastIndexOf('/')
+  if (cut <= 0 || cut === folder.length - 1) return null
+  const parent = folder.slice(0, cut)
+  return /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent
 }
 
 export const MAX_FOLDERS_CHECKED = 20
@@ -216,29 +231,35 @@ type MemoryDirIo = {
   remove: (path: string) => Promise<void>
 }
 
-// #548's cleanup rule: a memory whose folder is gone while the folder above it is still there is removed,
-// with its folder file. A gone parent (an unplugged drive, a share not mounted) keeps it, and so does any
-// read or check that fails. An engine with no remove (Claude Code before 2.1.333) removes nothing. Checks
-// at most MAX_FOLDERS_CHECKED folders a call; answers the paths removed, and never throws.
-export async function forgetGoneFolders(dir: string, io: MemoryDirIo): Promise<string[]> {
+// #548's cleanup rule. A memory is removed, with its folder file, only when all of these hold: the folder file
+// names a folder whose memory is this very file (a truncated or edited folder file never matches); that
+// folder is gone; the folder above it exists and is not empty (an unplugged drive, or a mount point left
+// empty by an unmounted volume, keeps it). Any read, check or removal that fails keeps it; a memory that
+// could not be removed keeps its folder file, so the next start tries again. An engine with no remove
+// (Claude Code before 2.1.333) therefore removes nothing. Checks at most MAX_FOLDERS_CHECKED folder files a
+// call, starting at `from` (mod the count) so that live folders listed first do not hide gone ones for
+// ever. Answers the paths removed; never throws.
+export async function forgetGoneFolders(configDir: string, io: MemoryDirIo, from = 0): Promise<string[]> {
+  const dir = `${configDir}/speckit-board/memory`
   const removed: string[] = []
-  let names: readonly { name: string }[]
-  try { names = await io.list(dir) } catch { return removed }
-  const folders = names.map(n => n.name).filter(n => n.endsWith('.folder')).slice(0, MAX_FOLDERS_CHECKED)
-  for (const name of folders) {
+  let names: string[]
+  try { names = (await io.list(dir)).map(n => n.name).filter(n => n.endsWith('.folder')).sort() } catch { return removed }
+  const first = names.length ? ((from % names.length) + names.length) % names.length : 0
+  const turn = [...names.slice(first), ...names.slice(0, first)].slice(0, MAX_FOLDERS_CHECKED)
+  for (const name of turn) {
     try {
-      const folder = slashed((await io.read(`${dir}/${name}`)).trim())
-      if (!folder) continue
-      const parent = folder.slice(0, folder.lastIndexOf('/'))
-      if (!parent || await io.exists(folder) || !(await io.exists(parent))) continue
-      const stem = `${dir}/${name.slice(0, -'.folder'.length)}`
-      // The memory first: a folder file left alone is checked again at the next start.
-      for (const path of [`${stem}.json`, `${stem}.folder`]) {
-        try { await io.remove(path); removed.push(path) } catch (err) { if (err instanceof TypeError) throw err }
+      const sidecar = `${dir}/${name}`
+      const folder = (await io.read(sidecar)).replace(/\r?\n$/, '')
+      if (!folder || (await memoryFileFor(configDir, folder)).sidecar !== sidecar) continue
+      const parent = parentFolder(slashed(folder))
+      if (!parent || await io.exists(folder) || !(await io.exists(parent)) || (await io.list(parent)).length === 0) continue
+      const memory = sidecar.replace(/\.folder$/, '.json')
+      try { await io.remove(memory); removed.push(memory) } catch {
+        if (await io.exists(memory)) continue
       }
-    } catch (err) {
-      if (err instanceof TypeError) return removed
-    }
+      await io.remove(sidecar)
+      removed.push(sidecar)
+    } catch { /* kept; checked again at the next start */ }
   }
   return removed
 }

@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   EMPTY_MEMORY, MEMORY_VERSION, addPrompt, configDirOf, firstLine, forgetAll, forgetGoneFolders, isRecorded, memoryFileFor,
-  memoryNoticeText, parseMemory, pinNote, removeNote, setHistory, setStatus,
+  memoryNoticeText, parentFolder, parseMemory, pinNote, removeNote, setHistory, setStatus,
 } from '../hooks/memory'
 
 // 013-board-standalone-memory: the memory's rules, as pure functions on the memory just read.
@@ -265,7 +265,9 @@ test('013 FR-017 M-1 M-2 M-6 the notice lines', () => {
   expect(memoryNoticeText({ kind: 'version', version: 3 }, file))
     .toBe(`memory not read: ${file} is version 3, this board reads version 1; it is left as it is.`)
   expect(memoryNoticeText('no-place', file))
-    .toBe('no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME or USERPROFILE is set to find the Claude Code config folder.')
+    .toBe('no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.')
+  expect(memoryNoticeText('git-silent', file))
+    .toBe('no memory here: this folder is in a git repository, but git did not answer, so its .git folder was not found; the next session start tries again.')
 })
 
 test('013 FR-001 FR-002 FR-014 which prompts are kept: the real user, typed, bridged or from the SDK', () => {
@@ -286,70 +288,124 @@ test('013 US1-6 which prompts are kept: no slash command, no meta prompt, no oth
 })
 
 // #548: outside a git repository the memory is a file per folder under the Claude Code config folder.
-test('#548 the config folder: CLAUDE_CONFIG_DIR, else HOME/.claude, else USERPROFILE/.claude, with forward slashes', () => {
+test('#548 the config folder: CLAUDE_CONFIG_DIR, else USERPROFILE/.claude, else HOME/.claude, with forward slashes', () => {
   expect(configDirOf({ claudeConfigDir: '/cfg/', home: '/home/me', userProfile: 'C:\\Users\\me' })).toBe('/cfg')
+  // Windows: Claude Code's home is USERPROFILE even where a Git Bash HOME says otherwise.
+  expect(configDirOf({ home: 'H:\\', userProfile: 'C:\\Users\\me' })).toBe('C:/Users/me/.claude')
   expect(configDirOf({ home: '/home/me' })).toBe('/home/me/.claude')
   expect(configDirOf({ userProfile: 'C:\\Users\\me' })).toBe('C:/Users/me/.claude')
   expect(configDirOf({ claudeConfigDir: '', home: '', userProfile: '' })).toBeNull()
   expect(configDirOf({})).toBeNull()
 })
 
-test('#548 a folder\'s memory file is named by a hash of its path; the drive letter\'s case and the slashes do not change it', async () => {
+test('#548 a folder\'s memory file is named by a hash of its path; a Windows path is compared in lower case with either slash', async () => {
   expect(await memoryFileFor('/cfg', '/plain')).toEqual({
     file: '/cfg/speckit-board/memory/9131cfbdac9dd607.json', sidecar: '/cfg/speckit-board/memory/9131cfbdac9dd607.folder',
   })
   expect(await memoryFileFor('/cfg', '/plain/')).toEqual(await memoryFileFor('/cfg', '/plain'))
-  const win = await memoryFileFor('/cfg', 'C:\\Users\\me\\proj')
-  expect(win.file).toBe('/cfg/speckit-board/memory/3a50c92a124ec63c.json')
-  expect(await memoryFileFor('/cfg', 'c:/Users/me/proj')).toEqual(win)
-  expect((await memoryFileFor('/cfg', '/plain/sub')).file).not.toBe(win.file)
+  const win = await memoryFileFor('/cfg', 'C:\\Users\\Me\\Proj')
+  expect(win.file).toBe('/cfg/speckit-board/memory/80e537bce8d64b25.json')
+  expect(await memoryFileFor('/cfg', 'c:/users/me/proj')).toEqual(win)
+  // On POSIX a backslash is part of a name, and case matters.
+  expect((await memoryFileFor('/cfg', '/home/me/a\\b')).file).toBe('/cfg/speckit-board/memory/551aab681eef562a.json')
+  expect((await memoryFileFor('/cfg', '/home/me/a/b')).file).toBe('/cfg/speckit-board/memory/8f9176ddad13dbd0.json')
+  expect((await memoryFileFor('/cfg', '/Plain')).file).not.toBe((await memoryFileFor('/cfg', '/plain')).file)
 })
 
-// A folder on disk, for forgetGoneFolders: files with their text, folders that exist, and what was removed.
-const disk = (files: Record<string, string>, folders: string[], opts: { noRemove?: boolean, existsFails?: string } = {}) => {
+test('#548 the folder above: a drive\'s top folder has the drive root; a drive root, a child of / and a bare name have none', () => {
+  expect(parentFolder('/work/proj')).toBe('/work')
+  expect(parentFolder('C:/proj')).toBe('C:/')
+  expect(parentFolder('C:/Users/me')).toBe('C:/Users')
+  for (const f of ['E:', 'E:/', '/proj', 'proj', '/']) expect(parentFolder(f), f).toBeNull()
+})
+
+// The config folder on disk, for forgetGoneFolders: files with their text, folders that exist (each one also
+// listing as non-empty unless named in `empty`), and what was removed.
+const CFG = '/cfg'
+const DIR = `${CFG}/speckit-board/memory`
+type Opts = { noRemove?: boolean, existsFails?: string, empty?: string[], locked?: string, listed?: string[] }
+const disk = (files: Record<string, string>, folders: string[], opts: Opts = {}) => {
   const removed: string[] = []
   const io = {
-    list: async (dir: string) => Object.keys(files).filter(f => f.startsWith(`${dir}/`)).map(f => ({ name: f.slice(dir.length + 1), isDirectory: false })),
+    list: async (dir: string) => {
+      if (dir !== DIR) return opts.empty?.includes(dir) ? [] : [{ name: 'something' }]
+      return [...Object.keys(files).filter(f => f.startsWith(`${dir}/`)).map(f => f.slice(dir.length + 1)), ...(opts.listed ?? [])].map(name => ({ name }))
+    },
     read: async (path: string) => { if (!(path in files)) throw new Error(`ENOENT ${path}`); return files[path]! },
-    exists: async (path: string) => { if (path === opts.existsFails) throw new Error('EIO'); return folders.includes(path) },
-    remove: async (path: string) => { if (opts.noRemove) throw new TypeError('$.fs.remove is not a function'); removed.push(path); delete files[path] },
+    exists: async (path: string) => { if (path === opts.existsFails) throw new Error('EIO'); return folders.includes(path) || path in files },
+    remove: async (path: string) => {
+      if (opts.noRemove) throw new TypeError('$.fs.remove is not a function')
+      if (path === opts.locked) throw new Error('EBUSY')
+      removed.push(path); delete files[path]
+    },
   }
   return { io, removed, files }
 }
-const DIR = '/cfg/speckit-board/memory'
+// A memory and its folder file, as the board writes them for `folder`.
+const kept = async (folder: string, text = `${folder}\n`) => {
+  const at = await memoryFileFor(CFG, folder)
+  return { at, files: { [at.file]: '{}', [at.sidecar]: text } }
+}
 
 test('#548 a memory whose folder is gone, in a parent that is still there, is removed with its folder file', async () => {
-  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: '/work/gone\n', [`${DIR}/b.json`]: '{}', [`${DIR}/b.folder`]: '/work/here\n' }, ['/work', '/work/here'])
-  expect(await forgetGoneFolders(DIR, d.io)).toEqual([`${DIR}/a.json`, `${DIR}/a.folder`])
-  expect(d.removed).toEqual([`${DIR}/a.json`, `${DIR}/a.folder`])
-  expect(Object.keys(d.files).sort()).toEqual([`${DIR}/b.folder`, `${DIR}/b.json`])
+  const gone = await kept('/work/gone'), here = await kept('/work/here')
+  const d = disk({ ...gone.files, ...here.files }, ['/work', '/work/here'])
+  expect(await forgetGoneFolders(CFG, d.io)).toEqual([gone.at.file, gone.at.sidecar])
+  expect(Object.keys(d.files).sort()).toEqual(Object.keys(here.files).sort())
 })
 
-test('#548 a folder whose parent is gone too (an unplugged drive, a share not mounted) keeps its memory', async () => {
-  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: 'E:/proj\n' }, [])
-  expect(await forgetGoneFolders(DIR, d.io)).toEqual([])
-  expect(d.removed).toEqual([])
+test('#548 a Windows folder file with backslashes and CRLF still matches its memory', async () => {
+  const gone = await kept('C:\\work\\gone', 'C:\\work\\gone\r\n')
+  const d = disk(gone.files, ['C:/work'])
+  expect(await forgetGoneFolders(CFG, d.io)).toEqual([gone.at.file, gone.at.sidecar])
 })
 
-test('#548 nothing is removed when the folder file is unreadable or blank, or the existence check fails', async () => {
-  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: '  \n', [`${DIR}/c.json`]: '{}', [`${DIR}/c.folder`]: '/work/c\n' },
-    ['/work'], { existsFails: '/work/c' })
-  expect(await forgetGoneFolders(DIR, d.io)).toEqual([])
-  const lone = disk({ [`${DIR}/x.json`]: '{}' }, ['/work'])
-  expect(await forgetGoneFolders(DIR, lone.io)).toEqual([])
+test('#548 kept: a parent gone too, a parent left empty (an unmounted volume), a drive root, a child of /', async () => {
+  const drive = await kept('E:/proj'), mount = await kept('/mnt/data/proj'), root = await kept('E:\\'), top = await kept('/proj')
+  const d = disk({ ...drive.files, ...mount.files, ...root.files, ...top.files }, ['/mnt/data', '/'], { empty: ['/mnt/data'] })
+  expect(await forgetGoneFolders(CFG, d.io)).toEqual([])
+})
+
+test('#548 kept: a folder file that names another memory\'s folder, one with a trailing space, or a blank one', async () => {
+  const gone = await kept('/work/gone')
+  // A trailing space is part of the name: the live folder "/work/proj " is not "/work/proj".
+  const spaced = await kept('/work/proj ')
+  const blank = await kept('/work/blank', '  \n')
+  const d = disk({ [gone.at.file]: '{}', [gone.at.sidecar]: '/work/other\n', ...spaced.files, ...blank.files }, ['/work', '/work/proj '])
+  expect(await forgetGoneFolders(CFG, d.io)).toEqual([])
+})
+
+test('#548 kept: a folder file that cannot be read, an existence check that fails', async () => {
+  const c = await kept('/work/c')
+  const d = disk(c.files, ['/work'], { existsFails: '/work/c', listed: ['unreadable.folder'] })
+  expect(await forgetGoneFolders(CFG, d.io)).toEqual([])
+})
+
+test('#548 a memory that cannot be removed (locked) keeps its folder file, so the next start tries again', async () => {
+  const gone = await kept('/work/gone')
+  const d = disk(gone.files, ['/work'], { locked: gone.at.file })
+  expect(await forgetGoneFolders(CFG, d.io)).toEqual([])
+  expect(Object.keys(d.files).sort()).toEqual([gone.at.file, gone.at.sidecar].sort())
 })
 
 test('#548 an engine with no remove (before Claude Code 2.1.333) keeps every file and does not throw', async () => {
-  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: '/work/gone\n' }, ['/work'], { noRemove: true })
-  expect(await forgetGoneFolders(DIR, d.io)).toEqual([])
+  const gone = await kept('/work/gone')
+  const d = disk(gone.files, ['/work'], { noRemove: true })
+  expect(await forgetGoneFolders(CFG, d.io)).toEqual([])
   expect(Object.keys(d.files)).toHaveLength(2)
   const broken = { ...d.io, list: async () => { throw new Error('ENOENT') } }
-  expect(await forgetGoneFolders(DIR, broken)).toEqual([])
+  expect(await forgetGoneFolders(CFG, broken)).toEqual([])
 })
 
-test('#548 one session start checks at most 20 folders', async () => {
+test('#548 one call checks at most 20 folder files, from a moving start, so the ones sorted last are reached too', async () => {
   const files: Record<string, string> = {}
-  for (let i = 0; i < 25; i++) { files[`${DIR}/m${i}.json`] = '{}'; files[`${DIR}/m${i}.folder`] = `/work/gone${i}\n` }
-  const d = disk(files, ['/work'])
-  expect(await forgetGoneFolders(DIR, d.io)).toHaveLength(40)
+  for (let i = 0; i < 21; i++) Object.assign(files, (await kept(`/work/gone${i}`)).files)
+  const last = Object.keys(files).filter(f => f.endsWith('.folder')).sort()[20]!
+  const fromStart = await forgetGoneFolders(CFG, disk({ ...files }, ['/work']).io, 0)
+  expect(fromStart).toHaveLength(40)
+  expect(fromStart).not.toContain(last)
+  const moved = await forgetGoneFolders(CFG, disk({ ...files }, ['/work']).io, 20)
+  expect(moved).toHaveLength(40)
+  expect(moved).toContain(last)
+  expect(await forgetGoneFolders(CFG, disk({ ...files }, ['/work']).io, 41)).toEqual(moved)
 })

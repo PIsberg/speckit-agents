@@ -1780,13 +1780,17 @@ It reads what the guardrails already keep, so it cannot disagree with the gate:
   every change and written by the mod only (not in `$.store`, plan D3): at most 200 prompts and 50 notes, version 1.
   A git repository without `.specify/` keeps it too, and the memory commands work there. Outside git (#548) each folder
   (the Spec Kit folder, else the session's folder) keeps its memory in the Claude Code config folder
-  (`CLAUDE_CONFIG_DIR`, else `~/.claude`): `speckit-board/memory/<hash>.json`, named by the first 16 hex digits of the
-  SHA-256 of the folder's path, with `<hash>.folder` beside it naming the folder. At each session start the board checks
-  up to 20 of those folders and removes the memory of one that is gone while the folder above it is still there (an
-  unplugged drive keeps it); Claude Code before 2.1.333 has no file removal, so there they stay. With neither git nor a
-  config folder to find, there is no memory (`no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME
-  or USERPROFILE is set to find the Claude Code config folder.`). A file the board cannot read,
-  or of another version, is never overwritten: the pane and the resume row say so, and `forget` starts it over.
+  (`CLAUDE_CONFIG_DIR`, else `%USERPROFILE%\.claude` on Windows, else `$HOME/.claude`): `speckit-board/memory/<hash>.json`,
+  named by the first 16 hex digits of the SHA-256 of the folder's path (a Windows path in lower case with forward
+  slashes), with `<hash>.folder` beside it naming the folder. At each session start the board checks up to 20 of those
+  folder files, from a place that moves with the clock, and removes a memory only when its folder is gone and the
+  folder above it exists and is not empty: an unplugged drive, or a mount point left empty by an unmounted volume,
+  keeps it, and so does a folder directly under `/` or a drive root, which is never removed. A memory that cannot be
+  removed keeps its folder file for the next try. Claude Code before 2.1.333 has no file removal, so there they stay.
+  Inside a git repository whose git does not answer, there is no memory (`no memory here: this folder is in a git
+  repository, but git did not answer, ...`), not a second one in the config folder; with neither git nor a config
+  folder to find, none either (`no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or
+  HOME is set to find the Claude Code config folder.`). `forget` empties the memory and keeps its files. A file the board cannot read,
 - **Usage.** `$.session.usage()`, read at the start, on the 4-second poll and after each turn (one read at a time), and each `turn.complete`'s `usage`, summed per model for the token counts, the estimate and each agent's row.
 - **Files.** `.specify/feature.json`, the feature's `spec.md`, `plan.md` and `tasks.md`, and the
   verdict, retry and gatekeeper files under `.git/speckit-team/` ([State](#state)).
@@ -2861,6 +2865,9 @@ allow rule it added, and leaves nothing of the installer's behind:
   line if the installer wrote it and it is still `"0"`, are removed, in the file's own format. Your
   own empty `"hooks": {}`, event lists, `"permissions": {}` or `"allow": []` are kept. No backup is made at uninstall, and the install-time copy
   is deleted.
+- **The board's memory stays:** `.git/speckit-team/board-memory.json` in each repository, and outside git
+  `speckit-board/memory/` in the Claude Code config folder (#548), with the first lines of prompts if history was on
+  and each folder's path. Delete them by hand if you want them gone.
 - **Files:** only files that carry the installer's marker are removed; a same-named file you wrote
   is left alone. An agent that `--force` replaced is put back.
 - **Directories:** only `agents/`, `hooks/` or `skills/` that the install created, and only if

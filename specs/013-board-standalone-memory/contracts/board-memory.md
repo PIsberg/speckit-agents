@@ -2,7 +2,7 @@
 
 A public contract (constitution V): the arguments are added to `/speckit-board`, none is changed.
 Claude Code names the plugin before an answer, so the texts do not repeat it. `<file>` below is the
-memory file's absolute path (data-model.md). Where the memory cannot be used (M-1, M-2, M-6), each
+memory file's absolute path (data-model.md). Where the memory cannot be used (M-1, M-2, M-6, M-8), each
 command answers that notice line and changes nothing, except `forget` on M-1.
 
 ## Which prompts are kept
@@ -27,8 +27,9 @@ Remote Control, `claude -p`). The hook returns `next(e)` with `e` as it came, wh
 | C-9 | any other argument | `unknown argument "<arg>": use status, refresh, band, clear, memory, history, mark, note, unpin or forget.` (the `argumentHint` lists the same) |
 
 `status`, `refresh`, `band`, `clear` and the bare command are unchanged; `clear` does not touch the
-memory. Outside a folder with `.specify/` and outside a git repository, every argument answers N-1 as
-today; in a git repository without `.specify/` (plan D2), C-1 to C-8 work and the others answer N-1.
+memory. In a git repository without `.specify/` (plan D2), and outside git wherever a Claude Code config folder
+is found (#548), C-1 to C-8 work and the others answer N-1; outside git with no config folder, C-1 to C-8 answer
+M-6 and the others N-1.
 
 ## The memory pane (`speckit-memory`, title `Memory`)
 
@@ -38,7 +39,7 @@ page as the task list does (`↑ <n> more`, `↓ <n> more`, the wheel), `hooks/m
 | ID | Row |
 |---|---|
 | P-1 | `MEMORY`, bold |
-| P-2 | the notice line, when there is one (M-1, M-2, M-6); with M-1 or M-2 nothing else but P-6 |
+| P-2 | the notice line, when there is one (M-1, M-2, M-6, M-8); with M-1 or M-2 nothing else but P-6 |
 | P-3 | `Notes`, then one row a note, newest first: its glyph, id, text, then `[ done ]` (open) or `[ reopen ]` (done), and `[ unpin ]`. With none, the title is left out |
 | P-4 | `Prompts`, then one row a prompt, newest first: glyph, id, age (`hooks/model.ts: since`, then ` ago`), first line, and the progress of its feature's tasks now (`013-board-standalone-memory 6/10`; nothing when it had no feature or the folder has no tasks.md), then `[ done ]` `[ drop ]` (open) or `[ reopen ]`. With the history off, M-4 follows the title; with no prompt and the history on, `no prompt kept yet` |
 | P-5 | M-5 |
@@ -67,5 +68,6 @@ feature, or no `.specify/`), it is the band's only row.
 | M-3 | a refused write, toasted once until a write succeeds: `board could not keep the memory: <error>` |
 | M-4 | `history is off: /speckit-board history on keeps the first line of each prompt here.` |
 | M-5 | `tips: Claude Code passes its tips to no plugin, so the board keeps none.` |
-| M-6 | `no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME or USERPROFILE is set to find the Claude Code config folder.` (#548: outside git the memory is under the config folder; M-6 only when none of the three is set) |
+| M-6 | `no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.` (#548: outside git the memory is under the config folder; M-6 only when none of the three is set) |
+| M-8 | `no memory here: this folder is in a git repository, but git did not answer, so its .git folder was not found; the next session start tries again.` (#548: a `.git` here or above, and git printed no common dir; no second memory under the config folder) |
 | M-7 | the toast when the limit drops an open entry (plan D5): `memory full: dropped open <id> "<text>"` |

@@ -816,7 +816,8 @@ on `--model haiku`, $0.045 in all.
 Headless, at $0 (no model call: `claude -p "/<command>" --plugin-dir <copy>`, the mod from branch
 `548-memory-outside-git` renamed `speckit-board-dev` so the installed board was untouched), in a scratch folder that is
 not a git repository, Windows 11. On Claude Code 2.1.337, `note probe 548` answered `pinned n1.` and wrote
-`~/.claude/speckit-board/memory/6ee734401399c401.json` and the `.folder` beside it naming the folder: the engine
-created the missing folders, and a plugin may write into the config folder. After the folder was deleted, a session
-started in another folder removed both files. On 2.1.293 the same note was kept, and after the same deletion both files
-stayed (no `$.fs.remove` there), with no error shown. One run each.
+`~/.claude/speckit-board/memory/9f96b039e8bf4d5c.json` (the hash of the folder's path lower-cased with forward slashes)
+and the `.folder` beside it naming the folder with backslashes: the engine created the missing folders, and a plugin may
+write into the config folder. After the folder was deleted, a session started in another folder removed both files, so
+the folder file's Windows path matched its memory's name. On 2.1.293 the same note was kept, and after the same deletion
+both files stayed (no `$.fs.remove` there), with no error shown. One run each, rerun after the review fixes.

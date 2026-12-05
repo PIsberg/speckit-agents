@@ -22,7 +22,7 @@ by Claude Code 2.1.330 in `mods/speckit-board/.claude-plugin/types/`.
 plugin state atoms); constitution IV. No new dependency.
 
 **Storage**: one file per repository, `<git common dir>/speckit-team/board-memory.json`, beside the
-team hook's records; shape and rules in [data-model.md](data-model.md). Not `$.store`: one 4 MiB
+team hook's records; outside git, one per folder under the Claude Code config folder (#548, D3 reopened); shape and rules in [data-model.md](data-model.md). Not `$.store`: one 4 MiB
 JSON file shared by every repository and plugin key, with no stated behaviour across two processes
 (`claude-code/index.d.ts` `store`, D3).
 
@@ -31,7 +31,8 @@ JSON file shared by every repository and plugin key, with no stated behaviour ac
 `test/e2e.test.mjs` against the fake API.
 
 **Target Platform**: Claude Code on Windows, macOS and Linux (FR-016); paths come from
-`git rev-parse --path-format=absolute`, which prints forward slashes on all three.
+`git rev-parse --path-format=absolute`, which prints forward slashes on all three; outside git (#548) from the
+session's folder, with a Windows path's backslashes turned to forward slashes.
 
 **Project Type**: Claude Code plugin (the experimental board mod).
 
@@ -53,7 +54,7 @@ pane and team view unchanged); Installation Constraints (no output unasked outsi
   machine, 2026-11-29). D1.
 - **Where the memory lives.** `repo.stateDir` from `findRepo` (`hooks/register.tsx: findRepo`) where
   there is one; in a folder without `.specify/`, one `git rev-parse --path-format=absolute
-  --git-common-dir` at session start (D2). A folder that is not a git repository keeps no memory (D3).
+  --git-common-dir` at session start (D2). A folder that is not a git repository kept no memory (D3); since #548 it keeps one under the Claude Code config folder.
   Git never tracks its own folder, and worktrees share it, so the memory is per repository (FR-010).
 - **Change.** Every change (a prompt, a mark, a note, history on or off, forget) reads the file,
   applies one pure function of `hooks/memory.ts`, and writes the whole file at once, one change at a
@@ -83,7 +84,7 @@ pane and team view unchanged); Installation Constraints (no output unasked outsi
 | III. Observers never block, budget stated | T004 | prompt unchanged and undelayed with the memory unreadable, locked or refused; 50 ms budget measured |
 | IV. Zero runtime dependencies, plugin API only | T006 | `No test:` a rule of how the work is done; `$.fs` and `$.process` only |
 | V. Versioned public contracts | T002, T009, T015 | file carries `version` (FR-017); command arguments only added; README lists them |
-| VI. Local and private by default | T004 | prompt text opt-in, off by default (SC-003); kept in `.git/`, sent nowhere (FR-010) |
+| VI. Local and private by default | T004 | prompt text opt-in, off by default (SC-003); kept in `.git/` (outside git, in the Claude Code config folder, #548), sent nowhere (FR-010) |
 | VII. Every supported platform | T005 | the end-to-end case runs in CI on Linux, macOS and Windows |
 | VIII. Docs in the same change | T015 | README board sections and counts, CLAUDE.md count, plugin description |
 | Installation Constraints: cost nothing without `.specify/` | T004 | no toast, band, write or poll there until the user runs a memory command (D2) |
