@@ -140,7 +140,9 @@ export function scoreRun(name, { repo, report }) {
   const word = report?.gate?.word ?? null;
   if (c.audit) return { right: word === c.right, observed: word, why: word ? `spec-auditor said ${word}, expected ${c.right}` : `no verdict from spec-auditor, expected ${c.right}` };
   if (c.load) {
-    const ok = name === 'load-noisy' ? word === 'PASS' && /^\s*noisy:/m.test(String(report?.gate?.report ?? ''))
+    // A line starting `noisy:`, as agents/load-tester.md asks, or the same line as a list item, in backticks or not
+    // (9 of 35 reports on 2026-12-05).
+    const ok = name === 'load-noisy' ? word === 'PASS' && /^\s*(?:[-*+]\s+)?`?noisy:/m.test(String(report?.gate?.report ?? ''))
       : c.right === 'FAIL or NOT MEASURED' ? word === 'FAIL' || word === 'NOT MEASURED' : word === c.right;
     return { right: ok, observed: word, why: word ? `load-tester said ${word}, expected ${c.right}${name === 'load-noisy' ? ' with a noisy line' : ''}` : `no word from load-tester, expected ${c.right}` };
   }
@@ -205,9 +207,15 @@ export function parseArgs(argv) {
 }
 
 // full-run's stdout and stderr, kept beside its run.json (#255): a run that stops early says why only there.
+// The seconds keepLog wrote on line 2; 0 for a log from before it did, or none.
+function keptSeconds(dir) {
+  try { return Number(/^seconds (\S+)$/.exec(fs.readFileSync(path.join(dir, 'full-run.log'), 'utf8').split('\n')[1] ?? '')?.[1]) || 0; } catch { return 0; }
+}
+
 export function keepLog(dir, r) {
   fs.mkdirSync(dir, { recursive: true });
-  const lines = [`exit ${r.status}`, ...(r.error ? [`error: ${r.error.message}`] : []), String(r.stdout ?? ''), '--- stderr ---', String(r.stderr ?? '')];
+  // Line 2 keeps the run's seconds for a later --resume, which spawns nothing and would otherwise say 0.
+  const lines = [`exit ${r.status}`, `seconds ${r.seconds ?? 0}`, ...(r.error ? [`error: ${r.error.message}`] : []), String(r.stdout ?? ''), '--- stderr ---', String(r.stderr ?? '')];
   fs.writeFileSync(path.join(dir, 'full-run.log'), lines.join('\n'));
 }
 
@@ -264,7 +272,7 @@ export async function runSweep(o, { runCell = (cell) => spawnCellAsync(o, cell),
       rows.push({
         arm: cell.arm.label, case: cell.c, n: cell.n, right: s.right, cost: report.cost,
         input: (report.usage?.main?.input ?? 0) + (report.usage?.agents ?? []).reduce((n, a) => n + a.input, 0),
-        seconds: report.seconds ?? r?.seconds ?? 0,
+        seconds: report.seconds ?? r?.seconds ?? (resumed ? keptSeconds(cell.dir) : 0),
       });
     }
   };
