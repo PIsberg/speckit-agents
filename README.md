@@ -1785,12 +1785,15 @@ It reads what the guardrails already keep, so it cannot disagree with the gate:
   slashes), with `<hash>.folder` beside it naming the folder. At each session start the board checks up to 20 of those
   folder files, from a place that moves with the clock, and removes a memory only when its folder is gone and the
   folder above it exists and is not empty: an unplugged drive, or a mount point left empty by an unmounted volume,
-  keeps it, and so does a folder directly under `/` or a drive root, which is never removed. A memory that cannot be
+  keeps it. A folder directly under `/` (`/proj`) and a drive root itself are never removed; `C:\proj` can be. A memory that cannot be
   removed keeps its folder file for the next try. Claude Code before 2.1.333 has no file removal, so there they stay.
-  Inside a git repository whose git does not answer, there is no memory (`no memory here: this folder is in a git
-  repository, but git did not answer, ...`), not a second one in the config folder; with neither git nor a config
-  folder to find, none either (`no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or
-  HOME is set to find the Claude Code config folder.`). `forget` empties the memory and keeps its files. A file the board cannot read,
+  Inside a git repository whose git gives no `.git` folder (not installed, timed out, or refused the repository),
+  there is no memory (`no memory here: this folder is in a git repository, but git gave no .git folder for it ...`),
+  not a second one in the config folder; with neither git nor a config folder to find, none either (`no memory here:
+  not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config
+  folder.`). Every memory command answers that line, with or without `.specify/`. `forget` empties the memory and
+  keeps its files. A file the board cannot read,
+  or of another version, is never overwritten: the pane and the resume row say so, and `forget` starts it over.
 - **Usage.** `$.session.usage()`, read at the start, on the 4-second poll and after each turn (one read at a time), and each `turn.complete`'s `usage`, summed per model for the token counts, the estimate and each agent's row.
 - **Files.** `.specify/feature.json`, the feature's `spec.md`, `plan.md` and `tasks.md`, and the
   verdict, retry and gatekeeper files under `.git/speckit-team/` ([State](#state)).
@@ -1850,7 +1853,7 @@ installs can still remove it.
 
 The stats are held by the mod's unit tests; the hand check in `specs/010-context-cost-stats/quickstart.md` has not been run.
 
-**Automated.** `claude plugin validate` and `claude plugin test` (249 tests, both run by `npm test`,
+**Automated.** `claude plugin validate` and `claude plugin test` (270 tests, both run by `npm test`,
 in CI on Linux, macOS and Windows), and `tsc` on the mod against the types Claude Code lays beside
 it (a CI step on Linux, since `npm test` needs no network). `--board`, a rerun, `--no-board` and
 `--uninstall` run the real `claude plugin` commands against throwaway config dirs in
@@ -1902,7 +1905,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 14 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), and that untrusted hooks run nothing. Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; 13 of the 14 fail with `SPECKIT_E2E_NO_HOOK=1`, the fourteenth pins what Codex does without the hooks |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
-| [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 249 tests under `claude plugin test` |
+| [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 270 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 10 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets |

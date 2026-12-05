@@ -193,7 +193,7 @@ removed. `mods/speckit-board/hooks/memory.ts`: `configDirOf`, `memoryFileFor`, `
 
 - **A (recommended): `<git common dir>/speckit-team/board-memory.json`.** Beside the team hook's
   records; never tracked, shared by worktrees, its path from git with forward slashes on every OS. A
-  folder that is not a git repository keeps no memory (contracts M-6). A file that does not exist is an
+  folder that is not a git repository keeps no memory (contracts M-6; until #548, see above). A file that does not exist is an
   empty memory with no notice: none exists until the user acts (D2). T004, T006.
   Spec: Edge Cases: "- The kept memory is missing, empty, or not readable as intended: the board draws as it does today, shows one notice line saying the memory was not read, and never throws or blocks a prompt." becomes "- The kept memory is empty or not readable as intended: the board draws as it does today, shows one notice line saying the memory was not read, does not write over it (only `forget` does), and never throws or blocks a prompt. A memory never written is empty, with no notice."
   Spec: under Edge Cases: add "- A folder that is not a git repository: the board keeps no memory there, and the memory pane and its commands say so in one line."

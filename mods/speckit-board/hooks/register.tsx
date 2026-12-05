@@ -321,7 +321,7 @@ function changeMemory($: EngineInterface, change: (m: SpeckitMemory, now: number
           const side = memorySidecar
           // Without it the cleanup never removes this memory; written again if another session's cleanup
           // removed it (the folder was gone and is back). The memory itself is kept either way.
-          if (side && !(await $.fs.exists(side.path).catch(() => true))) {
+          if (side && !(await $.fs.exists(side.path).catch(() => false))) {
             await $.fs.write(side.path, `${side.folder}\n`).catch(() => undefined)
           }
         } catch (err) {
@@ -587,13 +587,11 @@ export const register: Register = on => {
     // D2: the memory commands work in any git repository, and outside git wherever a config folder is found
     // (#548); the others only where .specify/ is.
     if (arg === 'history on' || arg === 'history off') {
-      if (!repo && !memoryFile) return { text: noticeText('not-set-up') }
       return { text: await changeMemory($, m => setHistory(m, arg === 'history on')) }
     }
     const marked = /^mark\s+(\S+)\s+(\S+)$/.exec(arg)
     const unpinned = /^unpin\s+(\S+)$/.exec(arg)
     if (arg === 'memory' || arg === 'forget' || arg === 'note' || arg.startsWith('note ') || marked || unpinned) {
-      if (!repo && !memoryFile) return { text: noticeText('not-set-up') }
       if (arg === 'memory') return { text: await showMemory($) }
       if (marked) return { text: await changeMemory($, m => setStatus(m, marked[1]!, marked[2]!)) }
       if (unpinned) return { text: await changeMemory($, m => removeNote(m, unpinned[1]!)) }

@@ -48,7 +48,7 @@ export function parseMemory(text: string | null | undefined): { memory: SpeckitM
 
 export function memoryNoticeText(n: MemoryNotice | 'no-place' | 'git-silent', file: string): string {
   if (n === 'no-place') return 'no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.'
-  if (n === 'git-silent') return 'no memory here: this folder is in a git repository, but git did not answer, so its .git folder was not found; the next session start tries again.'
+  if (n === 'git-silent') return 'no memory here: this folder is in a git repository, but git gave no .git folder for it (not installed, timed out, or refused the repository); the board asks again at the next session start.'
   if (n.kind === 'version') {
     return `memory not read: ${file} is version ${String(n.version)}, this board reads version 1; it is left as it is.`
   }
@@ -192,13 +192,14 @@ export function resumeLine(view: SpeckitMemoryView, feature: string | undefined,
 // CLAUDE_CONFIG_DIR, else USERPROFILE/.claude, else HOME/.claude. USERPROFILE before HOME because on Windows
 // Claude Code's home is USERPROFILE (Node's os.homedir() ignores HOME there), and a Git Bash HOME may differ;
 // elsewhere USERPROFILE is unset. Null when none is set.
-const isWindowsPath = (p: string) => /^[A-Za-z]:|^\\\\/.test(p)
+// A drive letter, or a UNC path with either slash (`ancestors()` in model.ts gives `//server/share`).
+const isWindowsPath = (p: string) => /^[A-Za-z]:|^\\\\|^\/\/[^/]/.test(p)
 // Forward slashes for a Windows path only (a backslash is an ordinary character in a POSIX name), no trailing slash.
 const slashed = (p: string) => (isWindowsPath(p) ? p.replace(/\\/g, '/') : p).replace(/(?<=.)\/+$/, '')
 export function configDirOf(env: { claudeConfigDir?: string, home?: string, userProfile?: string }): string | null {
   if (env.claudeConfigDir) return slashed(env.claudeConfigDir)
   const home = env.userProfile || env.home
-  return home ? `${slashed(home)}/.claude` : null
+  return home ? `${slashed(home).replace(/\/$/, '')}/.claude` : null
 }
 
 // The folder's memory file and the file beside it that names the folder, which the cleanup reads. The name

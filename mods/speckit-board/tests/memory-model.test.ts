@@ -267,7 +267,7 @@ test('013 FR-017 M-1 M-2 M-6 the notice lines', () => {
   expect(memoryNoticeText('no-place', file))
     .toBe('no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.')
   expect(memoryNoticeText('git-silent', file))
-    .toBe('no memory here: this folder is in a git repository, but git did not answer, so its .git folder was not found; the next session start tries again.')
+    .toBe('no memory here: this folder is in a git repository, but git gave no .git folder for it (not installed, timed out, or refused the repository); the board asks again at the next session start.')
 })
 
 test('013 FR-001 FR-002 FR-014 which prompts are kept: the real user, typed, bridged or from the SDK', () => {
@@ -293,6 +293,7 @@ test('#548 the config folder: CLAUDE_CONFIG_DIR, else USERPROFILE/.claude, else 
   // Windows: Claude Code's home is USERPROFILE even where a Git Bash HOME says otherwise.
   expect(configDirOf({ home: 'H:\\', userProfile: 'C:\\Users\\me' })).toBe('C:/Users/me/.claude')
   expect(configDirOf({ home: '/home/me' })).toBe('/home/me/.claude')
+  expect(configDirOf({ home: '/' })).toBe('/.claude')
   expect(configDirOf({ userProfile: 'C:\\Users\\me' })).toBe('C:/Users/me/.claude')
   expect(configDirOf({ claudeConfigDir: '', home: '', userProfile: '' })).toBeNull()
   expect(configDirOf({})).toBeNull()
@@ -310,6 +311,8 @@ test('#548 a folder\'s memory file is named by a hash of its path; a Windows pat
   expect((await memoryFileFor('/cfg', '/home/me/a\\b')).file).toBe('/cfg/speckit-board/memory/551aab681eef562a.json')
   expect((await memoryFileFor('/cfg', '/home/me/a/b')).file).toBe('/cfg/speckit-board/memory/8f9176ddad13dbd0.json')
   expect((await memoryFileFor('/cfg', '/Plain')).file).not.toBe((await memoryFileFor('/cfg', '/plain')).file)
+  // A UNC folder, with either slash: one memory (ancestors() gives the forward-slash form).
+  expect(await memoryFileFor('/cfg', '//Server/Share/X')).toEqual(await memoryFileFor('/cfg', '\\\\server\\share\\x'))
 })
 
 test('#548 the folder above: a drive\'s top folder has the drive root; a drive root, a child of / and a bare name have none', () => {

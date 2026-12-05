@@ -29,7 +29,7 @@ Remote Control, `claude -p`). The hook returns `next(e)` with `e` as it came, wh
 `status`, `refresh`, `band`, `clear` and the bare command are unchanged; `clear` does not touch the
 memory. In a git repository without `.specify/` (plan D2), and outside git wherever a Claude Code config folder
 is found (#548), C-1 to C-8 work and the others answer N-1; outside git with no config folder, C-1 to C-8 answer
-M-6 and the others N-1.
+M-6, and in a git repository whose git gave no `.git` folder M-8, with or without `.specify/`; the others N-1.
 
 ## The memory pane (`speckit-memory`, title `Memory`)
 

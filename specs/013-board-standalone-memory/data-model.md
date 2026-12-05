@@ -75,7 +75,7 @@ the memory as it was, and nothing is written.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `memory` | `SpeckitMemoryView` | `{ file?: string; memory: SpeckitMemory \| null; notice: string; progress: Record<string, { done: number; total: number }> }`: `file` absent outside a git repository when no Claude Code config folder can be found (M-6, #548); `memory` null with a notice (M-1, M-2); `progress` per feature folder a kept prompt names, from its `tasks.md` now |
+| `memory` | `SpeckitMemoryView` | `{ file?: string; memory: SpeckitMemory \| null; notice: string; progress: Record<string, { done: number; total: number }> }`: `file` absent where there is no memory: outside git with no Claude Code config folder to find (M-6), or in a git repository whose git gave no `.git` folder (M-8) (#548); `memory` null with a notice (M-1, M-2); `progress` per feature folder a kept prompt names, from its `tasks.md` now |
 | `isResumeShown` | `boolean` | true from session start until the session's first prompt; session state |
 | `memoryOffset` | `number \| null` | the memory pane's first row after the person paged, as `taskOffset`; session state |
 
