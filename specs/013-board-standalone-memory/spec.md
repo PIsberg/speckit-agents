@@ -95,7 +95,7 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 - Prompts containing secrets: only the first line, cut at 120 characters, is kept, and `forget` removes all of it.
 - Narrow terminal: the lists page as the task list does today; no row is drawn wider than the pane.
 - A team run is going on: its view is unchanged; the memory lists are extra and may be shown beside it.
-- A folder that is not a git repository: the board keeps no memory there, and the memory pane and its commands say so in one line.
+- A folder that is not a git repository: the board keeps its memory in a file for that folder under the Claude Code config folder (#548, plan D3 reopened); with no config folder to find, it keeps none, and the memory pane and its commands say so in one line.
 
 ## Requirements *(mandatory)*
 

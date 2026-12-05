@@ -67,5 +67,5 @@ feature, or no `.specify/`), it is the band's only row.
 | M-3 | a refused write, toasted once until a write succeeds: `board could not keep the memory: <error>` |
 | M-4 | `history is off: /speckit-board history on keeps the first line of each prompt here.` |
 | M-5 | `tips: Claude Code passes its tips to no plugin, so the board keeps none.` |
-| M-6 | `no memory here: the board keeps it in a git repository's .git folder.` |
+| M-6 | `no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME or USERPROFILE is set to find the Claude Code config folder.` (#548: outside git the memory is under the config folder; M-6 only when none of the three is set) |
 | M-7 | the toast when the limit drops an open entry (plan D5): `memory full: dropped open <id> "<text>"` |

@@ -1778,8 +1778,14 @@ It reads what the guardrails already keep, so it cannot disagree with the gate:
   views.
 - **The memory.** One file, `board-memory.json` under the repository's `.git/speckit-team/`, read again before
   every change and written by the mod only (not in `$.store`, plan D3): at most 200 prompts and 50 notes, version 1.
-  A git repository without `.specify/` keeps it too, and the memory commands work there; outside git there is no
-  memory (`no memory here: the board keeps it in a git repository's .git folder.`). A file the board cannot read,
+  A git repository without `.specify/` keeps it too, and the memory commands work there. Outside git (#548) each folder
+  (the Spec Kit folder, else the session's folder) keeps its memory in the Claude Code config folder
+  (`CLAUDE_CONFIG_DIR`, else `~/.claude`): `speckit-board/memory/<hash>.json`, named by the first 16 hex digits of the
+  SHA-256 of the folder's path, with `<hash>.folder` beside it naming the folder. At each session start the board checks
+  up to 20 of those folders and removes the memory of one that is gone while the folder above it is still there (an
+  unplugged drive keeps it); Claude Code before 2.1.333 has no file removal, so there they stay. With neither git nor a
+  config folder to find, there is no memory (`no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME
+  or USERPROFILE is set to find the Claude Code config folder.`). A file the board cannot read,
   or of another version, is never overwritten: the pane and the resume row say so, and `forget` starts it over.
 - **Usage.** `$.session.usage()`, read at the start, on the 4-second poll and after each turn (one read at a time), and each `turn.complete`'s `usage`, summed per model for the token counts, the estimate and each agent's row.
 - **Files.** `.specify/feature.json`, the feature's `spec.md`, `plan.md` and `tasks.md`, and the
@@ -2631,7 +2637,8 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
 
 - **Board memory.** It keeps no tips: Claude Code passes its tips to no plugin. Each change re-reads the file and writes it at
   once, so two sessions keep each other's entries unless both change the memory within about a millisecond, when the
-  later write wins and the earlier change is lost (plan D4); there is no memory outside a git repository.
+  later write wins and the earlier change is lost (plan D4). Outside git the memory of a deleted folder stays in the
+  Claude Code config folder on Claude Code before 2.1.333, which gives a plugin no way to remove a file (#548).
 - **Board stats.** Tokens count from the mod's load, not the session's start. The price table in `mods/speckit-board/hooks/model.ts` is dated 2026-11-01 and prices cache writes at the 5-minute rate and Haiku 5.5 at its own; a model not in it has no estimate. An agent's cost is always an estimate, and a subscription's cost is marked `est.`.
 - **Codex is experimental.** No run with a real model is recorded for it yet; what is tested is the real Codex CLI
   against a fake API ([`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs)). 9 of the 32 guardrails are weaker there

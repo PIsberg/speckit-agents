@@ -185,6 +185,11 @@ Answer (2026-11-29): A, as recommended
 
 Answer (2026-11-29): A, as recommended
 
+Reopened for folders outside git (owner decision 2026-11-30, #548): C there, A unchanged in a git repository.
+`$.env.get` works inside a module on 2.1.293 and later (the probe that said otherwise called it from a test's
+own `$`). The cleanup of gone folders needs `$.fs.remove`, which exists from 2.1.333; before it nothing is
+removed. `mods/speckit-board/hooks/memory.ts`: `configDirOf`, `memoryFileFor`, `forgetGoneFolders`.
+
 - **A (recommended): `<git common dir>/speckit-team/board-memory.json`.** Beside the team hook's
   records; never tracked, shared by worktrees, its path from git with forward slashes on every OS. A
   folder that is not a git repository keeps no memory (contracts M-6). A file that does not exist is an

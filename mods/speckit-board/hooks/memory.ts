@@ -46,8 +46,8 @@ export function parseMemory(text: string | null | undefined): { memory: SpeckitM
   return { memory: v as unknown as SpeckitMemory }
 }
 
-export function memoryNoticeText(n: MemoryNotice | 'no-git', file: string): string {
-  if (n === 'no-git') return "no memory here: the board keeps it in a git repository's .git folder."
+export function memoryNoticeText(n: MemoryNotice | 'no-place', file: string): string {
+  if (n === 'no-place') return 'no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME or USERPROFILE is set to find the Claude Code config folder.'
   if (n.kind === 'version') {
     return `memory not read: ${file} is version ${String(n.version)}, this board reads version 1; it is left as it is.`
   }
@@ -185,4 +185,60 @@ export function resumeLine(view: SpeckitMemoryView, feature: string | undefined,
   parts.push(feature ? (step ? `${feature} next ${step}` : feature) : 'no feature')
   parts.push(RESUME_TAIL)
   return parts.join(' · ')
+}
+
+// #548: outside a git repository the memory is a file per folder under the Claude Code config folder:
+// CLAUDE_CONFIG_DIR, else HOME/.claude, else USERPROFILE/.claude (Windows). Null when none is set.
+const slashed = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '')
+export function configDirOf(env: { claudeConfigDir?: string, home?: string, userProfile?: string }): string | null {
+  if (env.claudeConfigDir) return slashed(env.claudeConfigDir)
+  const home = env.home || env.userProfile
+  return home ? `${slashed(home)}/.claude` : null
+}
+
+// The folder's memory file and the file beside it that names the folder, which the cleanup reads. The name
+// is the first 16 hex digits of the SHA-256 of the folder's path, with forward slashes and a lower-case
+// drive letter, so C:\x and c:/x share one memory.
+export async function memoryFileFor(configDir: string, folder: string): Promise<{ file: string, sidecar: string }> {
+  const key = slashed(folder).replace(/^([A-Za-z]):/, (_, d: string) => `${d.toLowerCase()}:`)
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+  const name = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16)
+  const dir = `${configDir}/speckit-board/memory`
+  return { file: `${dir}/${name}.json`, sidecar: `${dir}/${name}.folder` }
+}
+
+export const MAX_FOLDERS_CHECKED = 20
+
+type MemoryDirIo = {
+  list: (dir: string) => Promise<readonly { name: string }[]>
+  read: (path: string) => Promise<string>
+  exists: (path: string) => Promise<boolean>
+  remove: (path: string) => Promise<void>
+}
+
+// #548's cleanup rule: a memory whose folder is gone while the folder above it is still there is removed,
+// with its folder file. A gone parent (an unplugged drive, a share not mounted) keeps it, and so does any
+// read or check that fails. An engine with no remove (Claude Code before 2.1.333) removes nothing. Checks
+// at most MAX_FOLDERS_CHECKED folders a call; answers the paths removed, and never throws.
+export async function forgetGoneFolders(dir: string, io: MemoryDirIo): Promise<string[]> {
+  const removed: string[] = []
+  let names: readonly { name: string }[]
+  try { names = await io.list(dir) } catch { return removed }
+  const folders = names.map(n => n.name).filter(n => n.endsWith('.folder')).slice(0, MAX_FOLDERS_CHECKED)
+  for (const name of folders) {
+    try {
+      const folder = slashed((await io.read(`${dir}/${name}`)).trim())
+      if (!folder) continue
+      const parent = folder.slice(0, folder.lastIndexOf('/'))
+      if (!parent || await io.exists(folder) || !(await io.exists(parent))) continue
+      const stem = `${dir}/${name.slice(0, -'.folder'.length)}`
+      // The memory first: a folder file left alone is checked again at the next start.
+      for (const path of [`${stem}.json`, `${stem}.folder`]) {
+        try { await io.remove(path); removed.push(path) } catch (err) { if (err instanceof TypeError) throw err }
+      }
+    } catch (err) {
+      if (err instanceof TypeError) return removed
+    }
+  }
+  return removed
 }

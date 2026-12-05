@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
-  EMPTY_MEMORY, MEMORY_VERSION, addPrompt, firstLine, forgetAll, isRecorded, memoryNoticeText, parseMemory, pinNote, removeNote,
-  setHistory, setStatus,
+  EMPTY_MEMORY, MEMORY_VERSION, addPrompt, configDirOf, firstLine, forgetAll, forgetGoneFolders, isRecorded, memoryFileFor,
+  memoryNoticeText, parseMemory, pinNote, removeNote, setHistory, setStatus,
 } from '../hooks/memory'
 
 // 013-board-standalone-memory: the memory's rules, as pure functions on the memory just read.
@@ -264,7 +264,8 @@ test('013 FR-017 M-1 M-2 M-6 the notice lines', () => {
     .toBe(`memory not read: ${file} cannot be read; /speckit-board forget starts it over.`)
   expect(memoryNoticeText({ kind: 'version', version: 3 }, file))
     .toBe(`memory not read: ${file} is version 3, this board reads version 1; it is left as it is.`)
-  expect(memoryNoticeText('no-git', file)).toBe("no memory here: the board keeps it in a git repository's .git folder.")
+  expect(memoryNoticeText('no-place', file))
+    .toBe('no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, HOME or USERPROFILE is set to find the Claude Code config folder.')
 })
 
 test('013 FR-001 FR-002 FR-014 which prompts are kept: the real user, typed, bridged or from the SDK', () => {
@@ -282,4 +283,73 @@ test('013 US1-6 which prompts are kept: no slash command, no meta prompt, no oth
   expect(isRecorded({ text: 'fix it', origin: null })).toBe(false)
   for (const text of [undefined, null, 42, ['x'], { a: 1 }]) expect(isRecorded({ text, origin: { kind: 'composer' } })).toBe(false)
   for (const e of [null, undefined, 'x', 7, {}]) expect(isRecorded(e)).toBe(false)
+})
+
+// #548: outside a git repository the memory is a file per folder under the Claude Code config folder.
+test('#548 the config folder: CLAUDE_CONFIG_DIR, else HOME/.claude, else USERPROFILE/.claude, with forward slashes', () => {
+  expect(configDirOf({ claudeConfigDir: '/cfg/', home: '/home/me', userProfile: 'C:\\Users\\me' })).toBe('/cfg')
+  expect(configDirOf({ home: '/home/me' })).toBe('/home/me/.claude')
+  expect(configDirOf({ userProfile: 'C:\\Users\\me' })).toBe('C:/Users/me/.claude')
+  expect(configDirOf({ claudeConfigDir: '', home: '', userProfile: '' })).toBeNull()
+  expect(configDirOf({})).toBeNull()
+})
+
+test('#548 a folder\'s memory file is named by a hash of its path; the drive letter\'s case and the slashes do not change it', async () => {
+  expect(await memoryFileFor('/cfg', '/plain')).toEqual({
+    file: '/cfg/speckit-board/memory/9131cfbdac9dd607.json', sidecar: '/cfg/speckit-board/memory/9131cfbdac9dd607.folder',
+  })
+  expect(await memoryFileFor('/cfg', '/plain/')).toEqual(await memoryFileFor('/cfg', '/plain'))
+  const win = await memoryFileFor('/cfg', 'C:\\Users\\me\\proj')
+  expect(win.file).toBe('/cfg/speckit-board/memory/3a50c92a124ec63c.json')
+  expect(await memoryFileFor('/cfg', 'c:/Users/me/proj')).toEqual(win)
+  expect((await memoryFileFor('/cfg', '/plain/sub')).file).not.toBe(win.file)
+})
+
+// A folder on disk, for forgetGoneFolders: files with their text, folders that exist, and what was removed.
+const disk = (files: Record<string, string>, folders: string[], opts: { noRemove?: boolean, existsFails?: string } = {}) => {
+  const removed: string[] = []
+  const io = {
+    list: async (dir: string) => Object.keys(files).filter(f => f.startsWith(`${dir}/`)).map(f => ({ name: f.slice(dir.length + 1), isDirectory: false })),
+    read: async (path: string) => { if (!(path in files)) throw new Error(`ENOENT ${path}`); return files[path]! },
+    exists: async (path: string) => { if (path === opts.existsFails) throw new Error('EIO'); return folders.includes(path) },
+    remove: async (path: string) => { if (opts.noRemove) throw new TypeError('$.fs.remove is not a function'); removed.push(path); delete files[path] },
+  }
+  return { io, removed, files }
+}
+const DIR = '/cfg/speckit-board/memory'
+
+test('#548 a memory whose folder is gone, in a parent that is still there, is removed with its folder file', async () => {
+  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: '/work/gone\n', [`${DIR}/b.json`]: '{}', [`${DIR}/b.folder`]: '/work/here\n' }, ['/work', '/work/here'])
+  expect(await forgetGoneFolders(DIR, d.io)).toEqual([`${DIR}/a.json`, `${DIR}/a.folder`])
+  expect(d.removed).toEqual([`${DIR}/a.json`, `${DIR}/a.folder`])
+  expect(Object.keys(d.files).sort()).toEqual([`${DIR}/b.folder`, `${DIR}/b.json`])
+})
+
+test('#548 a folder whose parent is gone too (an unplugged drive, a share not mounted) keeps its memory', async () => {
+  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: 'E:/proj\n' }, [])
+  expect(await forgetGoneFolders(DIR, d.io)).toEqual([])
+  expect(d.removed).toEqual([])
+})
+
+test('#548 nothing is removed when the folder file is unreadable or blank, or the existence check fails', async () => {
+  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: '  \n', [`${DIR}/c.json`]: '{}', [`${DIR}/c.folder`]: '/work/c\n' },
+    ['/work'], { existsFails: '/work/c' })
+  expect(await forgetGoneFolders(DIR, d.io)).toEqual([])
+  const lone = disk({ [`${DIR}/x.json`]: '{}' }, ['/work'])
+  expect(await forgetGoneFolders(DIR, lone.io)).toEqual([])
+})
+
+test('#548 an engine with no remove (before Claude Code 2.1.333) keeps every file and does not throw', async () => {
+  const d = disk({ [`${DIR}/a.json`]: '{}', [`${DIR}/a.folder`]: '/work/gone\n' }, ['/work'], { noRemove: true })
+  expect(await forgetGoneFolders(DIR, d.io)).toEqual([])
+  expect(Object.keys(d.files)).toHaveLength(2)
+  const broken = { ...d.io, list: async () => { throw new Error('ENOENT') } }
+  expect(await forgetGoneFolders(DIR, broken)).toEqual([])
+})
+
+test('#548 one session start checks at most 20 folders', async () => {
+  const files: Record<string, string> = {}
+  for (let i = 0; i < 25; i++) { files[`${DIR}/m${i}.json`] = '{}'; files[`${DIR}/m${i}.folder`] = `/work/gone${i}\n` }
+  const d = disk(files, ['/work'])
+  expect(await forgetGoneFolders(DIR, d.io)).toHaveLength(40)
 })
