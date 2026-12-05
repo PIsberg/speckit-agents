@@ -79,7 +79,7 @@ export type SpeckitMemory = {
 }
 
 export type SpeckitMemoryView = {
-  // The memory file's absolute path; absent outside a git repository.
+  // The memory file's absolute path; absent where there is no memory (M-6, M-8, #548).
   file?: string
   // Null with a notice (the file cannot be read, or is another version).
   memory: SpeckitMemory | null

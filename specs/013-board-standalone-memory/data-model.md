@@ -7,6 +7,12 @@
 is `${repo.stateDir}/board-memory.json` (`hooks/register.tsx: findRepo`). One per repository; never in
 the work tree, never sent anywhere (FR-010).
 
+Outside git (#548): `<config>/speckit-board/memory/<hash>.json`, where `<config>` is `CLAUDE_CONFIG_DIR`, else
+`USERPROFILE/.claude`, else `HOME/.claude` (`memory.ts: configDirOf`), and `<hash>` the first 16 hex digits of the
+SHA-256 of the folder's path (a Windows path lower-cased with forward slashes; `memoryFileFor`). Beside it,
+`<hash>.folder` holds the folder's path and a newline, for the cleanup of gone folders (`forgetGoneFolders`). The
+memory file's form is the same.
+
 **Form** (version 1):
 
 ```json
@@ -69,7 +75,7 @@ the memory as it was, and nothing is written.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `memory` | `SpeckitMemoryView` | `{ file?: string; memory: SpeckitMemory \| null; notice: string; progress: Record<string, { done: number; total: number }> }`: `file` absent outside a git repository (M-6); `memory` null with a notice (M-1, M-2); `progress` per feature folder a kept prompt names, from its `tasks.md` now |
+| `memory` | `SpeckitMemoryView` | `{ file?: string; memory: SpeckitMemory \| null; notice: string; progress: Record<string, { done: number; total: number }> }`: `file` absent where there is no memory: outside git with no Claude Code config folder to find (M-6), or in a git repository whose git gave no `.git` folder (M-8) (#548); `memory` null with a notice (M-1, M-2); `progress` per feature folder a kept prompt names, from its `tasks.md` now |
 | `isResumeShown` | `boolean` | true from session start until the session's first prompt; session state |
 | `memoryOffset` | `number \| null` | the memory pane's first row after the person paged, as `taskOffset`; session state |
 

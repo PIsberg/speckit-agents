@@ -9,7 +9,7 @@ import {
   ancestors, clearFailedText, clearText, noticeText, roleColor, since, spinnerAt, statusLine, taskSections, taskWindow, teamRole, toneOf,
 } from './model'
 import type { TaskSection } from './model'
-import { TIPS_LINE, addPrompt, forgetAll, isRecorded, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, resumeLine, setHistory, setStatus } from './memory'
+import { TIPS_LINE, addPrompt, configDirOf, forgetAll, forgetGoneFolders, isRecorded, memoryFileFor, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, resumeLine, setHistory, setStatus } from './memory'
 import type { Change } from './memory'
 
 const PANE = 'speckit-board'
@@ -44,8 +44,13 @@ type Repo = { root: string; stateDir?: string }
 // Found again on every load: a reload starts module variables over.
 let repo: Repo | null = null
 let ticker: { cancel: () => void } | null = null
-// The memory file: in the git common dir, so in a git repository with or without .specify/; none outside git.
+// The memory file: in the git common dir, so in a git repository with or without .specify/; outside git, a file
+// per folder under the Claude Code config folder (#548), with a file beside it naming the folder for the
+// cleanup, written after any change that finds it missing. None when no config folder can be found, or when
+// the folder is inside a git repository whose git did not answer (`memoryMissing` says which).
 let memoryFile: string | null = null
+let memorySidecar: { path: string; folder: string } | null = null
+let memoryMissing: 'no-place' | 'git-silent' = 'no-place'
 const handbacks = new Map<string, string>()
 
 // `undefined` missing, `null` exists but the read failed.
@@ -64,6 +69,37 @@ async function readJson($: EngineInterface, path: string): Promise<unknown> {
 const gitOut = ($: EngineInterface, cwd: string, args: string[]) => $.process.run(['git', ...args], { cwd, timeoutMs: 5000 })
   .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
   .catch(() => '')
+
+// #548: the Claude Code config folder, from the variables Claude Code itself reads; null when none is set.
+async function configDir($: EngineInterface): Promise<string | null> {
+  const [claudeConfigDir, home, userProfile] = await Promise.all([
+    $.env.get("CLAUDE_CONFIG_DIR").catch(() => undefined),
+    $.env.get("HOME").catch(() => undefined),
+    $.env.get("USERPROFILE").catch(() => undefined),
+  ])
+  return configDirOf({ claudeConfigDir, home, userProfile })
+}
+
+// #548: a .git (folder or file) here or above. A git repository whose git did not answer keeps no memory
+// rather than a second one under the config folder.
+async function isInsideGit($: EngineInterface, cwd: string): Promise<boolean> {
+  for (const dir of ancestors(cwd)) {
+    if (await $.fs.exists(`${dir}/.git`).catch(() => false)) return true
+  }
+  return false
+}
+
+// #548: forgets the memories of gone folders, starting at a place that moves with the clock. `$.fs.remove`
+// exists from Claude Code 2.1.333; before it every removal fails and nothing is removed. Not in the types CI
+// checks against, hence the cast.
+function forgetGone($: EngineInterface, config: string, from: number): Promise<unknown> {
+  return forgetGoneFolders(config, {
+    list: dir => $.fs.list(dir),
+    read: path => $.fs.read(path),
+    exists: path => $.fs.exists(path),
+    remove: path => ($.fs as unknown as { remove: (path: string) => Promise<void> }).remove(path),
+  }, from).catch(() => undefined)
+}
 
 async function findRepo($: EngineInterface, cwd: string): Promise<Repo | null> {
   const git = (...args: string[]) => gitOut($, cwd, args)
@@ -245,7 +281,7 @@ async function settleEnded($: EngineInterface) {
 // The memory file as it is now, into the memory atom; M-1 or M-2 as a notice with no memory.
 async function readMemory($: EngineInterface): Promise<{ memory: SpeckitMemory } | { notice: string; isUnreadable: boolean }> {
   const file = memoryFile
-  if (!file) return { notice: memoryNoticeText('no-git', ''), isUnreadable: false }
+  if (!file) return { notice: memoryNoticeText(memoryMissing, ''), isUnreadable: false }
   const text = await readText($, file)
   const parsed = text === null ? { notice: { kind: 'unreadable' } as const } : parseMemory(text)
   const result = 'memory' in parsed
@@ -282,6 +318,12 @@ function changeMemory($: EngineInterface, change: (m: SpeckitMemory, now: number
         try {
           await $.fs.write(file, `${JSON.stringify(changed.memory, null, 2)}\n`)
           isMemoryRefusalToasted = false
+          const side = memorySidecar
+          // Without it the cleanup never removes this memory; written again if another session's cleanup
+          // removed it (the folder was gone and is back). The memory itself is kept either way.
+          if (side && !(await $.fs.exists(side.path).catch(() => false))) {
+            await $.fs.write(side.path, `${side.folder}\n`).catch(() => undefined)
+          }
         } catch (err) {
           const text = `board could not keep the memory: ${err instanceof Error ? err.message : String(err)}`
           if (!isMemoryRefusalToasted) { isMemoryRefusalToasted = true; $.ui.toast(text) }
@@ -442,7 +484,7 @@ function memoryView(view: SpeckitMemoryView, now: number, bodyRows: number | und
   return { rows, clamp, ...taskWindow(rows.length, room, 0, offset) }
 }
 
-// C-1: re-reads the file, opens the pane and answers its lines. M-6 outside git: the notice, no pane.
+// C-1: re-reads the file, opens the pane and answers its lines. With no memory file (M-6, M-8): the notice, no pane.
 async function showMemory($: EngineInterface): Promise<string> {
   const result = await readMemory($)
   if (!memoryFile) return 'notice' in result ? result.notice : ''
@@ -514,8 +556,15 @@ export const register: Register = on => {
     repo = await findRepo($, e.cwd)
     // 013 D2: a git repository keeps the memory with or without .specify/; the first read is quiet.
     const common = repo?.stateDir ? '' : await gitOut($, e.cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-    memoryFile = repo?.stateDir ? `${repo.stateDir}/board-memory.json` : common ? `${common}/speckit-team/board-memory.json` : null
+    // #548: outside git, a file per folder under the config folder.
+    const config = await configDir($)
+    const isGitSilent = !repo?.stateDir && !common && await isInsideGit($, e.cwd)
+    const placed = repo?.stateDir || common || isGitSilent || !config ? null : await memoryFileFor(config, repo?.root ?? e.cwd)
+    memoryFile = repo?.stateDir ? `${repo.stateDir}/board-memory.json` : common ? `${common}/speckit-team/board-memory.json` : placed?.file ?? null
+    memorySidecar = placed ? { path: placed.sidecar, folder: repo?.root ?? e.cwd } : null
+    memoryMissing = isGitSilent ? 'git-silent' : 'no-place'
     isMemoryRefusalToasted = false
+    if (config) void forgetGone($, config, Math.floor((await $.clock.now()) / 1000))
     await readMemory($)
     await update($, isResumeShown, () => true)
     // Without a Spec Kit folder it stays quiet; every command says why (N-1).
@@ -535,15 +584,14 @@ export const register: Register = on => {
   // Claude Code shows a command's answer after the plugin's name, so the texts do not repeat it.
   on('command.run', { command: 'speckit-board' }, async ($, e) => {
     const arg = e.args.trim()
-    // D2: the memory commands work in any git repository, the others only where .specify/ is.
+    // D2: the memory commands work in any git repository, and outside git wherever a config folder is found
+    // (#548); the others only where .specify/ is.
     if (arg === 'history on' || arg === 'history off') {
-      if (!repo && !memoryFile) return { text: noticeText('not-set-up') }
       return { text: await changeMemory($, m => setHistory(m, arg === 'history on')) }
     }
     const marked = /^mark\s+(\S+)\s+(\S+)$/.exec(arg)
     const unpinned = /^unpin\s+(\S+)$/.exec(arg)
     if (arg === 'memory' || arg === 'forget' || arg === 'note' || arg.startsWith('note ') || marked || unpinned) {
-      if (!repo && !memoryFile) return { text: noticeText('not-set-up') }
       if (arg === 'memory') return { text: await showMemory($) }
       if (marked) return { text: await changeMemory($, m => setStatus(m, marked[1]!, marked[2]!)) }
       if (unpinned) return { text: await changeMemory($, m => removeNote(m, unpinned[1]!)) }

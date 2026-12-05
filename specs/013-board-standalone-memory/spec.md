@@ -95,7 +95,7 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 - Prompts containing secrets: only the first line, cut at 120 characters, is kept, and `forget` removes all of it.
 - Narrow terminal: the lists page as the task list does today; no row is drawn wider than the pane.
 - A team run is going on: its view is unchanged; the memory lists are extra and may be shown beside it.
-- A folder that is not a git repository: the board keeps no memory there, and the memory pane and its commands say so in one line.
+- A folder that is not a git repository: the board keeps its memory in a file for that folder under the Claude Code config folder (#548, plan D3 reopened); with no config folder to find, it keeps none, and the memory pane and its commands say so in one line.
 
 ## Requirements *(mandatory)*
 
@@ -110,7 +110,7 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 - **FR-007**: At session start the board MUST show one resume line (FR-008 content) when anything is open, and none otherwise.
 - **FR-008**: The resume line MUST state the number of `open` prompts, the newest open prompt's first line, and the active feature's next step.
 - **FR-009**: The user MUST be able to pin notes (up to 200 characters), set their status, and remove them.
-- **FR-010**: Memory MUST be kept per repository, on the user's machine only, and MUST NOT be written into the repository's tracked files or sent anywhere.
+- **FR-010**: Memory MUST be kept per repository (outside a git repository, per folder, under the Claude Code config folder, #548), on the user's machine only, and MUST NOT be written into the repository's tracked files or sent anywhere.
 - **FR-011**: The user MUST be able to run `forget` to delete all kept prompts, tips and notes of the repository, and afterwards no kept file MUST hold any of their text.
 - **FR-012**: The memory MUST hold at most 200 prompts, 200 tips and 50 notes per repository; at the limit the oldest `done`, `dropped`, `tried` or `skipped` entry goes first, and an open one goes only when nothing else can.
 - **FR-013**: Concurrent sessions in one repository MUST NOT lose each other's entries or status changes: each change re-reads the kept memory and writes it at once, so only two changes within the same millisecond or so can collide, the later one winning (plan D4).
