@@ -2275,7 +2275,7 @@ skill-agents` 1 of 5. The causes, two load-tester rules, and their fix are in
 [docs/measurements.md](docs/measurements.md#the-load-cases-of-2026-11-23-417)
 ([#456](https://github.com/PIsberg/speckit-agents/issues/456)). On main after that fix (2026-12-05) every
 case was 5 of 5, and load-quadratic in `--team skill-agents` too, once the scorer also took a `noisy:` line written
-as a list item. Every run of every case also warned `noisy:`, on a machine other sessions kept busy, so a quiet run
+as a list item. Every run of every case also warned `noisy:`, on a machine other sessions shared, so a quiet run
 that stays silent is still unmeasured ([#559](https://github.com/PIsberg/speckit-agents/issues/559), [the measurement](docs/measurements.md#the-load-cases-on-main-2026-12-05-456)). The cases, their fixtures and their
 scoring are also tested without a model (`test/eval.test.mjs`). The word is the last
 non-empty line of load-tester's report, read with `gateWord`'s `words` and `lastLineOnly` options.

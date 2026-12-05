@@ -119,7 +119,7 @@ Setup: `tools/eval.mjs --login --runs 5`, from a worktree of main with the perso
 | Check | Result |
 |---|---|
 | load-tester on the fix of #456 | `FAIL` 5 of 5 on `load-quadratic` (and in `--team skill-agents`), `load-pinned`, `load-empty` and `load-skipped`; `PASS` 5 of 5 on `load-linear` and `load-noisy`. |
-| The noisy-run warning (012 SC-006) | Shown on the 5 `load-noisy` runs, but all 35 reports warned `noisy:`: other sessions kept the machine busy, so a quiet run that stays silent is not shown ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). |
+| The noisy-run warning (012 SC-006) | Shown on the 5 `load-noisy` runs, but all 35 reports warned `noisy:`: other sessions shared the machine, so a quiet run that stays silent is not shown ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). |
 
 Costs and counts are in [docs/measurements.md](measurements.md#the-load-cases-on-main-2026-12-05-456).
 
