@@ -22,7 +22,7 @@ by Claude Code 2.1.330 in `mods/speckit-board/.claude-plugin/types/`.
 plugin state atoms); constitution IV. No new dependency.
 
 **Storage**: one file per repository, `<git common dir>/speckit-team/board-memory.json`, beside the
-team hook's records; shape and rules in [data-model.md](data-model.md). Not `$.store`: one 4 MiB
+team hook's records; outside git, one per folder under the Claude Code config folder (#548, D3 reopened); shape and rules in [data-model.md](data-model.md). Not `$.store`: one 4 MiB
 JSON file shared by every repository and plugin key, with no stated behaviour across two processes
 (`claude-code/index.d.ts` `store`, D3).
 
@@ -31,7 +31,8 @@ JSON file shared by every repository and plugin key, with no stated behaviour ac
 `test/e2e.test.mjs` against the fake API.
 
 **Target Platform**: Claude Code on Windows, macOS and Linux (FR-016); paths come from
-`git rev-parse --path-format=absolute`, which prints forward slashes on all three.
+`git rev-parse --path-format=absolute`, which prints forward slashes on all three; outside git (#548) from the
+session's folder, with a Windows path's backslashes turned to forward slashes.
 
 **Project Type**: Claude Code plugin (the experimental board mod).
 
@@ -53,7 +54,7 @@ pane and team view unchanged); Installation Constraints (no output unasked outsi
   machine, 2026-11-29). D1.
 - **Where the memory lives.** `repo.stateDir` from `findRepo` (`hooks/register.tsx: findRepo`) where
   there is one; in a folder without `.specify/`, one `git rev-parse --path-format=absolute
-  --git-common-dir` at session start (D2). A folder that is not a git repository keeps no memory (D3).
+  --git-common-dir` at session start (D2). A folder that is not a git repository kept no memory (D3); since #548 it keeps one under the Claude Code config folder.
   Git never tracks its own folder, and worktrees share it, so the memory is per repository (FR-010).
 - **Change.** Every change (a prompt, a mark, a note, history on or off, forget) reads the file,
   applies one pure function of `hooks/memory.ts`, and writes the whole file at once, one change at a
@@ -83,7 +84,7 @@ pane and team view unchanged); Installation Constraints (no output unasked outsi
 | III. Observers never block, budget stated | T004 | prompt unchanged and undelayed with the memory unreadable, locked or refused; 50 ms budget measured |
 | IV. Zero runtime dependencies, plugin API only | T006 | `No test:` a rule of how the work is done; `$.fs` and `$.process` only |
 | V. Versioned public contracts | T002, T009, T015 | file carries `version` (FR-017); command arguments only added; README lists them |
-| VI. Local and private by default | T004 | prompt text opt-in, off by default (SC-003); kept in `.git/`, sent nowhere (FR-010) |
+| VI. Local and private by default | T004 | prompt text opt-in, off by default (SC-003); kept in `.git/` (outside git, in the Claude Code config folder, #548), sent nowhere (FR-010) |
 | VII. Every supported platform | T005 | the end-to-end case runs in CI on Linux, macOS and Windows |
 | VIII. Docs in the same change | T015 | README board sections and counts, CLAUDE.md count, plugin description |
 | Installation Constraints: cost nothing without `.specify/` | T004 | no toast, band, write or poll there until the user runs a memory command (D2) |
@@ -185,9 +186,14 @@ Answer (2026-11-29): A, as recommended
 
 Answer (2026-11-29): A, as recommended
 
+Reopened for folders outside git (owner decision 2026-11-30, #548): C there, A unchanged in a git repository.
+`$.env.get` works inside a module on 2.1.293 and later (the probe that said otherwise called it from a test's
+own `$`). The cleanup of gone folders needs `$.fs.remove`, which exists from 2.1.333; before it nothing is
+removed. `mods/speckit-board/hooks/memory.ts`: `configDirOf`, `memoryFileFor`, `forgetGoneFolders`.
+
 - **A (recommended): `<git common dir>/speckit-team/board-memory.json`.** Beside the team hook's
   records; never tracked, shared by worktrees, its path from git with forward slashes on every OS. A
-  folder that is not a git repository keeps no memory (contracts M-6). A file that does not exist is an
+  folder that is not a git repository keeps no memory (contracts M-6; until #548, see above). A file that does not exist is an
   empty memory with no notice: none exists until the user acts (D2). T004, T006.
   Spec: Edge Cases: "- The kept memory is missing, empty, or not readable as intended: the board draws as it does today, shows one notice line saying the memory was not read, and never throws or blocks a prompt." becomes "- The kept memory is empty or not readable as intended: the board draws as it does today, shows one notice line saying the memory was not read, does not write over it (only `forget` does), and never throws or blocks a prompt. A memory never written is empty, with no notice."
   Spec: under Edge Cases: add "- A folder that is not a git repository: the board keeps no memory there, and the memory pane and its commands say so in one line."

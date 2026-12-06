@@ -4970,7 +4970,7 @@ test('#420: in a run without load-tester no hook output names it, and no launch 
   }
 });
 
-// ---- 012 probe (FR-013, SC-006, contract 6). Load cannot be set, so thresholds are driven through --since. ----
+// ---- 012 probe (FR-013, SC-006, contract 6). Thresholds are driven through --since; the #559 case sets real load. ----
 const probe = (...args) => spawnSync(process.execPath, [HOOK, 'probe', ...args], { encoding: 'utf8', cwd: os.tmpdir() });
 
 test('012 T014 FR-013 SC-006 contract 6: probe prints one reading line and exits 0 in any directory', () => {
@@ -4998,6 +4998,29 @@ test('012 T014 FR-013 contract 6: a start probe of 10^9 ms and idle start gives 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^probe: busy \d+% probe /m);
   assert.doesNotMatch(r.stdout, /slower/);
+});
+
+// #559: 35 of 35 load runs warned noisy; nothing showed the reading follows the machine's load at all.
+test('#559 012 FR-013: with every core spinning, the probe reads 80% busy or more and warns', async () => {
+  const loop = 'const end = Date.now() + 20000; while (Date.now() < end) {}';
+  const kids = Array.from({ length: os.availableParallelism() }, () => spawn(process.execPath, ['-e', loop], { stdio: 'ignore' }));
+  // Low priority, so the other test files running beside it keep their timing; the CPU still reads busy.
+  for (const k of kids) { try { os.setPriority(k.pid, os.constants.priority.PRIORITY_LOW); } catch { /* not allowed: still spins */ } }
+  try {
+    await new Promise((r) => setTimeout(r, 500));
+    const r = await new Promise((resolve) => {
+      const p = spawn(process.execPath, [HOOK, 'probe', '--since', '0,1000000000'], { cwd: os.tmpdir() });
+      let out = '';
+      p.stdout.on('data', (d) => { out += d; });
+      p.on('close', (status) => resolve({ status, out }));
+    });
+    assert.equal(r.status, 0, r.out);
+    const busy = Number(/^probe: busy (\d+)%/m.exec(r.out)?.[1]);
+    assert.ok(busy >= 80, `busy ${busy}% with ${kids.length} spinning processes: ${r.out}`);
+    assert.match(r.out, /^noisy: other processes used \d+% of the machine \(10% or more\)$/m);
+  } finally {
+    for (const k of kids) k.kill();
+  }
 });
 
 test('012 T014 FR-013 contract 6: malformed --since values exit 1 with one refusal line and no stack', () => {

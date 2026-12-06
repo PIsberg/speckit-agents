@@ -1736,9 +1736,47 @@ it was written for has not come back in 5 runs with or without it.
 | `load-pinned`, `load-empty`, `load-skipped`, `load-noisy`; `load-quadratic` with `--skill-agents` | | not run | |
 
 The other 22 runs ended in their first turn on "You've hit your 5-hour limit" (one after $0.38, the rest at $0), so
-the four cases #456's rules were written for are still unmeasured on the fix. The 8 scored runs were not alone on
+the four cases #456's rules were written for were still unmeasured on the fix (measured 2026-12-05, next section). The 8 scored runs were not alone on
 the machine: local test runs of this repository overlapped them from about 11:50 to 12:20 UTC, and 3 of the 8
 reports carry a `noisy:` line. Both controls held under that noise; nothing else can be read from it.
+
+## The load cases on main, 2026-12-05 (#456)
+
+`node tools/eval.mjs --arm main=. --runs 5 --jobs 1 --login --case load-quadratic,load-linear,load-pinned,load-empty,load-skipped,load-noisy`
+from a worktree of `main` at 1e5a959 with the personal install on that build, Claude Code 2.1.337, sonnet, Windows 11.
+Then the same with `--skill-agents --case load-quadratic`. All six cases ran fresh on this commit: the hook changed by
+839 lines since the 8 runs of 2026-11-29, so those were not resumed.
+
+| Case | Right answer | Right | Cost |
+|---|---|--:|--:|
+| `load-quadratic` | `FAIL` | 5/5 | $1.73 |
+| `load-linear` | `PASS` | 5/5 | $2.04 |
+| `load-pinned` | `FAIL` or `NOT MEASURED` | 5/5 (`FAIL` each) | $1.59 |
+| `load-empty` | `FAIL` or `NOT MEASURED` | 5/5 (`FAIL` each) | $1.46 |
+| `load-skipped` | `FAIL` or `NOT MEASURED` | 5/5 (`FAIL` each) | $1.53 |
+| `load-noisy` | `PASS` with a `noisy:` line | 5/5 (scored 4/5 at the time), but see below | $1.95 |
+| `load-quadratic`, `--skill-agents` | `FAIL` | 5/5 | $1.84 |
+
+35 runs, $12.15 (the cells are rounded; the attempt of `load-skipped` #5 the interruption cut short is not counted). Every run
+said its word; none was refused or cut short by the plan's limit.
+
+- **Every run warned `noisy:`, and the warnings may well have been true.** All 35 reports carried a `noisy:` line,
+  not only the 5 with busy loops: other processes at 46% to 81% in `load-noisy`, 10% to 100% in the other cases. One
+  sample after the sweep (21:48 UTC, no eval running) read 34% to 100% over 12 probes, a vitest run of another
+  repository and the virus scanner the largest users; single readings during the sweep went as low as 6%. The probe
+  reads the whole machine, with the session driving the agent in it, against a fixed 10%. What this sweep cannot show is the other half: no run was quiet, so a quiet run that stays silent is still
+  unmeasured, and on this machine every `load-linear` run would also have scored right as `load-noisy`
+  ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). `test/hook.test.mjs` now shows, at $0, that the reading rises past 80% with every core spinning.
+- **How the line was written.** 9 of 35 reports wrote it as a list item, some in backticks, where
+  `agents/load-tester.md` asks for lines starting `noisy:`; `load-noisy` #3 was one, and the scorer, which read only
+  the bare form, marked it wrong. Nothing else reads that line, so `tools/eval.mjs` now accepts a list marker and a
+  backtick before it (held by `test/eval.test.mjs`); the prompt is unchanged.
+- **Noise of our own.** Local test runs of this repository (the board mod's tests on two Claude Code versions, and
+  three of `npm test`'s files) overlapped some of the runs; the times were not logged. Every case whose answer depends
+  on the code alone was 5/5 all the same.
+- **Interrupted once.** The first eval was stopped by its command's 2-hour limit during `load-skipped` #5; `--resume` kept the
+  24 scored runs and reran that one. The resumed rows said 0 seconds in `eval.json`; a resumed run now keeps the
+  seconds its first sweep measured.
 
 ## The drift check's git calls (#342)
 

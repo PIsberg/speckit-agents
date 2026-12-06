@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, CommandSpec, On, PaneOpenArgs } from 'claude-code'
 import type { Engine, MockClock } from 'claude-code/testing'
 
+import { memoryFileFor } from '../hooks/memory'
 import { fingerprint, fingerprintFiles } from '../hooks/model'
 
 // The runtime has it; the tsconfig Claude Code lays beside the mod loads no DOM or Node types.
@@ -90,6 +91,7 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   const writes: { path: string, text: string }[] = []
   on('fs.read', async (_$, e) => {
     runs.reads++
+    readLog.push(posix(e.path))
     if (hold.read) await hold.read
     await new Promise(r => setTimeout(r, 5))
     if (denied.has(posix(e.path))) return { deny: `EACCES ${e.path}` }
@@ -127,7 +129,16 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   on('ui.toast', (_$, e) => { toasts.push(e.text); return { value: undefined } })
   on('ui.status', (_$, e) => { status.push(e.text); return { value: undefined } })
   on('ui.open', (_$, e) => { opens.push(e); return { value: { isPlaced: true } } })
-  const built = { toasts, status, commands, opens, files, fp, clock, runs, denied, storeWrites, failures, usage, hold, writer, writes, submits }
+  // fs.list: the names directly under a folder, from `files`; each call is logged (#548's cleanup reads the memory folder).
+  const listed: string[] = []
+  const readLog: string[] = []
+  on('fs.list', (_$, e) => {
+    const dir = posix(e.path ?? '').replace(/\/$/, '')
+    listed.push(dir)
+    const names = [...new Set(Object.keys(files).filter(f => f.startsWith(`${dir}/`)).map(f => f.slice(dir.length + 1).split('/')[0]!))]
+    return { value: names.map(name => ({ name, isDirectory: !(`${dir}/${name}` in files) })) as never }
+  })
+  const built = { toasts, status, commands, opens, files, fp, clock, runs, denied, storeWrites, failures, usage, hold, writer, writes, submits, listed, readLog }
   lastWorld = built
   return built
 }
@@ -1888,7 +1899,12 @@ const some = (n: number, status = (_i: number) => 'open') =>
 const quiet = async (seen: { clock: MockClock }) => { await seen.clock.settle(); await sleep(60); await seen.clock.settle() }
 const M1 = `memory not read: ${MEM} cannot be read; /speckit-board forget starts it over.`
 const M2 = `memory not read: ${MEM} is version 2, this board reads version 1; it is left as it is.`
-const M6 = "no memory here: the board keeps it in a git repository's .git folder."
+const M6 = 'no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.'
+const M8 = 'no memory here: this folder is in a git repository, but git gave no .git folder for it (not installed, timed out, or refused the repository); the board asks again at the next session start.'
+// #548: outside git the memory is a file per folder under the config folder, named by a hash of the folder's path.
+const CFG_MEM = '/cfg/speckit-board/memory'
+const PLAIN_MEM = `${CFG_MEM}/9131cfbdac9dd607.json`
+const PLAIN_SIDE = `${CFG_MEM}/9131cfbdac9dd607.folder`
 const bandHas = async ($: Engine, pattern: RegExp) => (await bandTexts($)).some(t => pattern.test(t.text))
 
 test('013 FR-001 US1-1 FR-010 a prompt sent with the history on is kept: first line, time, open, feature, in the repository .git folder', async ($, on) => {
@@ -1937,6 +1953,8 @@ test('013 FR-002 US1-4 SC-003 with the history off no prompt text is kept; turni
 })
 
 test('013 FR-010 D2 a git repository with no .specify/: no toast, band row or write at start; history on works there, nothing else does', async ($, on) => {
+  // #548: the config folder is known, and a git repository still keeps its memory in .git.
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/home/me' })
   const seen = await world(on, {}, NO_RECORDS)
   await $.session.start({ cwd: GIT_ONLY, surface: 'terminal', isInteractive: true })
   expect(seen.toasts).toEqual([])
@@ -1954,18 +1972,130 @@ test('013 FR-010 D2 a git repository with no .specify/: no toast, band row or wr
   expect((await cmd($, 'status')).text).toBe(N1)
 })
 
-test('013 FR-010 M-6 a Spec Kit folder that is not a git repository keeps no memory: history on says so and writes nothing', async ($, on) => {
-  const seen = await world(on, {
-    '/plain/.specify/feature.json': JSON.stringify({ feature_directory: FEATURE }),
-    [`/plain/${FEATURE}/spec.md`]: '**Status**: Approved',
-    [`/plain/${FEATURE}/plan.md`]: '# Plan',
-    [`/plain/${FEATURE}/tasks.md`]: UNTICKED,
-  }, NO_RECORDS)
+test('#548 FR-010 a Spec Kit folder that is not a git repository keeps its memory under the Claude Code config folder, with a file naming the folder', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/home/me' })
+  const seen = await plainWorld(on)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  expect((await cmd($, 'history on')).text).toBe(`history on: the first line of each prompt is kept in ${PLAIN_MEM}.`)
+  await send($, 'kept outside git')
+  await until(seen.clock, async () => seen.writes.length > 2)
+  expect(seen.writes.map(w => w.path)).toEqual([PLAIN_MEM, PLAIN_SIDE, PLAIN_MEM])
+  expect(seen.files[PLAIN_SIDE]).toBe('/plain\n')
+  expect(keptIn(seen, PLAIN_MEM).prompts).toEqual([{ id: 'p1', at: 1_000_000, text: 'kept outside git', status: 'open', feature: FEATURE }])
+})
+
+test('#548 M-6 outside git with no config folder to find: history on says so and nothing is written', async ($, on) => {
+  mock.env(on, {})
+  const seen = await plainWorld(on)
   await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
   expect((await cmd($, 'history on')).text).toBe(M6)
   await send($, 'not kept anywhere')
   await quiet(seen)
   expect(seen.writes).toEqual([])
+})
+
+test('#548 a folder with neither git nor .specify/ keeps a memory under HOME/.claude; the board commands still say Spec Kit is not set up', async ($, on) => {
+  mock.env(on, { HOME: '/home/me' })
+  const seen = await world(on, {}, NO_RECORDS)
+  await $.session.start({ cwd: '/loose', surface: 'terminal', isInteractive: true })
+  const file = '/home/me/.claude/speckit-board/memory/2b7f6ca98790d27e.json'
+  expect((await cmd($, 'note look here first')).text).toMatch(/^pinned n1/)
+  expect(seen.writes.map(w => w.path)).toEqual([file, file.replace(/json$/, 'folder')])
+  expect((keptIn(seen, file).notes as { text: string }[]).map(n => n.text)).toEqual(['look here first'])
+  expect((await cmd($, 'status')).text).toBe(N1)
+})
+
+test('#548 a session start checks a gone folder\'s memory, and keeps both files where the engine cannot remove one', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const gone = await memoryFileFor('/cfg', `${ROOT}/gone`)
+  const seen = await world(on, { [gone.file]: memFile(), [gone.sidecar]: `${ROOT}/gone\n` }, NO_RECORDS)
+  await start($)
+  // Listing the folder above means the folder file matched its memory and the folder was found gone.
+  await until(seen.clock, async () => seen.listed.includes(ROOT))
+  expect(seen.listed).toEqual(expect.arrayContaining([CFG_MEM, ROOT]))
+  expect(seen.toasts).toEqual(['001-x. /speckit-board opens the board'])
+  expect((await cmd($, 'status')).text).toMatch(/^001-x/)
+  // The kit answers no fs.remove on any version CI runs (#557): the removal fails and both files stay.
+  await quiet(seen)
+  expect(seen.files[gone.file]).toBeDefined()
+  expect(seen.files[gone.sidecar]).toBeDefined()
+})
+
+test('#548 the check of gone folders starts at the clock\'s second, modulo the folder files', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const placed = await Promise.all([0, 1, 2].map(i => memoryFileFor('/cfg', `${ROOT}/gone${i}`)))
+  const files = Object.fromEntries(placed.flatMap((p, i) => [[p.file, memFile()], [p.sidecar, `${ROOT}/gone${i}\n`]]))
+  const seen = await world(on, files, NO_RECORDS)
+  await start($)
+  await until(seen.clock, async () => seen.readLog.some(p => p.endsWith('.folder')))
+  // The world's clock starts at 1_000_000 ms: second 1000, and 1000 % 3 = 1.
+  const sorted = placed.map(p => p.sidecar).sort()
+  expect(seen.readLog.find(p => p.endsWith('.folder'))).toBe(sorted[1])
+})
+
+test('#548 M-8 and M-6 reach every memory command in a folder without .specify/ too', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const seen = await world(on, { '/loose/.git/HEAD': 'ref: refs/heads/main' }, NO_RECORDS)
+  await $.session.start({ cwd: '/loose/sub', surface: 'terminal', isInteractive: true })
+  for (const arg of ['history on', 'note x', 'memory', 'forget', 'mark p1 done', 'unpin n1']) expect((await cmd($, arg)).text, arg).toBe(M8)
+  expect((await cmd($, 'status')).text).toBe(N1)
+  expect(seen.writes).toEqual([])
+})
+
+test('#548 M-6 reaches every memory command in a plain folder with no config folder to find', async ($, on) => {
+  mock.env(on, {})
+  const seen = await world(on, {}, NO_RECORDS)
+  await $.session.start({ cwd: '/loose', surface: 'terminal', isInteractive: true })
+  for (const arg of ['history on', 'note x', 'memory', 'forget', 'mark p1 done', 'unpin n1']) expect((await cmd($, arg)).text, arg).toBe(M6)
+  expect(seen.writes).toEqual([])
+})
+
+test('#548 the folder file is written when the existence check rejects', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const seen = await plainWorld(on)
+  seen.failures.rejectsExists = path => path === PLAIN_SIDE
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  await cmd($, 'note one')
+  expect(seen.writes.map(w => w.path)).toEqual([PLAIN_MEM, PLAIN_SIDE])
+})
+
+test('#548 on Windows with USERPROFILE and a Git Bash HOME, the memory goes under USERPROFILE', async ($, on) => {
+  mock.env(on, { USERPROFILE: 'C:\\Users\\me', HOME: 'H:\\' })
+  const seen = await plainWorld(on)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  expect((await cmd($, 'note here')).text).toBe('pinned n1.')
+  // On Windows the kit's posix() drops the drive letter; elsewhere the engine reads C:/... as a relative path.
+  // Either way the path ends in USERPROFILE's folder, and H: is nowhere.
+  const tails = seen.writes.map(w => w.path.slice(w.path.indexOf('/Users/me/')))
+  expect(tails).toEqual(['/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.json', '/Users/me/.claude/speckit-board/memory/9131cfbdac9dd607.folder'])
+  expect(seen.writes.some(w => w.path.includes('H:'))).toBe(false)
+})
+
+test('#548 M-8 inside a git repository whose git does not answer, no second memory is kept under the config folder', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const seen = await world(on, {
+    '/plain/.git/HEAD': 'ref: refs/heads/main',
+    '/plain/.specify/feature.json': JSON.stringify({ feature_directory: FEATURE }),
+    [`/plain/${FEATURE}/tasks.md`]: UNTICKED,
+  }, NO_RECORDS)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  for (const arg of ['history on', 'note x', 'memory']) expect((await cmd($, arg)).text, arg).toBe(M8)
+  await send($, 'not kept')
+  await quiet(seen)
+  expect(seen.writes).toEqual([])
+})
+
+test('#548 the folder file is written again by the next change when another session removed it', async ($, on) => {
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/cfg' })
+  const seen = await plainWorld(on)
+  await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
+  await cmd($, 'note one')
+  expect(seen.files[PLAIN_SIDE]).toBe('/plain\n')
+  delete seen.files[PLAIN_SIDE]
+  await cmd($, 'note two')
+  expect(seen.writes.map(w => w.path)).toEqual([PLAIN_MEM, PLAIN_SIDE, PLAIN_MEM, PLAIN_SIDE])
+  await cmd($, 'note three')
+  expect(seen.writes.filter(w => w.path === PLAIN_SIDE)).toHaveLength(2)
 })
 
 test("013 FR-013 D4 a file changed by another session between two prompts keeps both sessions' entries", async ($, on) => {
@@ -2300,7 +2430,8 @@ test('013 C-1 C-4 plan D2 in a git repository without .specify/ memory shows the
   expect(keptIn(seen, GIT_MEM).prompts[0]?.status).toBe('done')
 })
 
-test('013 M-6 FR-010 in a Spec Kit folder that is not a git repository memory, mark, note, unpin and forget answer M-6 and write nothing', async ($, on) => {
+test('#548 M-6 FR-010 outside git with no config folder to find, memory, mark, note, unpin and forget answer M-6 and write nothing', async ($, on) => {
+  mock.env(on, {})
   const seen = await plainWorld(on)
   await $.session.start({ cwd: '/plain/sub', surface: 'terminal', isInteractive: true })
   for (const arg of ['memory', 'mark p1 done', 'note remember this', 'unpin n1', 'forget']) {
