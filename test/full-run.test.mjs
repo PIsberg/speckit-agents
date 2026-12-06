@@ -779,6 +779,7 @@ test('#480 full run: --team takes a preset or a role list, types it, and runs on
   assert.equal(firstPrompt('add sum()', { team: 'build' }), '/speckit-team --team build add sum()');
   assert.match(answer(MARKER), /^Full team\. /);
   assert.doesNotMatch(answer(MARKER, { team: 'build' }), /Full team/, 'an answer that asks for the full team would contradict the typed preset');
+  assert.match(answer(MARKER, { team: 'build', sideBySide: true }), /^I approve the spec, the plan and the tasks, .*side by side/, 'side by side with a typed team keeps its choice and drops the full team');
   assert.match(answer(MARKER, { team: 'build' }), /I approve the spec, the plan and the tasks/);
 });
 

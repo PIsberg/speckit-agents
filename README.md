@@ -1992,7 +1992,7 @@ and is never red because a second copy lags behind; `test/versions.test.mjs` hol
 
 | Version | Pinned in | Moved by |
 |---|---|---|
-| eslint, typescript | `package.json` `devDependencies` and `package-lock.json`; CI and the pre-commit eslint hook run them from `node_modules` | Dependabot (npm) |
+| eslint, typescript | `package.json` `devDependencies` and `package-lock.json`; CI and the pre-commit eslint hook run them from `node_modules` | Dependabot (npm); their own dependencies only by hand with `npm audit fix`, since the repository's Dependabot alerts are off |
 | Claude Code in CI | `package.json` `config.claudeCode`, read by `test.yml` and `full-run.yml`: the oldest version the team supports; `latest.yml` passes the `latest` channel instead, which is no version | by hand, on purpose; Dependabot does not see it |
 | each GitHub Action | its `uses:` lines, a commit SHA; Dependabot bumps every copy in one pull request, and `github/codeql-action`'s steps as one group, since they must share a version (#146, #147 and #149 each failed alone) | Dependabot (github-actions) |
 | gitleaks, shellcheck, pre-commit-hooks | `.pre-commit-config.yaml` | Dependabot (pre-commit) |
