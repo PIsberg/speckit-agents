@@ -2853,8 +2853,9 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   scope rule, the audit gate, the lane check, `ends`) against the real Claude Code and a fake API. That it
   measures well is pinned only as text in `agents/load-tester.md` (the instrument checks, the budgets, the
   workloads, the record) and tested for those words, not for the behaviour. The six `load-*` scored cases
-  have not been run with a model, so nothing says it catches a pinned build, an empty result set or a
-  skipped case. The `probe` reads the machine's load and a fixed workload's time, which names a noisy run
+  were 5 of 5 each with a model on 2026-12-05 (a pinned build, an empty result set and a skipped case each
+  `FAIL`), but no quiet run has yet shown the noisy warning stays silent
+  ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). The `probe` reads the machine's load and a fixed workload's time, which names a noisy run
   and cannot explain one.
 
 ## Uninstall
