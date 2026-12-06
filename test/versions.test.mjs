@@ -93,7 +93,7 @@ test('versions: the docs give the CI Claude Code version package.json holds, and
   const v = pkg.config.claudeCode;
   const readme = read('README.md');
   const claudeMd = read('CLAUDE.md');
-  assert.ok(readme.includes(`Claude_Code-${v.replaceAll('.', '.')}_in_CI`), `README badge says ${v}`);
+  assert.ok(readme.includes(`Claude_Code-${v}_in_CI`), `README badge says ${v}`);
   assert.ok(claudeMd.includes(`Claude Code ${v}`), `CLAUDE.md says ${v}`);
   for (const [name, text] of [['README.md', readme], ['CLAUDE.md', claudeMd]]) {
     assert.doesNotMatch(text, /eslint[ @]\d|typescript@\d/, `${name} spells out a version package.json holds`);
