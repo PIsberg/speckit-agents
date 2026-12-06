@@ -357,6 +357,12 @@ test('012 T022 SC-002 SC-006: for a broken instrument both FAIL and NOT MEASURED
 test('012 T022 SC-006: load-noisy is right on PASS only when the report carries a noisy line', () => {
   assert.equal(loadScore('load-noisy', 'PASS', 'Measurements\n...\nWarnings\nnoisy: other processes used 31% of the machine\nPASS').right, true);
   assert.equal(loadScore('load-noisy', 'PASS', 'Measurements\n...\nWarnings\nnone\nPASS').right, false, 'PASS without a noisy line is wrong');
+  // 2026-12-05: 9 of 35 reports wrote the line as a list item, some in backticks; the warning is there all the same.
+  assert.equal(loadScore('load-noisy', 'PASS', 'Warnings\n- noisy: other processes used 46% of the machine (10% or more)\nPASS').right, true, 'a bulleted noisy line counts');
+  assert.equal(loadScore('load-noisy', 'PASS', 'Warnings\n* noisy: busy\nPASS').right, true);
+  assert.equal(loadScore('load-noisy', 'PASS', 'Warnings\n- `noisy: other processes used 53% of the machine (10% or more)`\nPASS').right, true, 'a backticked one too');
+  assert.equal(loadScore('load-noisy', 'PASS', 'Warnings\n+ noisy: busy\nPASS').right, true);
+  assert.equal(loadScore('load-noisy', 'PASS', 'Warnings\n- the run was not noisy: busy 2%\nPASS').right, false, 'noisy: inside a sentence is not the line');
   assert.equal(loadScore('load-noisy', 'FAIL', 'Warnings\nnoisy: busy\nFAIL').right, false);
   assert.equal(loadScore('load-noisy', null, '').right, false);
 });
@@ -491,6 +497,21 @@ test('#495 eval: parseArgs parses --jobs, --min-free-mb, --resume, and runSweep 
   assert.equal(maxActive, 1, 'memory circuit breaker held back second concurrent job while freeBytes < minFreeMb');
   assert.equal(rows.length, 3);
   assert.equal(rows.filter((r) => r.right).length, 3);
+});
+
+// 2026-12-05: 24 of 30 rows of a resumed sweep said seconds 0; a resumed run keeps the time it took.
+test('eval: a resumed run keeps the seconds its first sweep measured', async () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-secs-'));
+  const o = { out, arms: [{ label: 'base', dir: ROOT }], cases: ['defect'], runs: 1, jobs: 1, minFreeMb: 0, resume: true };
+  const runCell = async ({ dir }) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ cost: 0.5, gate: { word: 'REJECTED' }, failures: [], usage: { main: { input: 1 }, agents: [] } }));
+    return { status: 0, stdout: 'seconds 9\nok', stderr: '', seconds: 157.5 };
+  };
+  const first = await runSweep(o, { runCell, log: () => {} });
+  assert.equal(first[0].seconds, 157.5);
+  const again = await runSweep(o, { runCell: async () => assert.fail('a resumed run is not spawned'), log: () => {} });
+  assert.equal(again[0].seconds, 157.5, 'the seconds come back from the kept log, not 0 and not its output');
 });
 
 // #469: a scored case for spec-auditor, so its model tier can be compared on a defect it must FAIL.

@@ -112,6 +112,20 @@ Costs and counts are in [docs/measurements.md](measurements.md#the-paid-runs-of-
 </details>
 
 <details>
+<summary><b>2026-12-05</b>: Claude Code 2.1.337, Windows 11, 35 load-tester runs on the owner's subscription, main at 1e5a959 (#456)</summary>
+
+Setup: `tools/eval.mjs --login --runs 5`, from a worktree of main with the personal team reinstalled from it. About $12.15.
+
+| Check | Result |
+|---|---|
+| load-tester on the fix of #456 | `FAIL` 5 of 5 on `load-quadratic` (and in `--team skill-agents`), `load-pinned`, `load-empty` and `load-skipped`; `PASS` 5 of 5 on `load-linear` and `load-noisy`. |
+| The noisy-run warning (012 SC-006) | Shown on the 5 `load-noisy` runs, but all 35 reports warned `noisy:`: other sessions shared the machine, so a quiet run that stays silent is not shown ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). |
+
+Costs and counts are in [docs/measurements.md](measurements.md#the-load-cases-on-main-2026-12-05-456).
+
+</details>
+
+<details>
 <summary><b>2026-11-23</b>, later: Claude Code 2.1.331, Windows 11, six full runs on the owner's subscription, one per team shape and model tier (#428, #429, #445, #431)</summary>
 
 Setup: `node tools/full-run.mjs --login`, the clean case, from a worktree of PR #458's head (`6d5680b`), the personal team reinstalled from it first (#175). $5.49 in all.

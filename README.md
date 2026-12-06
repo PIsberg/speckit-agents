@@ -1894,11 +1894,11 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 930 tests:
+`npm test` runs 932 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 328 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 329 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
@@ -1914,7 +1914,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
 | [`test/live-board.test.mjs`](test/live-board.test.mjs) | 7 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), and how its width probe treats a probe that shows nothing typed, with a fake vhs (#408) |
-| [`test/eval.test.mjs`](test/eval.test.mjs) | 42 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm`, and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
+| [`test/eval.test.mjs`](test/eval.test.mjs) | 43 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm`, and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), each shown failing on a violating skill |
 | [`test/full-run.test.mjs`](test/full-run.test.mjs) | 46 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)) |
 | [`test/runner.test.mjs`](test/runner.test.mjs) | 5 | `tools/test.mjs`: the files it lists, that it runs them under its own node with the options given and exits as they did, and that `setup.sh` and `setup.ps1` refuse a stand-in Node 16 by name |
@@ -2273,7 +2273,10 @@ The six `load-*` cases ran 5 times each with real models on 2026-11-23
 load-pinned 3 of 5, load-empty, load-skipped and load-noisy 0 of 5, and load-quadratic in `--team
 skill-agents` 1 of 5. The causes, two load-tester rules, and their fix are in
 [docs/measurements.md](docs/measurements.md#the-load-cases-of-2026-11-23-417)
-([#456](https://github.com/PIsberg/speckit-agents/issues/456)). The cases, their fixtures and their
+([#456](https://github.com/PIsberg/speckit-agents/issues/456)). On main after that fix (2026-12-05) every
+case was 5 of 5, and load-quadratic in `--team skill-agents` too, once the scorer also took a `noisy:` line written
+as a list item. Every run of every case also warned `noisy:`, on a machine other sessions shared, so a quiet run
+that stays silent is still unmeasured ([#559](https://github.com/PIsberg/speckit-agents/issues/559), [the measurement](docs/measurements.md#the-load-cases-on-main-2026-12-05-456)). The cases, their fixtures and their
 scoring are also tested without a model (`test/eval.test.mjs`). The word is the last
 non-empty line of load-tester's report, read with `gateWord`'s `words` and `lastLineOnly` options.
 
@@ -2318,7 +2321,8 @@ An arm is a label and the checkout whose agents, skills and hook get installed (
 `full-run.mjs`): a path, or `ref:<gitref>` for a worktree of that ref. The model, the Claude Code
 version and everything else are the same for both, and the output records the model, the version and each
 arm's commit. A run that ends on an infrastructure error is listed as not scored, not as a miss, and a cell
-with no run prints `not run`. Each run's folder keeps `full-run.mjs`'s output in `full-run.log`, and
+with no run prints `not run`. Each run's folder keeps `full-run.mjs`'s output in `full-run.log` (its second line the run's seconds, which a
+`--resume` reports for a run it does not repeat), and
 its `run.json` keeps spec-gatekeeper's whole last report as `gate.report` (from its subagent transcript,
 or the main one in skill-agents mode), so a score can be explained without `~/.claude/projects/`
 ([#255](https://github.com/PIsberg/speckit-agents/issues/255)). The scoring is plain code over a run's git history and `run.json`;
@@ -2849,8 +2853,9 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   scope rule, the audit gate, the lane check, `ends`) against the real Claude Code and a fake API. That it
   measures well is pinned only as text in `agents/load-tester.md` (the instrument checks, the budgets, the
   workloads, the record) and tested for those words, not for the behaviour. The six `load-*` scored cases
-  have not been run with a model, so nothing says it catches a pinned build, an empty result set or a
-  skipped case. The `probe` reads the machine's load and a fixed workload's time, which names a noisy run
+  were 5 of 5 each with a model on 2026-12-05 (a pinned build, an empty result set and a skipped case each
+  `FAIL`), but no quiet run has yet shown the noisy warning stays silent
+  ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). The `probe` reads the machine's load and a fixed workload's time, which names a noisy run
   and cannot explain one.
 
 ## Uninstall
