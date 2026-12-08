@@ -15,6 +15,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { claudeArgs } from '../tools/factory.mjs';
+import { turnError } from '../tools/full-run.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Each test has its own repo, config dir and fake API on a port of its own, and spends nearly all its
@@ -657,6 +659,33 @@ test('013 FR-001 FR-016 US1-6: a headless prompt is kept as an open prompt in .g
   const c = await boardCommand(s, 'status');
   assert.equal(c.modelRequests, 0, seen(c));
   assert.deepEqual(kept(), [], seen(c));
+});
+
+// #564: tools/factory.mjs bounds an issue's cost with Claude Code's own --max-budget-usd. What that option does is
+// Claude Code's, so it is pinned here with the arguments factory passes: a call stops at the first response that takes
+// it to the ceiling, with a result factory reads as the ceiling; and a resumed call counts its own cost from 0 while
+// total_cost_usd counts the session's, which is why factory gives a heal round only what the issue has left.
+test('#564: with factory\'s arguments Claude Code stops a call at --max-budget-usd, and a resumed call counts its own cost, not the session\'s', { skip: noClaude, timeout: 240_000 }, async () => {
+  const s = setup();
+  const resultOf = (r) => [r.events].flat(3).find((e) => e?.type === 'result');
+  const step = (i) => ({ ...call('Bash', { command: `echo step${i}`, description: 'echo' }), usage: 50_000 });
+  const end = { ...say('finished'), usage: 50_000 };
+  const args = (maxCost, resume = null) => claudeArgs(MAIN, { model: 'haiku', maxCost, resume }).slice(2);
+  // What one response of 50,000 input tokens costs on this Claude Code; the ceilings below are multiples of it.
+  const one = await session(s, { [MAIN]: [end] }, { args: args(100) });
+  const c1 = resultOf(one)?.total_cost_usd;
+  assert.ok(c1 > 0, `a response's reported tokens have a cost:\n${story(one)}\n${one.out.slice(0, 800)}`);
+
+  const capped = await session(s, { [MAIN]: [step(1), step(2), step(3), step(4), step(5), step(6), end] }, { args: args(2.5 * c1), idBase: 100 });
+  assert.equal(capped.requests[MAIN].length, 3, `the third response took the call past 2.5 responses' cost:\n${story(capped)}`);
+  assert.equal(capped.code, 1);
+  assert.equal(resultOf(capped)?.subtype, 'error_max_budget_usd', capped.out.slice(0, 800));
+  assert.match(turnError(resultOf(capped), capped.code), /cost ceiling/);
+
+  const resumed = await session(s, { [MAIN]: [step(1), step(2), step(3), step(4), end] }, { args: args(1.5 * c1, resultOf(one).session_id), idBase: 200 });
+  assert.equal(resumed.requests[MAIN].length, 2, `counted from the session's start, the first response would have ended it:\n${story(resumed)}`);
+  assert.equal(resultOf(resumed)?.subtype, 'error_max_budget_usd', resumed.out.slice(0, 800));
+  assert.ok(Math.abs(resultOf(resumed).total_cost_usd - 3 * c1) < c1 / 100, `total_cost_usd counts the session, ${resultOf(resumed).total_cost_usd} against 3 x ${c1}`);
 });
 
 test("architect's and product-owner's scope hooks deny a Write outside their lanes", { skip: noClaude, timeout: 120_000 }, async () => {

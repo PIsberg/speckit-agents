@@ -7,6 +7,7 @@
 // no GIF, and the checks are read off them.
 //
 // Usage: node tools/live-board.mjs [band|pane|memory] [work dir]
+//   The work dir is removed whole first, so it must be new, empty or an earlier run's (tools/work-dir.mjs, #566).
 //   band (the default): L4 presses the band's [ clear ]: ctrl+x tab gives the band the keyboard, Tab
 //     twice moves its ring to [ clear ], Enter presses it.
 //   pane: L4 presses the pane's [ clear ] by its hotkey c. ctrl+x tab gives an open pane the keyboard
@@ -28,6 +29,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LIVE_BOARD_WRITES, workProblem } from './work-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const COLUMNS = 140;
@@ -40,6 +42,9 @@ const TOAST = /cleared 2 agent rows, pane and band\./;
 const CLEARED_PANE = /cleared; refresh or the next team agent brings it back/;
 const ROW = /spec-auditor\s+(running|PASS)/;
 const STATUS = /^\s*(⚠ speckit-board: .*?)\s*$/m;
+// Every tape waits for the shell's prompt (vhs's default, a last line ending in >) before it types: on Windows pwsh
+// can come up after a tape has typed, and the keys are lost (2026-12-08: all six width probes showed nothing).
+const READY = 'Wait';
 
 // vhs's text output: one screen after each command of the tape, between lines of 80 box rules (the
 // TUI's own rules span the terminal, so they are longer).
@@ -249,7 +254,7 @@ export async function widthFor(work, env, start = 1692, run = vhs) {
     const out = path.join(work, `probe-${probe}.txt`);
     const file = path.join(work, `probe-${probe}.tape`);
     fs.writeFileSync(file, [`Output "${out}"`, `Set Shell ${SHELL}`, 'Set FontSize 16', `Set Width ${width}`, 'Set Height 300',
-      'Set TypingSpeed 1ms', `Type "${'x'.repeat(COLUMNS * 2)}"`, 'Sleep 1s'].join('\n'));
+      'Set TypingSpeed 1ms', READY, `Type "${'x'.repeat(COLUMNS * 2)}"`, 'Sleep 1s'].join('\n'));
     const { code, err } = await run(file, work, env);
     if (code !== 0) throw new Error(`the width probe failed: vhs exited ${code}\n${err.slice(-1500)}`);
     const columns = probeColumns(fs.readFileSync(out, 'utf8'));
@@ -262,11 +267,11 @@ export async function widthFor(work, env, start = 1692, run = vhs) {
 }
 
 // The keys. L6 hashes the same files before and after the clear from Claude Code's own `!` shell.
-function tape({ work, repo, variant, width }) {
+export function tape({ work, repo, variant, width }) {
   if (variant === 'memory') {
     return [
       `Output "${path.join(work, 'frames.txt')}"`, `Set Shell ${SHELL}`,
-      'Set FontSize 16', `Set Width ${width}`, 'Set Height 900', 'Set TypingSpeed 10ms',
+      'Set FontSize 16', `Set Width ${width}`, 'Set Height 900', 'Set TypingSpeed 10ms', READY,
       `Type "cd '${repo}'; claude --plugin-dir '${path.join(ROOT, 'mods', 'speckit-board')}' --permission-mode default"`,
       'Enter', 'Sleep 12s',
       `Type "${TYPED}"`, 'Sleep 300ms', 'Enter', 'Sleep 4s',
@@ -285,7 +290,7 @@ function tape({ work, repo, variant, width }) {
     `Output "${path.join(work, 'frames.txt')}"`,
     `Set Shell ${SHELL}`,
     // The width widthFor found for 140 columns; L3 checks the width the screens show.
-    'Set FontSize 16', `Set Width ${width}`, 'Set Height 900', 'Set TypingSpeed 10ms',
+    'Set FontSize 16', `Set Width ${width}`, 'Set Height 900', 'Set TypingSpeed 10ms', READY,
     `Type "cd '${repo}'; claude --plugin-dir '${path.join(ROOT, 'mods', 'speckit-board')}' --permission-mode default"`,
     'Enter', 'Sleep 12s',
     'Type "/speckit-board"', 'Sleep 500ms', 'Enter', 'Sleep 4s',
@@ -302,6 +307,9 @@ async function main() {
   const variant = process.argv[2] ?? 'band';
   if (!['band', 'pane', 'memory'].includes(variant)) { console.error('usage: node tools/live-board.mjs [band|pane|memory] [work dir]'); process.exit(2); }
   const work = process.argv[3] ? path.resolve(process.argv[3]) : fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-live-board-'));
+  // #566: the folder is removed whole next, so a mistyped path or `.` is refused first.
+  const problem = workProblem(work, LIVE_BOARD_WRITES, 'live-board');
+  if (problem) { console.error(`live-board: ${problem}`); process.exit(2); }
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
   const { repo, cfg } = setup(work);

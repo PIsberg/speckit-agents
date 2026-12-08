@@ -2478,6 +2478,20 @@ test('013 P-4 edge case a narrow terminal: more rows than the body pages by the 
 })
 
 // ---- T009: notes, unpin, forget ----
+test('013 FR-012 D5 M-7 the 51st note among 50 open ones drops the oldest and a toast names it; a done one goes with no toast', async ($, on) => {
+  const fifty = (status = (_i: number) => 'open') => Array.from({ length: 50 }, (_, i) => ({ id: `n${i + 1}`, at: 100 + i, text: `note ${i + 1}`, status: status(i) }))
+  const seen = await world(on, { [MEM]: memFile({ history: false, notes: fifty(), next: 51 }) }, NO_RECORDS)
+  await start($)
+  expect((await cmd($, 'note the 51st')).text).toBe('pinned n51.')
+  const kept = keptIn(seen).notes as { id: string }[]
+  expect([kept.length, kept[0]?.id, kept.at(-1)?.id]).toEqual([50, 'n2', 'n51'])
+  expect(seen.toasts.filter(t => t.startsWith('memory full'))).toEqual(['memory full: dropped open n1 "note 1"'])
+  seen.files[MEM] = memFile({ history: false, notes: fifty(i => (i === 7 ? 'done' : 'open')), next: 51 })
+  expect((await cmd($, 'note another')).text).toBe('pinned n51.')
+  expect((keptIn(seen).notes as { id: string }[]).some(n => n.id === 'n8')).toBe(false)
+  expect(seen.toasts.filter(t => t.startsWith('memory full'))).toHaveLength(1)
+})
+
 test('013 C-5 FR-009 US4-1 SC-001 note pins a note with the next id; no text or over 200 characters it refuses; the pane lists notes newest first', async ($, on) => {
   const seen = await world(on, { [MEM]: memFile({ history: false, next: 4 }) }, NO_RECORDS)
   await start($)

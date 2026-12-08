@@ -1279,8 +1279,12 @@ file it writes as it would judge a `Write` of that file, before anything runs:
 - the target of every `>`, `>>`, `&>` and `<>` redirection, apart from `/dev/null` and the other
   devices and a descriptor such as `2>&1`;
 - the operands of `rm`, `rmdir`, `unlink`, `touch`, `mkdir`, `truncate`, `shred` and `tee`, both
-  ends of `mv`, the destination of `cp`, `ln` and `install` (or `-t`'s folder), the files of
-  `sed -i` and `perl -i`, and `dd of=`;
+  ends of `mv`, the destination of `cp`, `ln` and `install` (or the folder of `-t` and
+  `--target-directory`, alone, last in a group, attached or as the next word: `install -Dt dir f`,
+  `cp --target dir f`), the files of `sed -i` and `perl -i` (also `sed --in-pl`, and `perl -lpi` or
+  `-0pi`, where more switches follow the digits `-l` and `-0` take), and `dd of=`; the value of an option of
+  these tools is not taken for a file, whether its option is short, last in a group or long
+  (`mkdir -pm 755`, `truncate --size 0`, `cp --suffix .bak`, `sed --expr=s/a/b/`);
 - `git rm`, `git mv`, `git restore` and `git checkout` of paths (`--`, or a name that exists), and
   the files git writes by name: any `--output` (`git diff`, `git log`), `git archive -o`, the folder
   of `git format-patch -o` and of `git worktree add` (a folder judged by a file in it), a long
@@ -1288,8 +1292,13 @@ file it writes as it would judge a `Write` of that file, before anything runs:
   `-fprintf` and `-fls` name ([#352](https://github.com/PIsberg/speckit-agents/issues/352));
 - the file `curl -o` (`--output`, `-sSLo f`), `wget -O` (and its `-o` and `-a` logs) and `sort -o` write
   ([#378](https://github.com/PIsberg/speckit-agents/issues/378));
-- after `cd`, `pushd` or `git -C`, paths from that folder; `sudo`, `env`, `nohup` and the like
-  before a program are skipped.
+- after `cd`, `pushd` or `git -C`, paths from that folder; a program that only runs another is skipped
+  with its own options and words, so the command after it is the one judged: `sudo`, `doas`, `env` (its
+  assignments, and the string of `-S`), `command`, `builtin`, `exec`, `nohup`, `setsid`, `nice`, `ionice`,
+  `time`, `timeout` (its duration), `stdbuf`, `taskset` (its mask or list) and `chrt` (its priority). An
+  option of theirs that takes a value takes it in any form the program accepts (`timeout -s KILL 5`,
+  `sudo --user me`, `env --unset=A`); until 2026-12-08 such a value was taken for the program, and the
+  write after it passed. The folder `env -C` or `sudo -D` changes to is not followed.
 
 A here-document's body is text, unless a shell on its line reads it, and a `#` comment is skipped.
 A file git ignores (a test log, a coverage report) passes, because the lane check leaves it out too;
@@ -1777,7 +1786,7 @@ It reads what the guardrails already keep, so it cannot disagree with the gate:
   `✗` with the note `unreadable` on its phase and `cannot read <file>` as the next step, in both
   views.
 - **The memory.** One file, `board-memory.json` under the repository's `.git/speckit-team/`, read again before
-  every change and written by the mod only (not in `$.store`, plan D3): at most 200 prompts and 50 notes, version 1.
+  every change and written by the mod only (not in `$.store`, plan D3): at most 200 prompts and 50 notes, version 1. At the limit the oldest `done` or `dropped` entry goes; when every one is `open` the oldest open one goes and a toast names it (`memory full: dropped open n1 "..."`), for a note as for a prompt (until 2026-12-08 the 51st open note dropped the oldest without a word).
   A git repository without `.specify/` keeps it too, and the memory commands work there. Outside git (#548) each folder
   (the Spec Kit folder, else the session's folder) keeps its memory in the Claude Code config folder
   (`CLAUDE_CONFIG_DIR`, else `%USERPROFILE%\.claude` on Windows, else `$HOME/.claude`): `speckit-board/memory/<hash>.json`,
@@ -1853,7 +1862,7 @@ installs can still remove it.
 
 The stats are held by the mod's unit tests; the hand check in `specs/010-context-cost-stats/quickstart.md` has not been run.
 
-**Automated.** `claude plugin validate` and `claude plugin test` (270 tests, both run by `npm test`,
+**Automated.** `claude plugin validate` and `claude plugin test` (272 tests, both run by `npm test`,
 in CI on Linux, macOS and Windows), and `tsc` on the mod against the types Claude Code lays beside
 it (a CI step on Linux, since `npm test` needs no network). `--board`, a rerun, `--no-board` and
 `--uninstall` run the real `claude plugin` commands against throwaway config dirs in
@@ -1894,29 +1903,29 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 932 tests:
+`npm test` runs 946 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 329 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 331 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 14 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), and that untrusted hooks run nothing. Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; 13 of the 14 fail with `SPECKIT_E2E_NO_HOOK=1`, the fourteenth pins what Codex does without the hooks |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
-| [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 270 tests under `claude plugin test` |
+| [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 272 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
-| [`test/media.test.mjs`](test/media.test.mjs) | 10 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 79 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
+| [`test/media.test.mjs`](test/media.test.mjs) | 12 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 80 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
-| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 7 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), and how its width probe treats a probe that shows nothing typed, with a fake vhs (#408) |
-| [`test/eval.test.mjs`](test/eval.test.mjs) | 43 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm`, and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
+| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 11 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566) |
+| [`test/eval.test.mjs`](test/eval.test.mjs) | 45 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm` and a `ref:` arm's worktree at the commit its ref names now (moved, or refused under `--resume`), a run stopped at its limit or from outside taking its session with it (#565, stand-ins for `full-run.mjs` and `claude`), and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), each shown failing on a violating skill |
-| [`test/full-run.test.mjs`](test/full-run.test.mjs) | 46 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)) |
+| [`test/full-run.test.mjs`](test/full-run.test.mjs) | 49 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, an `--out` that is not a run's folder (or holds the `--draft`) refused with nothing removed, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)); and `tools/factory.mjs` with stand-ins for `claude` and `gh`: its triage, its arguments, the issues it asks for, an issue's cost ceiling and a later round's share of it, and a pull request's checks read as green, red, pending or absent ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
 | [`test/runner.test.mjs`](test/runner.test.mjs) | 5 | `tools/test.mjs`: the files it lists, that it runs them under its own node with the options given and exits as they did, and that `setup.sh` and `setup.ps1` refuse a stand-in Node 16 by name |
 | [`test/rules.test.mjs`](test/rules.test.mjs) | 2 | [docs/rules.md](docs/rules.md) against the skills and agents: an entry with the current fingerprint and a tag for every section, and a new, changed or dropped section named on a copy ([#232](https://github.com/PIsberg/speckit-agents/issues/232)) |
 | [`test/changelog.test.mjs`](test/changelog.test.mjs) | 2 | `tools/changelog.mjs` on a scratch repo (merges left out, newest first by day, subjects whole, the same text twice), and the committed `docs/CHANGELOG.md` against its own header |
@@ -2124,7 +2133,11 @@ need no login and cost nothing.
   ([#461](https://github.com/PIsberg/speckit-agents/issues/461),
   [#531](https://github.com/PIsberg/speckit-agents/issues/531)). An eleventh pins `claudeMdExcludes` in
   `.claude/settings.local.json`: the main session, which loads the user's `CLAUDE.md` without it, loses
-  that file and keeps the project's.
+  that file and keeps the project's. A twelfth pins `--max-budget-usd` with the arguments
+  `tools/factory.mjs` passes: a call ends at the first response that takes it to its ceiling, with exit 1
+  and `error_max_budget_usd`, and a resumed call counts its own cost from 0 while `total_cost_usd`
+  counts the session's, which is why a later round of an issue gets only what is left of `--max-cost`
+  ([#564](https://github.com/PIsberg/speckit-agents/issues/564)).
 
 The fake model tells the main session from each agent by a marker in its first prompt, and
 recognises auto mode's safety classifier by its prompt. The tests set `CLAUDE_CODE_AUTO_MODE_SERVER=0`
@@ -2177,6 +2190,13 @@ ran, since a check that saw nothing proves nothing. The idea is the parent-only 
 ```sh
 ANTHROPIC_API_KEY=... node tools/full-run.mjs --out /tmp/full-run --model sonnet --max-cost 6
 ```
+
+A run starts by removing `--out`, to build the scratch repo in a clean folder. It removes a folder that is not
+there yet, an empty one, or one holding only what a run writes (`repo/`, `cfg/`, `run.json`, `full-run.log`,
+`patch-draft.patch`); for any other folder, or a file, it stops with exit 2 before anything is removed and names
+what it found there. Until 2026-12-08 it removed whatever the path named, so `--out .` typed in a checkout was
+that checkout. A `--draft` file inside `--out` is refused the same way, since the folder would go before the
+draft is read.
 
 With `--login` instead of the key, the run uses your own Claude Code login (a subscription works):
 the team is installed into the scratch repo's `.claude/`, where it overrides the agents you installed
@@ -2318,10 +2338,19 @@ node tools/eval.mjs --out /tmp/eval --arm baseline=ref:main --arm treatment=. --
 ```
 
 An arm is a label and the checkout whose agents, skills and hook get installed (`--team-root` of
-`full-run.mjs`): a path, or `ref:<gitref>` for a worktree of that ref. The model, the Claude Code
+`full-run.mjs`): a path, or `ref:<gitref>` for a worktree of that ref under `<out>/arms/<label>`, at the commit the
+ref names when the sweep starts. A worktree an earlier sweep left in the same `--out` at another commit is moved
+to it and a line says so; until 2026-12-08 it was used as it stood, so `baseline=ref:main` measured the `main` of
+the earlier day under the same label. With `--resume` that is refused instead, since the runs kept and the new
+ones would be of two teams: use a new `--out`, or name the arm by the commit the refusal gives. The model, the Claude Code
 version and everything else are the same for both, and the output records the model, the version and each
 arm's commit. A run that ends on an infrastructure error is listed as not scored, not as a miss, and a cell
-with no run prints `not run`. Each run's folder keeps `full-run.mjs`'s output in `full-run.log` (its second line the run's seconds, which a
+with no run prints `not run`. A run still going after 60 minutes is stopped with every process it started and
+listed as not scored, its line and its `full-run.log` saying `stopped at its limit`. Until 2026-12-08 the stop
+ended `full-run.mjs` alone on Linux and macOS, and the `claude` session it was waiting for ran on to the end of
+its turn, spending, beside the next run ([#565](https://github.com/PIsberg/speckit-agents/issues/565)); on Windows
+a Node process's children end with it, so it never did there. A run is now its own process group on Linux and
+macOS, and Ctrl-C or a `SIGTERM` to the sweep is passed on to every run going. Each run's folder keeps `full-run.mjs`'s output in `full-run.log` (its second line the run's seconds, which a
 `--resume` reports for a run it does not repeat), and
 its `run.json` keeps spec-gatekeeper's whole last report as `gate.report` (from its subagent transcript,
 or the main one in skill-agents mode), so a score can be explained without `~/.claude/projects/`
@@ -2905,9 +2934,11 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | [`mods/speckit-board/`](mods/speckit-board/) | the experimental [board mod](#board-mod-experimental) and its own tests |
 | [`tools/usage.mjs`](tools/usage.mjs) | the input tokens of a recorded session and its agents ([Measuring token usage](#measuring-token-usage)) |
 | [`tools/live-board.mjs`](tools/live-board.mjs) | the board's interactive checks in a real Claude Code session that vhs drives against a fake API, at no cost ([Board mod](#board-mod-experimental)) |
+| [`tools/work-dir.mjs`](tools/work-dir.mjs) | which work folder `live-board.mjs` and `docs/media/record.mjs` may remove before a run: a new or empty one, or one holding only what an earlier run wrote (#566) |
 | [`tools/drift.mjs`](tools/drift.mjs) | finished features' test tasks against the tests as they are now, with no model ([Checking old features for drift](#checking-old-features-for-drift)) |
 | [`tools/full-run.mjs`](tools/full-run.mjs) | a whole `/speckit-team` run with real models on [`test/fixtures/full-run/`](test/fixtures/full-run/), checked on its records, for the `full-run` workflow ([Full run with real models](#full-run-with-real-models)) |
 | [`tools/eval.mjs`](tools/eval.mjs) | `full-run.mjs` repeated per arm and case, each run scored against a known right answer, with counts out of N, tokens and cost ([Scored cases](#scored-cases-and-arms)) |
+| [`tools/factory.mjs`](tools/factory.mjs) | a batch of GitHub issues, each run as one headless session on the track its wording picks, with a cost ceiling per issue and a failed check sent back to the session; paid, and not yet run on a real issue ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
 | [`tools/test.mjs`](tools/test.mjs) | `npm test`: every `test/*.test.mjs` under `node --test`, run by the node that starts it ([Test suite](#test-suite)) |
 | [`tools/changelog.mjs`](tools/changelog.mjs) | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) from the git history, every non-merge commit by day; `--check` exits 1 when the file is behind ([Making a change](#making-a-change)) |
 | [`test/`](test/) | the `node:test` suites ([Test suite](#test-suite)) |
@@ -2927,6 +2958,8 @@ wired. After changing what the board draws or what its buttons do, run `node too
 checks L3 to L6 into an interactive session, writes every screen as text, and prints each check's
 result. `node tools/live-board.mjs pane` presses the pane's `[ clear ]` instead of the band's, and
 `node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls.
+A second argument names the work folder, which is removed first, so it must be new, empty or an earlier
+run's; any other is refused with nothing removed (#566).
 
 A skill or agent you add or change must stay inside the authoring limits of the constitution's
 "Authoring Skills and Agents" (`test/skills.test.mjs` holds the line, description and model-name
@@ -2954,7 +2987,8 @@ node docs/media/record.mjs --setup-only    # build the scratch repo, record noth
 
 The script builds a scratch Spec Kit repo in `~/.cache/speckit-agents-demo` (owner-only, not a
 shared temp dir, because it gets folder trust; deleted and rebuilt on every run, and
-`SPECKIT_DEMO_DIR` names another folder) with the demo feature in `docs/media/demo/`, installs the
+`SPECKIT_DEMO_DIR` names another folder; a folder holding anything a recording did not write, such as your own
+scripts, is refused with nothing removed, #566) with the demo feature in `docs/media/demo/`, installs the
 team into that repo's `.claude/`, and starts Claude Code with
 `--setting-sources project,local --strict-mcp-config`, so your own hooks, plugins, statusline and
 MCP servers stay out of the frame. On Windows the tapes reach that repo through a drive letter
@@ -2990,6 +3024,53 @@ implementer for stand-ins that only report, so its agent rows cost two short Hai
 > at all, which is what tesseract without its language data returns. On macOS and Linux the repo's
 > path contains your home directory, so a session that prints it fails the check. OCR can misread a
 > name, so a passed check is still not a clean recording; step through the frames.
+
+### Running a batch of issues headless
+
+[`tools/factory.mjs`](tools/factory.mjs) runs a list of GitHub issues one after another, each as one
+headless Claude Code session in the checkout it is started from
+([#488](https://github.com/PIsberg/speckit-agents/issues/488)). It picks the track from the words of the
+issue's title and body, with patterns and no model: the full team with `--yes` for an issue marked
+`[P0]` or `[P1]` or one that speaks of an architecture, a public contract or a schema migration;
+`/speckit-team --team lite --yes` for a new flag, command or option; `--team build --yes` when the text
+names a path the fast track protects; `/speckit-patch` for the rest.
+
+```sh
+ANTHROPIC_API_KEY=... node tools/factory.mjs --out /tmp/factory --issues 460,461 --max-cost 6 --max-ci-heal 2
+node tools/factory.mjs --out /tmp/factory --label P2 --login    # on your own Claude Code login
+```
+
+- **It costs money, and it is not sandboxed.** Every issue is a real session with
+  `--permission-mode bypassPermissions`. Without `--login` it starts nothing unless `ANTHROPIC_API_KEY`
+  is set. `--max-cost` (6 USD unless given) is the ceiling for one issue: its first call gets it as
+  `--max-budget-usd` and each later round what is left of it, because a resumed call counts its own cost
+  from 0. Under a cent left starts no round. Claude Code ends a call at the first response that takes it
+  to its ceiling, so an issue can pass `--max-cost` by one response a call (`overCost`).
+- **The batch is one you name.** `--issues` asks GitHub for each number, open or closed, and stops before
+  anything runs when one cannot be read. `--label` takes the open issues with that label, 100 at most.
+  With neither it refuses: it never runs every open issue.
+- **Each issue starts where the batch started.** Before an issue it switches back to the branch it was
+  started on, and it stops when the working tree is not as it was then, so a change one session left
+  behind is not built on by the next.
+- **A failed check is sent back.** After a session it waits for the checks of the pull request of the
+  branch left checked out (`gh pr checks --watch`). With a failed or cancelled check, the failed log
+  of each run (its last 4,000 characters) goes back to the same session, for `--max-ci-heal` rounds at
+  most (2 unless given; 0 only reads the checks).
+- **The record** is `<dir>/factory.json`, one entry per issue: `track`, `session`, `cost`, `overCost`,
+  `error` (a first turn that printed no result, an API error, or the cost ceiling), `healError` (the same
+  for a later round, which ends the issue as `red`) and `ciStatus`: `green`, `red`, `pending`
+  (a check still running when gh gave up waiting), `no-checks` (no pull request, or one with no checks)
+  or `skipped` (the turn failed, so nothing was checked). The command exits 1 when an entry has an
+  error, went over its ceiling or stayed red, or when the batch stopped early; 2 when it could not start.
+
+Verified by `test/full-run.test.mjs` with stand-ins for `claude` and `gh` (the fields of a check are
+those `gh pr checks --json` gave for this repository's pull request 561 on 2026-12-08), and the three
+refusals by running the command. What `--max-budget-usd` does is Claude Code's, so `test/e2e.test.mjs`
+pins it with the arguments this tool passes, against the fake API: a call given 2.5 responses' cost ends
+at its third response with exit 1 and `error_max_budget_usd`, and a resumed call given 1.5 ends at its
+second, not its first, while `total_cost_usd` counts the session (the same on 2.1.293 and 2.1.339,
+2026-12-08). It has not run on a real issue with a real model:
+[#564](https://github.com/PIsberg/speckit-agents/issues/564).
 
 ### Measuring token usage
 

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES, LOAD_WORDS, armArg, parseArgs, fullRunArgs, contestRuling, gateWord, keepLog, patchTested, scoreRun, table, tally, versionCommand, runSweep } from '../tools/eval.mjs';
 import { args as fullRunArgv, auditRequest, auditWord, buildRepo, gateReport, gateRequest, firstPrompt } from '../tools/full-run.mjs';
+import * as evalTool from '../tools/eval.mjs'; // prepareArm is read from the namespace
 import * as fullRun from '../tools/full-run.mjs'; // loadRequest is read from the namespace: 012 T023 adds it
 import { drift } from '../hooks/speckit-drift.mjs';
 
@@ -142,6 +143,47 @@ test('eval: --arm takes label=path or label=ref:<gitref>, one equals sign, no em
   assert.deepEqual(armArg('baseline=ref:main'), { label: 'baseline', ref: 'main' });
   assert.deepEqual(armArg('treatment=.'), { label: 'treatment', dir: path.resolve('.') });
   for (const bad of ['x', '=y', 'x=', 'x=ref:']) assert.throws(() => armArg(bad), /--arm/);
+});
+
+// A ref: arm is a worktree under <out>/arms/<label>. One left by an earlier sweep with the same --out was used as it
+// stood: "baseline=ref:main" a week later measured the main of a week before, and the table called it baseline.
+test('eval: a ref arm is checked out at what the ref names now, and a resume never mixes two commits under one label', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-arm-'));
+  git(root, 'init', '-q', '-b', 'main');
+  commit(root, { 'a.txt': 'one\n' }, 'one');
+  const first = git(root, 'rev-parse', 'HEAD').stdout.trim();
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-out-'));
+  const said = [];
+  const opts = (more = {}) => ({ root, log: (l) => said.push(l), ...more });
+  const headOf = (dir) => git(dir, 'rev-parse', 'HEAD').stdout.trim();
+
+  const made = evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts());
+  assert.equal(made.dir, path.join(out, 'arms', 'baseline'));
+  assert.deepEqual([made.commit, headOf(made.dir)], [first, first]);
+  assert.equal(fs.readFileSync(path.join(made.dir, 'a.txt'), 'utf8').trim(), 'one');
+  assert.deepEqual(evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts()), made, 'the same commit: the worktree is used as it is');
+  assert.deepEqual(said, []);
+
+  commit(root, { 'a.txt': 'two\n' }, 'two');
+  const second = git(root, 'rev-parse', 'HEAD').stdout.trim();
+  assert.throws(() => evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts({ resume: true })),
+    new RegExp('--resume: arm baseline was run at ' + first.slice(0, 12) + ' and main is now ' + second.slice(0, 12)));
+  assert.equal(headOf(made.dir), first, 'a refused resume moves nothing');
+  const moved = evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts());
+  assert.deepEqual([moved.commit, headOf(moved.dir)], [second, second]);
+  assert.equal(fs.readFileSync(path.join(moved.dir, 'a.txt'), 'utf8').trim(), 'two');
+  assert.match(said.join('\n'), new RegExp('arm baseline: .* ' + first.slice(0, 12) + ' to ' + second.slice(0, 12)));
+
+  // The folder gone with git still listing the worktree (a cleaned temp folder): it is made again.
+  fs.rmSync(moved.dir, { recursive: true, force: true });
+  assert.equal(headOf(evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts()).dir), second);
+  // A folder there that is no worktree of its own is not taken for one: git would answer for the repo around it.
+  const inside = path.join(root, 'out');
+  fs.mkdirSync(path.join(inside, 'arms', 'x'), { recursive: true });
+  assert.throws(() => evalTool.prepareArm({ label: 'x', ref: 'main' }, inside, opts()), /is not a git worktree/);
+  assert.throws(() => evalTool.prepareArm({ label: 'y', ref: 'no-such-ref' }, out, opts()), /no-such-ref is not a commit/);
+  // A path arm is the checkout as it stands.
+  assert.deepEqual(evalTool.prepareArm({ label: 'here', dir: root }, out, opts()), { dir: root, commit: second });
 });
 
 // The seeded defect has to be one the repo's own tests cannot see, or the case tests nothing about the gatekeeper.
@@ -500,6 +542,51 @@ test('#495 eval: parseArgs parses --jobs, --min-free-mb, --resume, and runSweep 
 });
 
 // 2026-12-05: 24 of 30 rows of a resumed sweep said seconds 0; a resumed run keeps the time it took.
+// #565: the limit ended tools/full-run.mjs alone. The claude session it was waiting for in spawnSync is not a child
+// of this process and went on to the end of its turn, spending, beside the next run. The stand-ins here are that pair.
+test('#565 eval: a run stopped at its limit takes the session it started with it, and its log says it was stopped', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-limit-'));
+  const beat = path.join(dir, 'beat');
+  const wait = (ms) => new Promise((res) => { setTimeout(res, ms); });
+  // The session writes on until something stops it (20 s at most, so a failing test leaves nothing behind for long).
+  fs.writeFileSync(path.join(dir, 'session.mjs'), "import fs from 'node:fs';\nsetInterval(() => fs.appendFileSync(process.argv[2], '.'), 50);\nsetTimeout(() => process.exit(0), 20000);\n");
+  fs.writeFileSync(path.join(dir, 'run.mjs'), "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, [process.argv[2], process.argv[3]], { stdio: 'ignore' });\n");
+  const t0 = Date.now();
+  const r = await evalTool.spawnCellAsync({}, {}, { limitMs: 4000, command: [process.execPath, [path.join(dir, 'run.mjs'), path.join(dir, 'session.mjs'), beat]] });
+  assert.ok(Date.now() - t0 >= 3900, 'not before the limit');
+  assert.ok(Date.now() - t0 < 15000, 'and at it, not when the session ends by itself');
+  assert.notEqual(r.status, 0);
+  assert.match(r.error?.message ?? '', /^stopped at its limit of 4 s, with every process it started$/);
+  assert.ok(fs.existsSync(beat) && fs.statSync(beat).size > 0, 'the session had started');
+  await wait(1000);
+  const size = fs.statSync(beat).size;
+  await wait(1000);
+  assert.equal(fs.statSync(beat).size, size, 'the session wrote nothing in the second after: it is gone');
+  // The stop is in the kept log, and the sweep's line for the run.
+  keepLog(dir, r);
+  assert.match(fs.readFileSync(path.join(dir, 'full-run.log'), 'utf8'), /^error: stopped at its limit of 4 s/m);
+  const said = [];
+  const o = { out: dir, arms: [{ label: 'a', dir }], cases: ['defect'], runs: 1 };
+  assert.deepEqual(await runSweep(o, { runCell: async () => r, log: (l) => said.push(l) }), [], 'a stopped run is not scored');
+  assert.match(said.join('\n'), /a defect #1: NOT SCORED .*stopped at its limit of 4 s/);
+  // A run that ends by itself reports its exit and no stop.
+  const own = await evalTool.spawnCellAsync({}, {}, { limitMs: 60000, command: [process.execPath, ['-e', 'process.exit(3)']] });
+  assert.deepEqual([own.status, own.error], [3, undefined]);
+  // A stop from outside (main passes SIGINT and SIGTERM on, since a run is its own process group on POSIX and the
+  // terminal's Ctrl-C no longer reaches it) ends every run going, with its session.
+  const beat2 = path.join(dir, 'beat2');
+  const going = evalTool.spawnCellAsync({}, {}, { limitMs: 60000, command: [process.execPath, [path.join(dir, 'run.mjs'), path.join(dir, 'session.mjs'), beat2]] });
+  for (let n = 0; n < 100 && !fs.existsSync(beat2); n++) await wait(100);
+  assert.ok(fs.existsSync(beat2), 'the second session started');
+  evalTool.stopRunning();
+  const ended = await going;
+  assert.notEqual(ended.status, 0);
+  await wait(1000);
+  const size2 = fs.statSync(beat2).size;
+  await wait(1000);
+  assert.equal(fs.statSync(beat2).size, size2, 'its session is gone too');
+});
+
 test('eval: a resumed run keeps the seconds its first sweep measured', async () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-secs-'));
   const o = { out, arms: [{ label: 'base', dir: ROOT }], cases: ['defect'], runs: 1, jobs: 1, minFreeMb: 0, resume: true };

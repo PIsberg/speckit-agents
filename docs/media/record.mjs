@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frameText, identities, publish, sessionEnv } from './leaks.mjs';
+import { recordWrites, workProblem } from '../../tools/work-dir.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
@@ -38,7 +39,8 @@ const CLAUDE = "claude --model haiku --setting-sources project,local --strict-mc
 const SHELL = process.platform === 'win32' ? 'pwsh' : 'bash';
 // A fixed path, so Claude Code's folder trust survives between runs. It is in the home directory,
 // not a shared temp dir: the recorder accepts trust for it, and anyone who could create it first
-// could plant hooks that would then run as you. Every run deletes it whole first.
+// could plant hooks that would then run as you. Every run deletes it whole first, so a folder that holds
+// anything an earlier run did not write is refused (#566).
 // SPECKIT_DEMO_DIR names another folder instead, for a run that must leave this one as it is;
 // the same care applies to that folder.
 const work = process.env.SPECKIT_DEMO_DIR
@@ -208,6 +210,8 @@ const setupOnly = args.includes('--setup-only');
 const wanted = args.filter((a) => a !== '--setup-only');
 const unknown = wanted.filter((t) => !TAPES.includes(t));
 if (unknown.length) fail(`unknown tape ${unknown.join(', ')}; choose from ${TAPES.join(', ')}`);
+const problem = workProblem(work, recordWrites(TAPES), 'record.mjs');
+if (problem) fail(problem);
 
 // --setup-only leaves the repo for you to use after the script exits, when the drive letter is gone
 // and hook paths written through it would point nowhere.

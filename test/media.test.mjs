@@ -6,7 +6,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { frameText, identities, publish, sessionEnv } from '../docs/media/leaks.mjs';
+import { recordWrites, workProblem } from '../tools/work-dir.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function dirs() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-media-'));
@@ -125,4 +130,25 @@ test('without the frames\' text nothing is published (#143)', () => {
   const { out, media } = dirs();
   assert.notDeepEqual(publish({ dump: 'clean', names: ['pat'], out, media }), []);
   assert.deepEqual(fs.readdirSync(media), []);
+});
+
+// #566: record.mjs removes its demo folder whole before it builds the scratch repo.
+const TAPES = fs.readdirSync(path.join(ROOT, 'docs', 'media')).filter((f) => f.endsWith('.tape')).map((f) => f.slice(0, -5));
+
+test("recordWrites (#566): an earlier recording's demo folder is taken, one holding anything else is refused", () => {
+  const former = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-media-566-'));
+  for (const d of ['repo', 'out', 'frames', 'tmp']) fs.mkdirSync(path.join(former, d));
+  for (const t of TAPES) for (const f of [`${t}.tape`, `${t}.txt`, `${t}.frames.txt`]) fs.writeFileSync(path.join(former, f), '');
+  assert.equal(workProblem(former, recordWrites(TAPES), 'record.mjs'), null);
+  fs.writeFileSync(path.join(former, 'notes.txt'), 'keep me');
+  assert.match(workProblem(former, recordWrites(TAPES), 'record.mjs'), /holds notes\.txt, which no run of record\.mjs wrote/);
+});
+
+test('record.mjs (#566): a SPECKIT_DEMO_DIR holding another file is refused before anything is removed', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-media-566-'));
+  fs.writeFileSync(path.join(work, 'notes.txt'), 'keep me');
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'docs', 'media', 'record.mjs'), '--setup-only'], { encoding: 'utf8', env: { ...process.env, SPECKIT_DEMO_DIR: work } });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /^record: .*holds notes\.txt, which no run of record\.mjs wrote/m);
+  assert.deepEqual(fs.readdirSync(work), ['notes.txt']);
 });

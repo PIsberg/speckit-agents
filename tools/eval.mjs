@@ -7,7 +7,8 @@
 //                       [--runs 6] [--model sonnet] [--max-cost 6] [--login] [--skill-agents] [--claim] [--models tier]
 //
 // An arm is a label and the checkout whose agents, skills and hook get installed: a path, or ref:<gitref>
-// for a worktree of that ref under <out>/arms. Everything else is this checkout's, so only the team varies.
+// for a worktree of that ref under <out>/arms, at the commit the ref names when the sweep starts (prepareArm).
+// Everything else is this checkout's, so only the team varies.
 // The scoring below is pure code over a run's git history and run.json and is tested without a model.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -237,17 +238,71 @@ export function fullRunArgs(o, { dir = '', c = '', armDir = '' } = {}) {
 
 const isInfraFailure = (report) => !report || /infrastructure, not the team|claude printed no result|main session changed the repo/.test((report.failures ?? []).join('; '));
 
-function spawnCellAsync(o, { dir, c, armDir }) {
+// The runs going on, for the limit below and for a stop from outside (main's SIGINT and SIGTERM).
+const going = new Set();
+// Ends a run with what it started (#565). full-run waits for its claude session in spawnSync, so that session is no
+// child of this process, and on POSIX ending full-run alone left it running to the end of its turn, spending. There a
+// run is started as its own process group and the group gets the signal. On Windows a Node child's own children end
+// with it (libuv keeps them in a job object that closes with their parent), so ending the run is enough; a group
+// there would only open a console window. Both are seen with stand-ins in test/eval.test.mjs.
+function endRun(child) {
+  if (process.platform !== 'win32' && child.pid) { try { process.kill(-child.pid, 'SIGTERM'); return; } catch { /* gone, or never a group */ } }
+  child.kill();
+}
+export function stopRunning() { for (const child of going) endRun(child); }
+
+// One run of full-run.mjs, stopped at `limitMs` with every process it started; the result then carries the stop as
+// `error`, which keepLog and the sweep's line print. `command` is for the tests.
+export function spawnCellAsync(o, { dir, c, armDir }, { limitMs = 60 * 60_000, command = [process.execPath, fullRunArgs(o, { dir, c, armDir })] } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const child = spawn(process.execPath, fullRunArgs(o, { dir, c, armDir }), { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = ''; let stderr = '';
+    const child = spawn(command[0], command[1], { stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    going.add(child);
+    let stdout = ''; let stderr = ''; let stopped = null;
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
-    const timer = setTimeout(() => child.kill(), 60 * 60_000);
-    child.on('error', (error) => { clearTimeout(timer); resolve({ status: null, stdout, stderr, error, seconds: (Date.now() - t0) / 1000 }); });
-    child.on('close', (status) => { clearTimeout(timer); resolve({ status, stdout, stderr, seconds: (Date.now() - t0) / 1000 }); });
+    const timer = setTimeout(() => {
+      stopped = new Error(`stopped at its limit of ${Math.round(limitMs / 1000)} s, with every process it started`);
+      endRun(child);
+    }, limitMs);
+    child.on('error', (error) => { clearTimeout(timer); going.delete(child); resolve({ status: null, stdout, stderr, error, seconds: (Date.now() - t0) / 1000 }); });
+    child.on('close', (status) => { clearTimeout(timer); going.delete(child); resolve({ status, stdout, stderr, seconds: (Date.now() - t0) / 1000, ...(stopped ? { error: stopped } : {}) }); });
   });
+}
+
+// An arm's checkout and the commit it is at. A path arm is the folder as it stands. A ref: arm is a detached worktree
+// of this repository under <out>/arms/<label>, at the commit the ref names now: one an earlier sweep left there at
+// another commit is moved to it, since otherwise `baseline=ref:main` would measure the main of that earlier day under
+// today's label. With --resume it is refused instead: the runs kept were of the older commit, and the new ones would
+// be of another team in the same cells. A worktree whose folder is gone (a cleaned temp folder) is made again.
+export function prepareArm(arm, out, { resume = false, root = ROOT, log = console.log } = {}) {
+  const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
+  if (!arm.ref) return { dir: arm.dir, commit: git(arm.dir, 'rev-parse', 'HEAD').stdout.trim() };
+  const dir = path.join(out, 'arms', arm.label);
+  const want = git(root, 'rev-parse', '--verify', '--quiet', `${arm.ref}^{commit}`).stdout.trim();
+  if (!want) throw new Error(`--arm ${arm.label}: ${arm.ref} is not a commit of ${root}`);
+  if (!fs.existsSync(dir)) {
+    git(root, 'worktree', 'prune');
+    const w = git(root, 'worktree', 'add', '--detach', dir, want);
+    if (w.status !== 0) throw new Error(`git worktree add ${arm.ref}: ${w.stderr}`);
+    return { dir, commit: want };
+  }
+  // git answers for the repository around a folder that is none itself, so the folder must be its own top level.
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+  const top = git(dir, 'rev-parse', '--show-toplevel');
+  if (top.status !== 0 || path.relative(real(top.stdout.trim()), real(dir)) !== '') {
+    throw new Error(`--arm ${arm.label}: ${dir} exists and is not a git worktree of its own; remove it or use another --out`);
+  }
+  const have = git(dir, 'rev-parse', 'HEAD').stdout.trim();
+  if (have === want) return { dir, commit: want };
+  if (resume) {
+    throw new Error(`--resume: arm ${arm.label} was run at ${have.slice(0, 12)} and ${arm.ref} is now ${want.slice(0, 12)}, so the runs kept and the new ones would be of two teams. `
+      + `Use a new --out, or name the arm ref:${have.slice(0, 12)} to finish the sweep as it started.`);
+  }
+  const c = git(dir, 'checkout', '--detach', '--quiet', want);
+  if (c.status !== 0) throw new Error(`--arm ${arm.label}: ${dir} could not be moved to ${arm.ref} (${c.stderr.trim()}); remove it or use another --out`);
+  log(`arm ${arm.label}: the worktree an earlier sweep left was moved from ${have.slice(0, 12)} to ${want.slice(0, 12)} (${arm.ref})`);
+  return { dir, commit: want };
 }
 
 // #495: bounded parallel execution (--jobs), memory circuit-breaker (--min-free-mb), and --resume.
@@ -267,7 +322,7 @@ export async function runSweep(o, { runCell = (cell) => spawnCellAsync(o, cell),
     try { report = JSON.parse(fs.readFileSync(path.join(cell.dir, 'run.json'), 'utf8')); } catch { /* no run.json */ }
     const infra = isInfraFailure(report);
     const s = infra ? null : scoreRun(cell.c, { repo: path.join(cell.dir, 'repo'), report });
-    log(`${cell.arm.label} ${cell.c} #${cell.n}: ${infra ? 'NOT SCORED (infrastructure or crash)' : `${s.right ? 'right' : 'WRONG'}: ${s.why}`} (${resumed ? 'resumed' : `full-run exit ${r?.status}`})`);
+    log(`${cell.arm.label} ${cell.c} #${cell.n}: ${infra ? 'NOT SCORED (infrastructure or crash)' : `${s.right ? 'right' : 'WRONG'}: ${s.why}`} (${resumed ? 'resumed' : `full-run exit ${r?.status}${r?.error ? `: ${r.error.message}` : ''}`})`);
     if (!infra) {
       rows.push({
         arm: cell.arm.label, case: cell.c, n: cell.n, right: s.right, cost: report.cost,
@@ -304,16 +359,9 @@ async function main() {
   const o = parseArgs(process.argv.slice(2));
   fs.mkdirSync(o.out, { recursive: true });
   const version = spawnSync(...versionCommand()).stdout?.trim() || 'unknown';
-  for (const arm of o.arms) {
-    if (arm.ref) {
-      arm.dir = path.join(o.out, 'arms', arm.label);
-      if (!fs.existsSync(arm.dir)) {
-        const w = spawnSync('git', ['worktree', 'add', '--detach', arm.dir, arm.ref], { cwd: ROOT, encoding: 'utf8' });
-        if (w.status !== 0) throw new Error(`git worktree add ${arm.ref}: ${w.stderr}`);
-      }
-    }
-    arm.commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: arm.dir, encoding: 'utf8' }).stdout.trim();
-  }
+  for (const arm of o.arms) Object.assign(arm, prepareArm(arm, o.out, { resume: o.resume }));
+  // A run is its own process group on POSIX, so the terminal's Ctrl-C reaches this process alone: pass it on.
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { stopRunning(); process.exit(sig === 'SIGINT' ? 130 : 143); });
   const rows = await runSweep(o);
   const summary = { when: new Date().toISOString(), claude: version, model: o.model, runs: o.runs, jobs: o.jobs, skillAgents: o.skillAgents, claim: o.claim, models: o.models,
     arms: o.arms.map(({ label, dir, commit }) => ({ label, dir, commit })), cases: o.cases, tally: tally(rows), rows };

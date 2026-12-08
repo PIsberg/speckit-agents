@@ -7,7 +7,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { verdicts, widthFor } from '../tools/live-board.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { tape, verdicts, widthFor } from '../tools/live-board.mjs';
+import { LIVE_BOARD_WRITES, workProblem } from '../tools/work-dir.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const BAND = '◆ 001-greet ✓ ✓ ✓ ✓ ◐ build ○ │ 1/3 [ board ] [ clear ] [ hide ]';
 const STATUS = '  ⚠ speckit-board: 001-greet · ◐ build (1/3)';
@@ -140,4 +145,62 @@ test('widthFor (#408): probes that never give 140 columns fail with what they re
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-408-'));
   const { run } = fakeVhs(() => null);
   await assert.rejects(widthFor(work, {}, 1692, run), /no width gave 140 columns.*1692 px: nothing typed/s);
+});
+
+// 2026-12-08 on Windows: pwsh came up after every probe had typed its line, so all six showed nothing and the run
+// stopped before the session started. A tape waits for the shell's prompt before it types; a fake vhs that drops
+// what is typed before a Wait shows the difference.
+const slowShell = (tapeFile) => {
+  const lines = fs.readFileSync(tapeFile, 'utf8').split('\n');
+  const firstType = lines.findIndex((l) => l.startsWith('Type '));
+  return lines.slice(0, firstType).some((l) => /^Wait\b/.test(l));
+};
+
+test('widthFor: a probe waits for the shell\'s prompt before it types, so a slow pwsh still gives a reading', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-408-'));
+  const { run: fake } = fakeVhs((width) => at(width));
+  const run = async (tapeFile, ...rest) => {
+    if (slowShell(tapeFile)) return fake(tapeFile, ...rest);
+    const out = /Output "([^"]+)"/.exec(fs.readFileSync(tapeFile, 'utf8'))[1];
+    fs.writeFileSync(out, ['', RULE, '', RULE, ''].join('\n'));
+    return { code: 0, err: '' };
+  };
+  assert.equal(await widthFor(work, {}, 1692, run), 1692);
+});
+
+test('every variant\'s tape waits for the shell\'s prompt before it types the claude command', () => {
+  for (const variant of ['band', 'pane', 'memory']) {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-tape-')), 'live.tape');
+    fs.writeFileSync(file, tape({ work: path.dirname(file), repo: 'repo', variant, width: 1692 }));
+    assert.ok(slowShell(file), `the ${variant} tape types before a Wait`);
+  }
+});
+
+// #566: the work folder is removed whole before a run, so only a new or empty folder, or an earlier run's, is taken.
+test('workProblem (#566): a new, empty or earlier run\'s work folder is taken; one holding anything else is refused', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-566-'));
+  assert.equal(workProblem(path.join(tmp, 'new'), LIVE_BOARD_WRITES, 'live-board'), null, 'no such folder yet');
+  const former = path.join(tmp, 'former');
+  for (const d of ['repo', 'config']) fs.mkdirSync(path.join(former, d), { recursive: true });
+  for (const f of ['probe-1.txt', 'probe-1.tape', 'probe-12.txt', 'live.tape', 'frames.txt', 'before.sha', 'after.sha']) fs.writeFileSync(path.join(former, f), '');
+  assert.equal(workProblem(former, LIVE_BOARD_WRITES, 'live-board'), null, 'every name a run writes');
+  const mine = path.join(tmp, 'mine');
+  fs.mkdirSync(mine);
+  assert.equal(workProblem(mine, LIVE_BOARD_WRITES, 'live-board'), null, 'an empty folder');
+  fs.writeFileSync(path.join(mine, 'notes.md'), 'keep me');
+  fs.writeFileSync(path.join(mine, 'frames.txt'), '');
+  assert.match(workProblem(mine, LIVE_BOARD_WRITES, 'live-board'), /mine holds notes\.md, which no run of live-board wrote, and a run starts by removing the folder/);
+  fs.writeFileSync(path.join(mine, 'probe-x.txt'), '');
+  assert.match(workProblem(mine, LIVE_BOARD_WRITES, 'live-board'), /holds notes\.md, probe-x\.txt, which no run/, 'a probe name needs its number');
+  assert.match(workProblem(path.join(mine, 'notes.md'), LIVE_BOARD_WRITES, 'live-board'), /notes\.md is a file, not a folder/);
+});
+
+test('live-board (#566): a work folder holding another file is refused before anything is removed', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-566-'));
+  fs.writeFileSync(path.join(work, 'notes.md'), 'keep me');
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'live-board.mjs'), 'band', work], { encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /holds notes\.md, which no run of live-board wrote/);
+  assert.deepEqual(fs.readdirSync(work), ['notes.md']);
+  assert.equal(fs.readFileSync(path.join(work, 'notes.md'), 'utf8'), 'keep me');
 });

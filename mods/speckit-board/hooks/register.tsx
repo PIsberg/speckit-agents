@@ -331,6 +331,8 @@ function changeMemory($: EngineInterface, change: (m: SpeckitMemory, now: number
         }
         await readMemory($)
       }
+      // Only after the write: a refused one dropped nothing.
+      if (changed.toast) $.ui.toast(changed.toast)
       return changed.answer.replace('<file>', file)
     } catch (err) {
       return `board could not keep the memory: ${err instanceof Error ? err.message : String(err)}`
