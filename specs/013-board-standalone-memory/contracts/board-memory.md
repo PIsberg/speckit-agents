@@ -20,7 +20,7 @@ Remote Control, `claude -p`). The hook returns `next(e)` with `e` as it came, wh
 | C-2 | `/speckit-board history on` | `history on: the first line of each prompt is kept in <file>.` |
 | C-3 | `/speckit-board history off` | `history off: no more prompts are kept; /speckit-board forget deletes the ones that are.` |
 | C-4 | `/speckit-board mark <id> <status>` | `<id> <status>.`; an id not kept: `no entry <id>.`; a status the entry cannot take: `a prompt takes open, done or dropped; a note takes open or done.` |
-| C-5 | `/speckit-board note <text>` | `pinned <id>.`; no text: `note what? /speckit-board note <text>`; over 200 characters: `a note is at most 200 characters; this one has <n>.` |
+| C-5 | `/speckit-board note <text>` | `pinned <id>.`, with M-7's toast beside it when the 51st note dropped an open one (plan D5); no text: `note what? /speckit-board note <text>`; over 200 characters: `a note is at most 200 characters; this one has <n>.` |
 | C-6 | `/speckit-board unpin <id>` | `unpinned <id>.`; an id not kept: `no note <id>.` |
 | C-7 | `/speckit-board forget` | `forgot <n> prompts and <m> notes.` |
 | C-8 | `/speckit-board forget` on M-1 | writes the empty memory over the file: `forgot the unreadable memory.` |
@@ -69,5 +69,5 @@ feature, or no `.specify/`), it is the band's only row.
 | M-4 | `history is off: /speckit-board history on keeps the first line of each prompt here.` |
 | M-5 | `tips: Claude Code passes its tips to no plugin, so the board keeps none.` |
 | M-6 | `no memory here: not a git repository, and none of CLAUDE_CONFIG_DIR, USERPROFILE or HOME is set to find the Claude Code config folder.` (#548: outside git the memory is under the config folder; M-6 only when none of the three is set) |
-| M-8 | `no memory here: this folder is in a git repository, but git did not answer, so its .git folder was not found; the next session start tries again.` (#548: a `.git` here or above, and git printed no common dir; no second memory under the config folder) |
+| M-8 | `no memory here: this folder is in a git repository, but git gave no .git folder for it (not installed, timed out, or refused the repository); the board asks again at the next session start.` (#548: a `.git` here or above, and git printed no common dir; no second memory under the config folder) |
 | M-7 | the toast when the limit drops an open entry (plan D5): `memory full: dropped open <id> "<text>"` |

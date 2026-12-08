@@ -206,6 +206,16 @@ test('013 FR-012 at 50 notes the oldest done one goes, and with all open the old
   expect(b.memory.notes.at(-1)?.text).toBe('the 51st')
 })
 
+test('013 FR-012 D5 M-7 at 50 open notes the change carries the toast that names the one dropped; a done one goes unsaid', () => {
+  const allOpen = memoryOf(raw({ notes: notes(50), next: 51 }))
+  const b = pinNote(allOpen as never, 'the 51st', 9000)
+  expect(b.answer).toBe('pinned n51.')
+  expect(b.toast).toBe('memory full: dropped open n1 "note 1"')
+  const withDone = memoryOf(raw({ notes: notes(50, i => (i === 7 ? 'done' : 'open')), next: 51 }))
+  expect(pinNote(withDone as never, 'the 51st', 9000).toast).toBeUndefined()
+  expect(pinNote(memoryOf(raw({ notes: notes(49), next: 50 })) as never, 'the 50th', 9000).toast).toBeUndefined()
+})
+
 test('013 FR-017 a missing file reads as the empty memory, with no notice', () => {
   for (const text of [null, undefined]) expect(parseMemory(text)).toEqual({ memory: { version: 1, history: false, next: 1, prompts: [], notes: [] } })
 })

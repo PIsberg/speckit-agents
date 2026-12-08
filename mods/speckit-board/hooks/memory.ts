@@ -13,7 +13,8 @@ const MAX_NOTE = 200
 export const EMPTY_MEMORY: SpeckitMemory = { version: MEMORY_VERSION, history: false, next: 1, prompts: [], notes: [] }
 
 export type MemoryNotice = { kind: 'unreadable' } | { kind: 'version'; version: unknown }
-export type Change = { memory: SpeckitMemory; answer: string }
+// `toast` is said beside the answer once the change is written (M-7 for a note; a prompt's answer is its toast).
+export type Change = { memory: SpeckitMemory; answer: string; toast?: string }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -105,7 +106,12 @@ export function pinNote(m: SpeckitMemory, text: string, at: number): Change {
   if (t.length > MAX_NOTE) return { memory: m, answer: `a note is at most ${MAX_NOTE} characters; this one has ${t.length}.` }
   const room = makeRoom<SpeckitNote>(m.notes, MAX_NOTES)
   const n: SpeckitNote = { id: `n${m.next}`, at, text: t, status: 'open' }
-  return { memory: { ...m, next: m.next + 1, notes: [...room.list, n] }, answer: `pinned ${n.id}.` }
+  const lost = room.lost
+  return {
+    memory: { ...m, next: m.next + 1, notes: [...room.list, n] },
+    answer: `pinned ${n.id}.`,
+    ...(lost ? { toast: `memory full: dropped open ${lost.id} "${lost.text}"` } : {}),
+  }
 }
 
 export function removeNote(m: SpeckitMemory, id: string): Change {
