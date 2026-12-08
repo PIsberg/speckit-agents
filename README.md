@@ -1903,7 +1903,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 940 tests:
+`npm test` runs 946 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1917,12 +1917,12 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 272 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
-| [`test/media.test.mjs`](test/media.test.mjs) | 10 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets |
+| [`test/media.test.mjs`](test/media.test.mjs) | 12 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566) |
 | [`test/e2e.test.mjs`](test/e2e.test.mjs) | 80 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
-| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 7 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), and how its width probe treats a probe that shows nothing typed, with a fake vhs (#408) |
+| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 11 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566) |
 | [`test/eval.test.mjs`](test/eval.test.mjs) | 45 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm` and a `ref:` arm's worktree at the commit its ref names now (moved, or refused under `--resume`), a run stopped at its limit or from outside taking its session with it (#565, stand-ins for `full-run.mjs` and `claude`), and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), each shown failing on a violating skill |
 | [`test/full-run.test.mjs`](test/full-run.test.mjs) | 49 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, an `--out` that is not a run's folder (or holds the `--draft`) refused with nothing removed, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)); and `tools/factory.mjs` with stand-ins for `claude` and `gh`: its triage, its arguments, the issues it asks for, an issue's cost ceiling and a later round's share of it, and a pull request's checks read as green, red, pending or absent ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
@@ -2934,6 +2934,7 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | [`mods/speckit-board/`](mods/speckit-board/) | the experimental [board mod](#board-mod-experimental) and its own tests |
 | [`tools/usage.mjs`](tools/usage.mjs) | the input tokens of a recorded session and its agents ([Measuring token usage](#measuring-token-usage)) |
 | [`tools/live-board.mjs`](tools/live-board.mjs) | the board's interactive checks in a real Claude Code session that vhs drives against a fake API, at no cost ([Board mod](#board-mod-experimental)) |
+| [`tools/work-dir.mjs`](tools/work-dir.mjs) | which work folder `live-board.mjs` and `docs/media/record.mjs` may remove before a run: a new or empty one, or one holding only what an earlier run wrote (#566) |
 | [`tools/drift.mjs`](tools/drift.mjs) | finished features' test tasks against the tests as they are now, with no model ([Checking old features for drift](#checking-old-features-for-drift)) |
 | [`tools/full-run.mjs`](tools/full-run.mjs) | a whole `/speckit-team` run with real models on [`test/fixtures/full-run/`](test/fixtures/full-run/), checked on its records, for the `full-run` workflow ([Full run with real models](#full-run-with-real-models)) |
 | [`tools/eval.mjs`](tools/eval.mjs) | `full-run.mjs` repeated per arm and case, each run scored against a known right answer, with counts out of N, tokens and cost ([Scored cases](#scored-cases-and-arms)) |
@@ -2957,6 +2958,8 @@ wired. After changing what the board draws or what its buttons do, run `node too
 checks L3 to L6 into an interactive session, writes every screen as text, and prints each check's
 result. `node tools/live-board.mjs pane` presses the pane's `[ clear ]` instead of the band's, and
 `node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls.
+A second argument names the work folder, which is removed first, so it must be new, empty or an earlier
+run's; any other is refused with nothing removed (#566).
 
 A skill or agent you add or change must stay inside the authoring limits of the constitution's
 "Authoring Skills and Agents" (`test/skills.test.mjs` holds the line, description and model-name
@@ -2984,7 +2987,8 @@ node docs/media/record.mjs --setup-only    # build the scratch repo, record noth
 
 The script builds a scratch Spec Kit repo in `~/.cache/speckit-agents-demo` (owner-only, not a
 shared temp dir, because it gets folder trust; deleted and rebuilt on every run, and
-`SPECKIT_DEMO_DIR` names another folder) with the demo feature in `docs/media/demo/`, installs the
+`SPECKIT_DEMO_DIR` names another folder; a folder holding anything a recording did not write, such as your own
+scripts, is refused with nothing removed, #566) with the demo feature in `docs/media/demo/`, installs the
 team into that repo's `.claude/`, and starts Claude Code with
 `--setting-sources project,local --strict-mcp-config`, so your own hooks, plugins, statusline and
 MCP servers stay out of the frame. On Windows the tapes reach that repo through a drive letter

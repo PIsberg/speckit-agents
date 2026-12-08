@@ -686,6 +686,15 @@ on `--model haiku`, $0.045 in all.
 
 ## The board
 
+- **The work folder guard and a slow pwsh ([#566](https://github.com/PIsberg/speckit-agents/issues/566)).**
+  On 2026-12-08 (Windows 11, Claude Code 2.1.339, vhs 0.12.1), at $0: `node tools/live-board.mjs band <dir>` stopped
+  before the session started, all six width probes showing nothing typed: pwsh came up after each probe had typed its
+  line. With a `Wait` for the shell's prompt before the first `Type` of every tape, the band variant passed L3 to L6
+  twice into the same folder (85 s and 88 s), then the pane variant (L3, L4, L6) and the memory variant (M1 to M4) into
+  it too, each run taking the earlier run's folder. `SPECKIT_DEMO_DIR=<dir> node docs/media/record.mjs --setup-only`
+  built its repo twice into one folder. Not run: a recording, so `out/`, `frames/` and the per-tape files are taken
+  as read from the code.
+
 - **The resume row and the memory pane ([#545](https://github.com/PIsberg/speckit-agents/issues/545), feature 013).**
   On 2026-11-30 (Windows 11, Claude Code 2.1.332, vhs 0.12.1), at $0: `node tools/live-board.mjs memory`, with 60
   seeded prompts in `.git/speckit-team/board-memory.json`, the history on and the newest one open. From session

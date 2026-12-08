@@ -43,6 +43,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
 - `tools/usage.mjs`: a session's input tokens from its transcript; measure a skill or agent change
   before and after. `tools/live-board.mjs`: the board's interactive checks, vhs driving a real session
   against a fake API at $0; run it after changing what the board draws or its buttons do.
+  `tools/work-dir.mjs`: which work folder live-board and `docs/media/record.mjs` may remove before a run (#566).
   `tools/drift.mjs`: finished features' test tasks against the tests as they are now, no model.
   `tools/changelog.mjs`: `docs/CHANGELOG.md` from `git log --no-merges`; `--check` says if it is behind.
   `tools/test.mjs`: `npm test`, every `test/*.test.mjs` under the node that runs it (#214).
@@ -59,7 +60,7 @@ Read the part you need, not the whole file: `grep -n '^#' README.md`, then that 
   when it builds features here.
 
 ## Verify
-- `npm test`: every suite, no network beyond localhost, 940 tests (the files and what each runs:
+- `npm test`: every suite, no network beyond localhost, 946 tests (the files and what each runs:
   README.md, "Test suite"), through `tools/test.mjs`, which takes `node --test` options and files
   (`node tools/test.mjs --test-name-pattern=x test/hook.test.mjs`). Tests that need `claude` skip
   without it, and `test/e2e-codex.test.mjs` without `codex`. `SPECKIT_E2E_CONCURRENCY=1` runs the e2e tests one by one; `SPECKIT_E2E_TIME_SCALE=3`
