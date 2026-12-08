@@ -3724,8 +3724,17 @@ function readings(command) {
 const PREFIX_PROGRAMS = new Set(['sudo', 'doas', 'env', 'command', 'builtin', 'exec', 'nohup', 'nice', 'time', 'timeout', 'stdbuf']);
 const EVERY_ARG = new Set(['rm', 'rmdir', 'unlink', 'touch', 'mkdir', 'truncate', 'shred', 'tee']);
 const TO_DEST = new Set(['cp', 'ln', 'install', 'mv']);
-const VALUE_OPTIONS = { touch: ['-d', '-t', '-r'], mkdir: ['-m'], truncate: ['-s', '-r'], shred: ['-n', '-s'],
-  install: ['-m', '-o', '-g', '-S'], cp: ['-S'], ln: ['-S'], mv: ['-S'] };
+const VALUE_OPTIONS = { touch: ['-d', '-t', '-r', '--date', '--time', '--reference'], mkdir: ['-m', '--mode'],
+  truncate: ['-s', '-r', '--size', '--reference'], shred: ['-n', '-s', '--iterations', '--size', '--random-source'] };
+// cp, mv, install and ln: the options that take a value besides -t and --target-directory. A long one is [name, the
+// shortest prefix read as it]. A prefix two options share fails in the tool, so any length reads right, except that
+// `--strip` whole is install's flag and only `--strip-p` and longer its valued option.
+const TO_DEST_OPTIONS = {
+  cp: { short: 'S', long: [['--suffix', 3], ['--sparse', 3], ['--no-preserve', 3]] },
+  mv: { short: 'S', long: [['--suffix', 3]] },
+  ln: { short: 'S', long: [['--suffix', 3]] },
+  install: { short: 'mogS', long: [['--suffix', 3], ['--mode', 3], ['--owner', 3], ['--group', 3], ['--strip-program', 9]] },
+};
 const GIT_TREE = new Set(['add', 'am', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'commit-tree', 'fetch',
   'filter-branch', 'gc', 'init', 'merge', 'notes', 'prune', 'pull', 'push', 'rebase', 'replace', 'reset', 'revert', 'stash', 'submodule',
   'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'worktree']);
@@ -3743,14 +3752,47 @@ function gitReadsOnly(sub, a) {
   if (sub === 'notes') return !a.length || ['list', 'show'].includes(a[0]);
   return false;
 }
+// The operands of a command. `valueOptions` are its options that take the next word as their value: a short one
+// alone or last in a group (`-pm 755`; what follows it inside the group is its value instead, `-m755`), a long one
+// by any prefix getopt_long takes unless its value is attached (`--size 0`, `--si 0`, not `--size=0`). A prefix
+// two options share fails in the tool and writes nothing, so reading it as the valued one only drops a word.
 function positionals(a, valueOptions = []) {
+  const shorts = valueOptions.filter((v) => !v.startsWith('--')).map((v) => v[1]);
+  const longs = valueOptions.filter((v) => v.startsWith('--'));
   const pos = []; let options = true;
   for (let k = 0; k < a.length; k++) {
-    if (options && a[k] === '--') { options = false; continue; }
-    if (options && a[k].startsWith('-') && a[k] !== '-') { if (valueOptions.includes(a[k])) k++; continue; }
-    pos.push(a[k]);
+    const w = a[k];
+    if (options && w === '--') { options = false; continue; }
+    if (!options || !w.startsWith('-') || w === '-') { pos.push(w); continue; }
+    if (w.startsWith('--')) { if (!w.includes('=') && longs.some((v) => longIs(w, v, 3))) k++; continue; }
+    if ([...w.slice(1)].findIndex((c) => shorts.includes(c)) === w.length - 2) k++;
   }
   return pos;
+}
+// The operands of cp, mv, install or ln, and the folder -t or --target-directory names (null without one), with
+// every option read as the tool reads it: -t alone, last in a group (`-Dt dir`) or with the folder attached, the
+// long name by any prefix with its value attached or as the next word (`--target dir`, `--t=dir`), and the other
+// valued options the same way, so that neither a folder nor a suffix is taken for a file to copy.
+function destOperands(prog, a) {
+  const { short, long } = TO_DEST_OPTIONS[prog];
+  const pos = []; let into = null;
+  for (let k = 0; k < a.length; k++) {
+    const w = a[k];
+    if (w === '--') { pos.push(...a.slice(k + 1)); break; }
+    if (!w.startsWith('-') || w === '-') { pos.push(w); continue; }
+    if (w.startsWith('--')) {
+      const target = longIs(w, '--target-directory', 3);
+      if (!target && !long.some(([name, min]) => longIs(w, name, min))) continue;
+      const value = w.includes('=') ? w.slice(w.indexOf('=') + 1) : a[++k];
+      if (target) into = value ?? null;
+      continue;
+    }
+    const c = [...w].findIndex((ch, n) => n > 0 && (ch === 't' || short.includes(ch)));
+    if (c < 0) continue;
+    const value = c < w.length - 1 ? w.slice(c + 1) : a[++k];
+    if (w[c] === 't') into = value ?? null;
+  }
+  return { into, pos };
 }
 // The words after sudo, env NAME=value, nohup and the other programs that only run the next one.
 function unprefixed(words) {
@@ -3772,8 +3814,11 @@ function inPlaceFiles(prog, a) {
     const w = a[k];
     if (options && w === '--') { options = false; continue; }
     if (options && w.startsWith('--')) {
-      if (/^--in-place(=|$)/.test(w)) inPlace = true;
-      if (/^--(expression|file)(=|$)/.test(w)) { script = true; if (!w.includes('=')) k++; }
+      // sed's long options by any prefix getopt_long takes (`--in-pl`, `--expr=s/a/b/`); perl has none of these.
+      if (prog !== 'sed') continue;
+      if (longIs(w, '--in-place', 3)) inPlace = true;
+      else if (longIs(w, '--expression', 3) || longIs(w, '--file', 4)) { script = true; if (!w.includes('=')) k++; }
+      else if (longIs(w, '--line-length', 3) && !w.includes('=')) k++;
       continue;
     }
     if (options && w.startsWith('-') && w.length > 1) {
@@ -3781,7 +3826,11 @@ function inPlaceFiles(prog, a) {
         if (w[c] === 'i') { inPlace = true; break; }
         if ((prog === 'sed' ? 'ef' : 'eE').includes(w[c])) { script = true; if (c === w.length - 1) k++; break; }
         if (prog === 'sed' && w[c] === 'l') { if (c === w.length - 1) k++; break; }
-        if (prog === 'perl' && 'IMmx0lCdD'.includes(w[c])) break;
+        // perl's -0 and -l take digits attached and the group goes on after them (`-0pi`, `-0777pi`, `-lpi`); the
+        // rest of the word after the others is their own value.
+        if (prog === 'perl' && w[c] === '0' && /x/i.test(w[c + 1] ?? '')) { c++; while (/[0-9a-f]/i.test(w[c + 1] ?? '')) c++; continue; }
+        if (prog === 'perl' && (w[c] === '0' || w[c] === 'l')) { while (/[0-7]/.test(w[c + 1] ?? '')) c++; continue; }
+        if (prog === 'perl' && 'IMmxCdDFV'.includes(w[c])) break;
       }
       continue;
     }
@@ -3821,7 +3870,7 @@ const writesUnseen = (words) => {
   const { words: run, script } = unrunner(w);
   if (script || (run.length && toolWrites(program(run[0]), run.slice(1)))) return true;
   return EVERY_ARG.has(p) || TO_DEST.has(p) || p === 'git' || (p === 'dd' && w.some((x) => x.startsWith('of=')))
-    || ((p === 'sed' || p === 'perl') && w.some((x) => /^-[a-zA-Z]*i|^--in-place/.test(x)));
+    || ((p === 'sed' || p === 'perl') && w.some((x) => /^-[a-zA-Z0-9]*i/.test(x) || longIs(x, '--in-place', 3)));
 };
 // #378: the package runners that only run a tool's binary: npx, pnpx and bunx, and the exec and dlx of npm, pnpm and
 // yarn. The words of the tool they run, after their own options (-p and --package take a value). A script they run
@@ -4112,13 +4161,7 @@ function writesOf(cmds, command, assigned) {
     } else if (prog === 'popd') dir = null;
     else if (EVERY_ARG.has(prog)) positionals(a, VALUE_OPTIONS[prog]).forEach((w) => at(w));
     else if (TO_DEST.has(prog)) {
-      let into = null;
-      a.forEach((w, k) => {
-        if (w === '-t') into = a[k + 1] ?? null;
-        else if (w.startsWith('--target-directory=')) into = w.slice(19);
-        else if (/^-t./.test(w)) into = w.slice(2);
-      });
-      const pos = positionals(a, [...(VALUE_OPTIONS[prog] ?? []), '-t']);
+      const { into, pos } = destOperands(prog, a);
       const sources = into === null ? pos.slice(0, -1) : pos;
       const dest = into ?? pos.at(-1);
       if (dest === undefined) continue;

@@ -1279,8 +1279,12 @@ file it writes as it would judge a `Write` of that file, before anything runs:
 - the target of every `>`, `>>`, `&>` and `<>` redirection, apart from `/dev/null` and the other
   devices and a descriptor such as `2>&1`;
 - the operands of `rm`, `rmdir`, `unlink`, `touch`, `mkdir`, `truncate`, `shred` and `tee`, both
-  ends of `mv`, the destination of `cp`, `ln` and `install` (or `-t`'s folder), the files of
-  `sed -i` and `perl -i`, and `dd of=`;
+  ends of `mv`, the destination of `cp`, `ln` and `install` (or the folder of `-t` and
+  `--target-directory`, alone, last in a group, attached or as the next word: `install -Dt dir f`,
+  `cp --target dir f`), the files of `sed -i` and `perl -i` (also `sed --in-pl`, and `perl -lpi` or
+  `-0pi`, where more switches follow the digits `-l` and `-0` take), and `dd of=`; the value of an option of
+  these tools is not taken for a file, whether its option is short, last in a group or long
+  (`mkdir -pm 755`, `truncate --size 0`, `cp --suffix .bak`, `sed --expr=s/a/b/`);
 - `git rm`, `git mv`, `git restore` and `git checkout` of paths (`--`, or a name that exists), and
   the files git writes by name: any `--output` (`git diff`, `git log`), `git archive -o`, the folder
   of `git format-patch -o` and of `git worktree add` (a folder judged by a file in it), a long

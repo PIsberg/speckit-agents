@@ -320,6 +320,60 @@ test('scope on Bash (#210): a write outside the lane is denied before it runs, w
   assert.ok(!fs.existsSync(path.join(dir, 'src', 'main', 'Other.java')), 'the hook only reads the command, it never runs it');
 });
 
+// The file tools take an option in more forms than the one word the reader first knew: a long option by any prefix
+// getopt_long accepts with its value attached or as the next word, a short one last in a group, and perl's -0 and -l
+// with more switches after them. Each form here was read as another command than the one that runs: a production
+// file passed for test-writer, or a test file was refused.
+test('scope on Bash: sed, perl, cp, mv, install and ln options are read in every form the tools take', () => {
+  const { dir, write: w } = repo();
+  w('test/a.test.js', 'test("a");\n');
+  w('test/helper.js', 'export {};\n');
+  const tw = ['scope', 'tests'];
+  const agent = { agent_type: 'test-writer' };
+  for (const [command, file] of [
+    ['sed --in-pl s/a/b/ src/main/App.java', 'src/main/App.java'],
+    ['sed -i --expr=s/a/b/ src/main/App.java', 'src/main/App.java'],
+    ['sed -n --in-place=.bak --e=s/a/b/ src/main/App.java', 'src/main/App.java'],
+    ["perl -lpi -e 's/a/b/' src/main/App.java", 'src/main/App.java'],
+    ["perl -0pi -e 's/a/b/' src/main/App.java", 'src/main/App.java'],
+    ["perl -0777pi -e 's/a/b/' src/main/App.java", 'src/main/App.java'],
+    ["perl -l012 -0x1Fpi.bak -e 's/a/b/' src/main/App.java", 'src/main/App.java'],
+    ['cp --target-directory src/main test/helper.js', 'src/main/helper.js'],
+    ['cp --target=src/main test/helper.js', 'src/main/helper.js'],
+    ['cp --t src/main test/helper.js', 'src/main/helper.js'],
+    ['cp -at src/main test/helper.js', 'src/main/helper.js'],
+    ['mv -ft src/main test/helper.js', 'src/main/helper.js'],
+    ['install -Dt src/main test/helper.js', 'src/main/helper.js'],
+    ['install --target-directory src/main test/helper.js', 'src/main/helper.js'],
+    ['ln -sft src/main test/helper.js', 'src/main/helper.js'],
+    ['ln --target-directory src/main test/helper.js', 'src/main/helper.js'],
+    ['cp -b --suffix .test.js test/a.test.js src/main/App.java', 'src/main/App.java'],
+    ['install -m 644 --owner root test/a.test.js src/main/App.java', 'src/main/App.java'],
+    ['touch -rd src/main/New.java', 'src/main/New.java'],
+    ['find src -name "*.java" -exec sed --in-pl s/a/b/ {} +', null],
+  ]) {
+    const out = bash(dir, file ? tw : ['scope', 'none'], command, file ? agent : { agent_type: 'spec-auditor' });
+    assert.ok(denied(out), command);
+    if (file) assert.ok(whyDenied(out).includes(' ' + file + ' is production code'), command + ': ' + whyDenied(out));
+  }
+  for (const command of [
+    'cp --target-directory test src/main/App.java',
+    'cp -b --suffix .bak test/a.test.js test/b.test.js',
+    'install --mode 644 test/a.test.js test/b.test.js',
+    'install -Dm 644 test/a.test.js test/more/b.test.js',
+    'sed -i --line-length 5 s/a/b/ test/a.test.js',
+    'truncate --size 0 test/a.test.js',
+    'truncate -cs 0 test/a.test.js',
+    'touch --date yesterday test/a.test.js',
+    'touch --ref src/main/App.java test/a.test.js',
+    'mkdir -pm 755 test/more',
+    'mkdir --mode 755 test/more',
+    "perl -F: -lane 'print' src/main/App.java",
+  ]) {
+    assert.equal(bash(dir, tw, command, agent), null, command);
+  }
+});
+
 // #541: on Codex for Windows a role's shell command runs in PowerShell (011 research.md R9), and Codex's payload does
 // not name the shell. The host edge marks it (`tool_shell`), and scope reads such a command with PowerShell's own
 // words: its write cmdlets and their aliases, parameters by name, prefix or position, its redirections, and the
