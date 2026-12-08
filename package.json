@@ -12,7 +12,7 @@
   },
   "config": {
     "claudeCode": "2.1.293",
-    "codex": "0.166.0"
+    "codex": "0.174.0"
   },
   "devDependencies": {
     "eslint": "10.16.0",
