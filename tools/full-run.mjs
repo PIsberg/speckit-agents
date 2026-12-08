@@ -346,6 +346,9 @@ export function loadRequest({ skillAgents = false } = {}) {
 export function turnError(res, status) {
   if (!res) return `claude printed no result (exit ${status})`;
   const text = String(res.result ?? '');
+  // #564: a call Claude Code stopped at --max-budget-usd is an error with this subtype and no text (2.1.293 and
+  // 2.1.339, pinned in test/e2e.test.mjs). Running it again spends the same again.
+  if (res.subtype === 'error_max_budget_usd') return `stopped at its cost ceiling (claude --max-budget-usd), the session at $${(Number(res.total_cost_usd) || 0).toFixed(2)}`;
   if (res.is_error || /^API Error/.test(text)) return `infrastructure, not the team: ${text.slice(0, 300) || `exit ${status}`}; run it again`;
   return null;
 }

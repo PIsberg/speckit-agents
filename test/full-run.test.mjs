@@ -900,6 +900,46 @@ test('#488 factory: the command line bounds an issue\'s cost, finds every issue 
 
 // #480: --team build and --team lite against the full team; a preset runs fewer roles, so the run is
 // judged on the steps of the roles it has.
+test('#564 factory: a call stopped at its cost ceiling says so, and a heal round gets what is left of the issue\'s ceiling', async () => {
+  const f = await import('../tools/factory.mjs');
+  // Claude Code's result for a call stopped by --max-budget-usd (2.1.293 and 2.1.339, test/e2e.test.mjs): an error
+  // with this subtype and no text. It is the ceiling, not the infrastructure, and running it again costs the same.
+  const stopped = { session_id: 's', is_error: true, subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.02 };
+  assert.match(turnError(stopped, 1), /cost ceiling/);
+  assert.doesNotMatch(turnError(stopped, 1), /infrastructure|run it again/);
+
+  // A resumed call counts its own cost from 0, so each heal round is given what the issue has left.
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
+  const issue = { number: 7, title: 'Fix typo in README.md', body: '' };
+  const failing = () => ({ checks: [{ name: 'lint', state: 'FAILURE', bucket: 'fail' }], logs: 'x' });
+  const turn = (cost, extra = {}) => ({ status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: cost, num_turns: 3, result: 'DONE', ...extra }), stderr: '' });
+  const costs = [0.4, 0.9, 1.02];
+  const budgets = [];
+  const r = f.runBatch({ out, issues: [issue], maxCost: 1, maxCiHeal: 5, checkCi: failing,
+    invoke: (prompt, session, budget) => { budgets.push(budget); return turn(costs[budgets.length - 1]); } });
+  assert.deepEqual(budgets, [1, 0.6, 0.1], 'the first call gets the ceiling, each heal round the rest of it');
+  assert.deepEqual([r.results[0].ciStatus, r.results[0].ciHealRounds, r.results[0].overCost], ['red', 2, true]);
+
+  // Nothing left is no round: a call that ended at the ceiling to the cent would otherwise get a whole new one.
+  let calls = 0;
+  const spent = f.runBatch({ out, issues: [issue], maxCost: 1, checkCi: failing, invoke: () => { calls++; return turn(1); } });
+  assert.equal(calls, 1, 'no heal round with nothing of the ceiling left');
+  assert.deepEqual([spent.results[0].ciStatus, spent.results[0].ciHealRounds, spent.results[0].overCost], ['red', 0, false]);
+
+  // A heal round the ceiling stopped is named in the record: its checks are red because the money ran out.
+  const cut = f.runBatch({ out, issues: [issue], maxCost: 1, maxCiHeal: 5, checkCi: failing,
+    invoke: (prompt, session) => (session ? { status: 1, stdout: JSON.stringify(stopped), stderr: '' } : turn(0.5)) });
+  assert.deepEqual([cut.results[0].ciStatus, cut.results[0].ciHealRounds], ['red', 1]);
+  assert.match(cut.results[0].healError, /cost ceiling/);
+  assert.equal(cut.results[0].error, null, 'the first turn itself had no error');
+
+  // Without a ceiling (the function's default) a call is given none.
+  const free = [];
+  f.runBatch({ out, issues: [issue], maxCiHeal: 1, checkCi: failing, invoke: (p, s, budget) => { free.push(budget); return turn(0.3); } });
+  assert.deepEqual(free, [Infinity, Infinity]);
+  assert.deepEqual(f.claudeArgs('x', { model: 'haiku', maxCost: 0.6, resume: 's' }).slice(-4), ['--max-budget-usd', '0.6', '--resume', 's']);
+});
+
 test('#480 full run: --team takes a preset or a role list, types it, and runs only a whole pipeline in agents mode', () => {
   assert.equal(args(['--out', 'x']).team, null, 'the full team unless told otherwise');
   for (const t of ['build', 'lite', 'test-writer,implementer']) assert.equal(args(['--out', 'x', '--team', t]).team, t);

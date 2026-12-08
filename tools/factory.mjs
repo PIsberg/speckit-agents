@@ -9,8 +9,9 @@
 //
 // It costs money: every issue is a real session with --permission-mode bypassPermissions. ANTHROPIC_API_KEY must
 // be set, unless --login: then the sessions run on your own Claude Code login. --max-cost is the ceiling in USD
-// for one issue: claude gets it as --max-budget-usd, and no heal round starts once the issue's session has
-// cost more. Run it from a clean checkout on the branch the work should start from: before each issue the batch
+// for one issue: its first call gets it as --max-budget-usd and each heal round what is left of it, since a
+// resumed call counts its own cost from 0 (#564). Claude Code ends a call at the first response that takes it to
+// its ceiling, so an issue can pass it by one response a call. Run it from a clean checkout on the branch the work should start from: before each issue the batch
 // switches back to that branch, and it stops when the working tree is not as it was at the start.
 // <dir>/factory.json has one entry per issue: track, session, cost, the turn's error if it had one, and what the
 // checks said (green, red, pending, no-checks, or skipped when the turn failed).
@@ -109,8 +110,9 @@ export function fetchIssues({ issues = [], label = null }, gh) {
   return list;
 }
 
-// One headless turn's arguments. --max-budget-usd is Claude Code's own ceiling for the call (seen in the --help of
-// 2.1.339); runBatch holds the issue's ceiling between turns whatever a resumed call counts.
+// One headless turn's arguments. --max-budget-usd is Claude Code's own ceiling for the call, counted from the call's
+// start also when it resumes a session (#564: 2.1.293 and 2.1.339, pinned in test/e2e.test.mjs), so maxCost here is
+// what the issue has left.
 export const claudeArgs = (prompt, { model, maxCost, resume = null }) => ['-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions',
   '--output-format', 'json', '--max-budget-usd', String(maxCost), ...(resume ? ['--resume', resume] : [])];
 
@@ -127,9 +129,10 @@ export function prChecks(gh) {
   return { checks, logs };
 }
 
-// `invoke(prompt, session)` runs one turn and returns a spawnSync result; `checkCi(issue, round)` returns { checks, logs } or null;
-// `prepare(issue)` returns why the issue cannot start, or null. A turn's cost is the session's so far (a resumed
-// session counts the turns before it), so the largest seen is the issue's.
+// `invoke(prompt, session, budget)` runs one turn with `budget` USD as its ceiling and returns a spawnSync result;
+// `checkCi(issue, round)` returns { checks, logs } or null; `prepare(issue)` returns why the issue cannot start, or
+// null. A turn's cost is the session's so far (a resumed session counts the turns before it), so the largest seen is
+// the issue's, and a heal round's budget is the ceiling less that. Under a cent left is no round.
 export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = null, project = null, maxCiHeal = 2, maxCost = Infinity, log = () => {} }) {
   fs.mkdirSync(out, { recursive: true });
   const results = [];
@@ -139,7 +142,7 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
     if (cannot) { stopped = 'issue #' + issue.number + ': ' + cannot; log('stopped at ' + stopped); break; }
     const tri = triageIssue(issue, { project });
     const initialPrompt = (tri.command + 'Fix issue #' + issue.number + ': ' + issue.title + '\n\n' + (issue.body ?? '')).trim();
-    const r0 = invoke(initialPrompt, null);
+    const r0 = invoke(initialPrompt, null, maxCost);
     // Without claude no issue of the batch can run: say so once instead of once per issue.
     if (r0.error?.code === 'ENOENT') throw new Error('claude did not start (' + r0.error.message + '). Is Claude Code on PATH?');
     let res = null;
@@ -149,24 +152,28 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
     let cost = Number(res?.total_cost_usd) || 0;
     let ciStatus = 'skipped';
     let ciHealRounds = 0;
+    let healError = null;
+    const left = () => Math.round((maxCost - cost) * 1e4) / 1e4;
     if (checkCi && r0.status === 0 && !error) {
       for (let round = 1; ; round++) {
         const ci = checkCi(issue, round);
         if (!ci?.checks?.length) { ciStatus = 'no-checks'; break; }
         const heal = ciHealPrompt(ci.checks, ci.logs ?? '', { round, maxRounds: maxCiHeal });
         if (heal.status === 'green' || heal.status === 'pending') { ciStatus = heal.status; break; }
-        if (heal.status === 'exhausted' || cost > maxCost) { ciStatus = 'red'; break; }
+        if (heal.status === 'exhausted' || left() < 0.01) { ciStatus = 'red'; break; }
         ciHealRounds++;
-        const rh = invoke(heal.prompt, session);
-        try {
-          const hres = JSON.parse(rh.stdout);
-          if (hres?.session_id) session = hres.session_id;
-          if (Number(hres?.total_cost_usd) > cost) cost = Number(hres.total_cost_usd);
-        } catch { /* keep previous session/cost */ }
+        const rh = invoke(heal.prompt, session, left());
+        let hres = null;
+        try { hres = JSON.parse(rh.stdout); } catch { /* keep previous session/cost */ }
+        if (hres?.session_id) session = hres.session_id;
+        if (Number(hres?.total_cost_usd) > cost) cost = Number(hres.total_cost_usd);
+        // A round that failed (the ceiling, an API error, no result) pushed nothing to wait for: the checks stay red.
+        healError = rh.error?.message ?? turnError(hres, rh.status);
+        if (healError) { ciStatus = 'red'; break; }
       }
     }
-    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, overCost: cost > maxCost, error, ciStatus, ciHealRounds, status: r0.status });
-    log('#' + issue.number + ' (' + tri.track + '): exit ' + r0.status + ', $' + cost.toFixed(2) + (cost > maxCost ? ' (over the ceiling of $' + maxCost + ')' : '') + ', checks ' + ciStatus + (error ? ', ' + error : ''));
+    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, overCost: cost > maxCost, error, ciStatus, ciHealRounds, ...(healError ? { healError } : {}), status: r0.status });
+    log('#' + issue.number + ' (' + tri.track + '): exit ' + r0.status + ', $' + cost.toFixed(2) + (cost > maxCost ? ' (over the ceiling of $' + maxCost + ')' : '') + ', checks ' + ciStatus + (error ? ', ' + error : '') + (healError ? ', heal round ' + ciHealRounds + ': ' + healError : ''));
   }
   const summary = { when: new Date().toISOString(), count: results.length, ...(stopped ? { stopped } : {}), results };
   fs.writeFileSync(path.join(out, 'factory.json'), JSON.stringify(summary, null, 2));
@@ -200,7 +207,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         if (git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim() !== start && git('switch', start).status !== 0) return 'git switch ' + start + ' failed, so the issue would be built on the one before it';
         return git('status', '--porcelain').stdout === tree ? null : 'the working tree is not as it was when the batch started (git status --short), so the issue would be built on what is left there';
       },
-      invoke: (prompt, resume) => run('claude', claudeArgs(prompt, { model: o.model, maxCost: o.maxCost, resume }), { env, timeout: 60 * 60_000 }),
+      invoke: (prompt, resume, budget) => run('claude', claudeArgs(prompt, { model: o.model, maxCost: budget, resume }), { env, timeout: 60 * 60_000 }),
       checkCi: () => prChecks(gh),
     });
     console.log('factory: ' + summary.count + ' of ' + issues.length + ' issues run' + (summary.stopped ? ', stopped at ' + summary.stopped : '') + '; ' + path.join(o.out, 'factory.json'));

@@ -1903,7 +1903,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 938 tests:
+`npm test` runs 940 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1918,14 +1918,14 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 10 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 79 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 80 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
 | [`test/live-board.test.mjs`](test/live-board.test.mjs) | 7 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), and how its width probe treats a probe that shows nothing typed, with a fake vhs (#408) |
 | [`test/eval.test.mjs`](test/eval.test.mjs) | 45 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm` and a `ref:` arm's worktree at the commit its ref names now (moved, or refused under `--resume`), a run stopped at its limit or from outside taking its session with it (#565, stand-ins for `full-run.mjs` and `claude`), and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), each shown failing on a violating skill |
-| [`test/full-run.test.mjs`](test/full-run.test.mjs) | 48 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, an `--out` that is not a run's folder (or holds the `--draft`) refused with nothing removed, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)); and `tools/factory.mjs` with stand-ins for `claude` and `gh`: its triage, its arguments, the issues it asks for, an issue's cost ceiling, and a pull request's checks read as green, red, pending or absent ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
+| [`test/full-run.test.mjs`](test/full-run.test.mjs) | 49 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, an `--out` that is not a run's folder (or holds the `--draft`) refused with nothing removed, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)); and `tools/factory.mjs` with stand-ins for `claude` and `gh`: its triage, its arguments, the issues it asks for, an issue's cost ceiling and a later round's share of it, and a pull request's checks read as green, red, pending or absent ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
 | [`test/runner.test.mjs`](test/runner.test.mjs) | 5 | `tools/test.mjs`: the files it lists, that it runs them under its own node with the options given and exits as they did, and that `setup.sh` and `setup.ps1` refuse a stand-in Node 16 by name |
 | [`test/rules.test.mjs`](test/rules.test.mjs) | 2 | [docs/rules.md](docs/rules.md) against the skills and agents: an entry with the current fingerprint and a tag for every section, and a new, changed or dropped section named on a copy ([#232](https://github.com/PIsberg/speckit-agents/issues/232)) |
 | [`test/changelog.test.mjs`](test/changelog.test.mjs) | 2 | `tools/changelog.mjs` on a scratch repo (merges left out, newest first by day, subjects whole, the same text twice), and the committed `docs/CHANGELOG.md` against its own header |
@@ -2133,7 +2133,11 @@ need no login and cost nothing.
   ([#461](https://github.com/PIsberg/speckit-agents/issues/461),
   [#531](https://github.com/PIsberg/speckit-agents/issues/531)). An eleventh pins `claudeMdExcludes` in
   `.claude/settings.local.json`: the main session, which loads the user's `CLAUDE.md` without it, loses
-  that file and keeps the project's.
+  that file and keeps the project's. A twelfth pins `--max-budget-usd` with the arguments
+  `tools/factory.mjs` passes: a call ends at the first response that takes it to its ceiling, with exit 1
+  and `error_max_budget_usd`, and a resumed call counts its own cost from 0 while `total_cost_usd`
+  counts the session's, which is why a later round of an issue gets only what is left of `--max-cost`
+  ([#564](https://github.com/PIsberg/speckit-agents/issues/564)).
 
 The fake model tells the main session from each agent by a marker in its first prompt, and
 recognises auto mode's safety classifier by its prompt. The tests set `CLAUDE_CODE_AUTO_MODE_SERVER=0`
@@ -3034,8 +3038,10 @@ node tools/factory.mjs --out /tmp/factory --label P2 --login    # on your own Cl
 
 - **It costs money, and it is not sandboxed.** Every issue is a real session with
   `--permission-mode bypassPermissions`. Without `--login` it starts nothing unless `ANTHROPIC_API_KEY`
-  is set. `--max-cost` (6 USD unless given) is the ceiling for one issue: `claude` gets it as
-  `--max-budget-usd`, and no further round starts once the issue's session has cost more.
+  is set. `--max-cost` (6 USD unless given) is the ceiling for one issue: its first call gets it as
+  `--max-budget-usd` and each later round what is left of it, because a resumed call counts its own cost
+  from 0. Under a cent left starts no round. Claude Code ends a call at the first response that takes it
+  to its ceiling, so an issue can pass `--max-cost` by one response a call (`overCost`).
 - **The batch is one you name.** `--issues` asks GitHub for each number, open or closed, and stops before
   anything runs when one cannot be read. `--label` takes the open issues with that label, 100 at most.
   With neither it refuses: it never runs every open issue.
@@ -3047,14 +3053,19 @@ node tools/factory.mjs --out /tmp/factory --label P2 --login    # on your own Cl
   of each run (its last 4,000 characters) goes back to the same session, for `--max-ci-heal` rounds at
   most (2 unless given; 0 only reads the checks).
 - **The record** is `<dir>/factory.json`, one entry per issue: `track`, `session`, `cost`, `overCost`,
-  `error` (a turn that printed no result, or an API error) and `ciStatus`: `green`, `red`, `pending`
+  `error` (a first turn that printed no result, an API error, or the cost ceiling), `healError` (the same
+  for a later round, which ends the issue as `red`) and `ciStatus`: `green`, `red`, `pending`
   (a check still running when gh gave up waiting), `no-checks` (no pull request, or one with no checks)
   or `skipped` (the turn failed, so nothing was checked). The command exits 1 when an entry has an
   error, went over its ceiling or stayed red, or when the batch stopped early; 2 when it could not start.
 
 Verified by `test/full-run.test.mjs` with stand-ins for `claude` and `gh` (the fields of a check are
 those `gh pr checks --json` gave for this repository's pull request 561 on 2026-12-08), and the three
-refusals by running the command. It has not run on a real issue with a real model:
+refusals by running the command. What `--max-budget-usd` does is Claude Code's, so `test/e2e.test.mjs`
+pins it with the arguments this tool passes, against the fake API: a call given 2.5 responses' cost ends
+at its third response with exit 1 and `error_max_budget_usd`, and a resumed call given 1.5 ends at its
+second, not its first, while `total_cost_usd` counts the session (the same on 2.1.293 and 2.1.339,
+2026-12-08). It has not run on a real issue with a real model:
 [#564](https://github.com/PIsberg/speckit-agents/issues/564).
 
 ### Measuring token usage
