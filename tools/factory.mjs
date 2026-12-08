@@ -1,83 +1,161 @@
 #!/usr/bin/env node
-// Headless AI-factory batch orchestrator (#488): triages GitHub issues into /speckit-patch or
-// /speckit-team (--team build, --team lite, or full team), runs each with bounded turns and cost,
-// and executes up to maxCiHeal CI self-healing rounds when a PR check fails.
+// Headless batch runner (#488): triages GitHub issues into /speckit-patch or /speckit-team (--team build,
+// --team lite, or the full team), runs each as one headless Claude Code session in this checkout, and when the
+// session's branch has a pull request with a failed check, sends the failed log back to the session, up to
+// --max-ci-heal rounds.
 //
-//   node tools/factory.mjs --out <dir> [--issues 460,461] [--label P2] [--project <name>] [--model sonnet] [--max-cost 6] [--max-ci-heal 2] [--login]
+//   node tools/factory.mjs --out <dir> (--issues 460,461 | --label P2) [--project <name>] [--model sonnet]
+//                          [--max-cost 6] [--max-ci-heal 2] [--login]
+//
+// It costs money: every issue is a real session with --permission-mode bypassPermissions. ANTHROPIC_API_KEY must
+// be set, unless --login: then the sessions run on your own Claude Code login. --max-cost is the ceiling in USD
+// for one issue: claude gets it as --max-budget-usd, and no heal round starts once the issue's session has
+// cost more. Run it from a clean checkout on the branch the work should start from: before each issue the batch
+// switches back to that branch, and it stops when the working tree is not as it was at the start.
+// <dir>/factory.json has one entry per issue: track, session, cost, the turn's error if it had one, and what the
+// checks said (green, red, pending, no-checks, or skipped when the turn failed).
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { turnError } from './full-run.mjs';
 
 const PROTECTED_RE = /(?:^|[\s`'"])(\.specify\/|specs\/|\.claude\/|\.github\/|hooks\/speckit-(?:team|drift)\.mjs|agents\/[\w-]+\.md|skills\/[\w-]+\/SKILL\.md|install\.mjs)\b/i;
 const MULTI_SLICE_RE = /\[P0\]|\[P1\]|\b(multi-module|architecture|public contract|schema migration|\d+ modules)\b/i;
 const CAPABILITY_RE = /\b(add(?:s|ing)? (?:a )?(?:new )?(?:--\w+|flag|command|capability|option|output)|new CLI flag)\b/i;
 
 export function triageIssue(issue, { project = null } = {}) {
-  const text = `${issue?.title ?? ''}\n${issue?.body ?? ''}`;
-  const proj = project ? `--project ${project} ` : '';
+  const text = (issue?.title ?? '') + '\n' + (issue?.body ?? '');
+  const proj = project ? '--project ' + project + ' ' : '';
   if (MULTI_SLICE_RE.test(text)) {
-    return { track: 'full', command: `/speckit-team ${proj}--yes `, reason: 'multi-slice capability or public contract' };
+    return { track: 'full', command: '/speckit-team ' + proj + '--yes ', reason: 'multi-slice capability or public contract' };
   }
   if (CAPABILITY_RE.test(text)) {
-    return { track: 'lite', command: `/speckit-team ${proj}--team lite --yes `, reason: 'new flag, command or capability in one slice' };
+    return { track: 'lite', command: '/speckit-team ' + proj + '--team lite --yes ', reason: 'new flag, command or capability in one slice' };
   }
   if (PROTECTED_RE.test(text)) {
-    return { track: 'build', command: `/speckit-team ${proj}--team build --yes `, reason: 'touches a protected path' };
+    return { track: 'build', command: '/speckit-team ' + proj + '--team build --yes ', reason: 'touches a protected path' };
   }
-  return { track: 'patch', command: `/speckit-patch ${proj}`, reason: 'small change outside protected paths' };
+  return { track: 'patch', command: '/speckit-patch ' + proj, reason: 'small change outside protected paths' };
 }
 
+// What a list of checks says: a check as gh pr checks --json gives it (bucket: pass, fail, pending, skipping or
+// cancel, beside its state) or as the API does (state or conclusion). A failed or cancelled check asks for a heal
+// round while rounds are left; with none failed, one still running is pending, never green.
+const FAILED = /^(fail|failure|error|timed_out|cancel|cancelled|action_required|startup_failure)$/i;
+const RUNNING = /^(pending|queued|in_progress|waiting|requested|expected)$/i;
+const saysOf = (c, re) => [c?.bucket, c?.state, c?.conclusion].some((v) => re.test(String(v ?? '')));
 export function ciHealPrompt(checks = [], failedLogs = '', { round = 1, maxRounds = 2 } = {}) {
-  const failed = checks.filter((c) => /^(failure|error|timed_out|cancelled)$/i.test(String(c?.state ?? c?.conclusion ?? '')));
-  if (!failed.length) return { status: 'green', prompt: null, failed: [] };
+  const failed = checks.filter((c) => saysOf(c, FAILED));
+  if (!failed.length) return { status: checks.some((c) => saysOf(c, RUNNING)) ? 'pending' : 'green', prompt: null, failed: [] };
   const names = failed.map((c) => c.name || 'CI').join(', ');
   if (round > maxRounds) return { status: 'exhausted', prompt: null, failed: names };
   const trimmed = String(failedLogs ?? '').trim().slice(-4000);
   return {
     status: 'heal',
     failed: names,
-    prompt: `CI check(s) failed (${names}, heal round ${round} of ${maxRounds}). Route the failure below to implementer or test-writer (and re-verify with spec-gatekeeper when in the team), commit, and push the fix:\n\n${trimmed}`,
+    prompt: 'CI check(s) failed (' + names + ', heal round ' + round + ' of ' + maxRounds + '). Route the failure below to implementer or test-writer (and re-verify with spec-gatekeeper when in the team), commit, and push the fix:\n\n' + trimmed,
   };
 }
 
+const USAGE = 'usage: node tools/factory.mjs --out <dir> (--issues n,n | --label l) [--project p] [--model m] [--max-cost usd] [--max-ci-heal n] [--login]';
 export function parseFactoryArgs(argv) {
   const o = { issues: [], label: null, project: null, model: 'sonnet', maxCost: 6, maxCiHeal: 2, login: false, out: null };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (k === '--login') o.login = true;
-    else if (k === '--out') o.out = path.resolve(argv[++i]);
-    else if (k === '--issues') o.issues = String(argv[++i] ?? '').split(',').map((n) => Number(n.trim())).filter(Number.isInteger);
-    else if (k === '--label') o.label = argv[++i];
-    else if (k === '--project') o.project = argv[++i];
-    else if (k === '--model') o.model = argv[++i];
-    else if (k === '--max-cost') o.maxCost = Number(argv[++i]);
-    else if (k === '--max-ci-heal') o.maxCiHeal = Number(argv[++i]);
-    else throw new Error(`unknown argument ${k}`);
+    if (k === '--login') { o.login = true; continue; }
+    if (!['--out', '--issues', '--label', '--project', '--model', '--max-cost', '--max-ci-heal'].includes(k)) throw new Error('unknown argument ' + k + '; ' + USAGE);
+    const v = argv[++i];
+    if (v === undefined || v.startsWith('--')) throw new Error(k + ' takes a value; ' + USAGE);
+    if (k === '--out') o.out = path.resolve(v);
+    else if (k === '--issues') {
+      o.issues = v.split(',').map((n) => n.trim()).filter(Boolean).map((n) => (/^\d+$/.test(n) ? Number(n) : NaN));
+      if (!o.issues.length || o.issues.some(Number.isNaN)) throw new Error('--issues takes issue numbers separated by commas, not ' + v);
+    } else if (k === '--label') o.label = v;
+    else if (k === '--project') o.project = v;
+    else if (k === '--model') o.model = v;
+    else if (k === '--max-cost') {
+      o.maxCost = Number(v);
+      if (!Number.isFinite(o.maxCost) || o.maxCost <= 0) throw new Error('--max-cost takes a number of USD above 0, not ' + v);
+    } else {
+      o.maxCiHeal = Number(v);
+      if (!Number.isInteger(o.maxCiHeal) || o.maxCiHeal < 0) throw new Error('--max-ci-heal takes a whole number of rounds, 0 or more, not ' + v);
+    }
   }
-  if (!o.out) throw new Error('usage: node tools/factory.mjs --out <dir> [--issues n,n] [--label l] [--project p] [--model m] [--max-cost usd] [--max-ci-heal n] [--login]');
+  if (!o.out) throw new Error(USAGE);
+  // Every issue is a paid session, so a batch is one somebody named: never every open issue by default.
+  if (!o.issues.length && !o.label) throw new Error('name the batch with --issues or --label; ' + USAGE);
   return o;
 }
 
-export function runBatch({ out, issues = [], invoke, checkCi = null, project = null, maxCiHeal = 2 }) {
+// The issues of the batch as { number, title, body }. Each number given is asked for by itself, open or closed: a
+// list of the open issues holds only the newest 30, and one that is not in it would be left out without a word.
+// `gh` takes gh's arguments and returns a spawnSync result.
+const LABEL_LIMIT = 100;
+export function fetchIssues({ issues = [], label = null }, gh) {
+  if (issues.length) {
+    return issues.map((n) => {
+      const r = gh(['issue', 'view', String(n), '--json', 'number,title,body']);
+      let issue = null;
+      try { issue = r.status === 0 ? JSON.parse(r.stdout) : null; } catch { /* not an issue */ }
+      if (!issue || issue.number !== n) throw new Error('issue #' + n + ' could not be read: ' + (String(r.stderr ?? '').trim() || r.error?.message || 'gh exited ' + r.status));
+      return issue;
+    });
+  }
+  const r = gh(['issue', 'list', '--label', label, '--state', 'open', '--limit', String(LABEL_LIMIT), '--json', 'number,title,body']);
+  let list = null;
+  try { list = r.status === 0 ? JSON.parse(r.stdout) : null; } catch { /* not a list */ }
+  if (!Array.isArray(list)) throw new Error('gh issue list --label ' + label + ' failed: ' + (String(r.stderr ?? '').trim() || r.error?.message || 'gh exited ' + r.status));
+  return list;
+}
+
+// One headless turn's arguments. --max-budget-usd is Claude Code's own ceiling for the call (seen in the --help of
+// 2.1.339); runBatch holds the issue's ceiling between turns whatever a resumed call counts.
+export const claudeArgs = (prompt, { model, maxCost, resume = null }) => ['-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions',
+  '--output-format', 'json', '--max-budget-usd', String(maxCost), ...(resume ? ['--resume', resume] : [])];
+
+// The checks of the pull request of the branch checked out, once they have finished, with the failed log of each
+// run that has a failed job; null when the branch has no pull request or the pull request no checks.
+export function prChecks(gh) {
+  gh(['pr', 'checks', '--watch', '--interval', '30']);
+  const r = gh(['pr', 'checks', '--json', 'name,state,bucket,link']);
+  let checks = null;
+  try { checks = JSON.parse(r.stdout); } catch { /* no pull request, or no checks: gh says so on stderr */ }
+  if (!Array.isArray(checks) || !checks.length) return null;
+  const runs = [...new Set(checks.filter((c) => saysOf(c, FAILED)).map((c) => /\/actions\/runs\/(\d+)/.exec(String(c.link ?? ''))?.[1]).filter(Boolean))];
+  const logs = runs.map((id) => String(gh(['run', 'view', id, '--log-failed']).stdout ?? '').trim()).filter(Boolean).join('\n');
+  return { checks, logs };
+}
+
+// `invoke(prompt, session)` runs one turn and returns a spawnSync result; `checkCi(issue, round)` returns { checks, logs } or null;
+// `prepare(issue)` returns why the issue cannot start, or null. A turn's cost is the session's so far (a resumed
+// session counts the turns before it), so the largest seen is the issue's.
+export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = null, project = null, maxCiHeal = 2, maxCost = Infinity, log = () => {} }) {
   fs.mkdirSync(out, { recursive: true });
   const results = [];
+  let stopped = null;
   for (const issue of issues) {
+    const cannot = prepare ? prepare(issue) : null;
+    if (cannot) { stopped = 'issue #' + issue.number + ': ' + cannot; log('stopped at ' + stopped); break; }
     const tri = triageIssue(issue, { project });
-    const initialPrompt = `${tri.command}Fix issue #${issue.number}: ${issue.title}\n\n${issue.body ?? ''}`.trim();
+    const initialPrompt = (tri.command + 'Fix issue #' + issue.number + ': ' + issue.title + '\n\n' + (issue.body ?? '')).trim();
     const r0 = invoke(initialPrompt, null);
+    // Without claude no issue of the batch can run: say so once instead of once per issue.
+    if (r0.error?.code === 'ENOENT') throw new Error('claude did not start (' + r0.error.message + '). Is Claude Code on PATH?');
     let res = null;
-    try { res = JSON.parse(r0.stdout); } catch { /* malformed output */ }
+    try { res = JSON.parse(r0.stdout); } catch { /* claude printed no result */ }
+    const error = r0.error?.message ?? turnError(res, r0.status);
     let session = res?.session_id ?? null;
     let cost = Number(res?.total_cost_usd) || 0;
     let ciStatus = 'skipped';
     let ciHealRounds = 0;
-    if (checkCi && r0.status === 0) {
+    if (checkCi && r0.status === 0 && !error) {
       for (let round = 1; ; round++) {
         const ci = checkCi(issue, round);
-        const heal = ciHealPrompt(ci?.checks ?? [], ci?.logs ?? '', { round, maxRounds: maxCiHeal });
-        if (heal.status === 'green') { ciStatus = 'green'; break; }
-        if (heal.status === 'exhausted') { ciStatus = 'red'; break; }
+        if (!ci?.checks?.length) { ciStatus = 'no-checks'; break; }
+        const heal = ciHealPrompt(ci.checks, ci.logs ?? '', { round, maxRounds: maxCiHeal });
+        if (heal.status === 'green' || heal.status === 'pending') { ciStatus = heal.status; break; }
+        if (heal.status === 'exhausted' || cost > maxCost) { ciStatus = 'red'; break; }
         ciHealRounds++;
         const rh = invoke(heal.prompt, session);
         try {
@@ -87,9 +165,10 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, project = n
         } catch { /* keep previous session/cost */ }
       }
     }
-    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, ciStatus, ciHealRounds, status: r0.status });
+    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, overCost: cost > maxCost, error, ciStatus, ciHealRounds, status: r0.status });
+    log('#' + issue.number + ' (' + tri.track + '): exit ' + r0.status + ', $' + cost.toFixed(2) + (cost > maxCost ? ' (over the ceiling of $' + maxCost + ')' : '') + ', checks ' + ciStatus + (error ? ', ' + error : ''));
   }
-  const summary = { when: new Date().toISOString(), count: results.length, results };
+  const summary = { when: new Date().toISOString(), count: results.length, ...(stopped ? { stopped } : {}), results };
   fs.writeFileSync(path.join(out, 'factory.json'), JSON.stringify(summary, null, 2));
   return summary;
 }
@@ -97,20 +176,37 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, project = n
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const o = parseFactoryArgs(process.argv.slice(2));
-    const listArgs = o.issues.length ? ['issue', 'list', '--json', 'number,title,body'] : ['issue', 'list', ...(o.label ? ['--label', o.label] : []), '--json', 'number,title,body'];
-    const gh = spawnSync('gh', listArgs, { encoding: 'utf8' });
-    if (gh.status !== 0) throw new Error(`gh issue list failed: ${gh.stderr}`);
-    const all = JSON.parse(gh.stdout);
-    const issues = o.issues.length ? all.filter((x) => o.issues.includes(x.number)) : all;
-    runBatch({
+    if (!o.login && !process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY is not set (or pass --login to use your own Claude Code login)');
+    const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
+    const gh = (args) => run('gh', args);
+    const git = (...args) => run('git', args);
+    const issues = fetchIssues(o, gh);
+    // A session started from a parent Claude Code session would inherit its variables; and Git Bash would turn a
+    // prompt that starts with / into a path (tools/full-run.mjs does the same for both).
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$|AI_AGENT$)/.test(k)));
+    env.MSYS_NO_PATHCONV = '1';
+    const start = git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    const tree = git('status', '--porcelain').stdout;
+    if (!start || start === 'HEAD') throw new Error('run it on a branch in a git checkout: every issue starts from that branch');
+    const summary = runBatch({
       out: o.out,
       issues,
       project: o.project,
       maxCiHeal: o.maxCiHeal,
-      invoke: (prompt, resume) => spawnSync('claude', ['-p', prompt, '--model', o.model, '--permission-mode', 'bypassPermissions', '--output-format', 'json', ...(resume ? ['--resume', resume] : [])], { encoding: 'utf8', maxBuffer: 64 << 20 }),
+      maxCost: o.maxCost,
+      log: console.log,
+      // The session of the issue before may have left its own branch checked out: the next starts where the batch did.
+      prepare: () => {
+        if (git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim() !== start && git('switch', start).status !== 0) return 'git switch ' + start + ' failed, so the issue would be built on the one before it';
+        return git('status', '--porcelain').stdout === tree ? null : 'the working tree is not as it was when the batch started (git status --short), so the issue would be built on what is left there';
+      },
+      invoke: (prompt, resume) => run('claude', claudeArgs(prompt, { model: o.model, maxCost: o.maxCost, resume }), { env, timeout: 60 * 60_000 }),
+      checkCi: () => prChecks(gh),
     });
+    console.log('factory: ' + summary.count + ' of ' + issues.length + ' issues run' + (summary.stopped ? ', stopped at ' + summary.stopped : '') + '; ' + path.join(o.out, 'factory.json'));
+    if (summary.stopped || summary.results.some((r) => r.error || r.status !== 0 || r.overCost || r.ciStatus === 'red')) process.exit(1);
   } catch (e) {
-    console.error(`factory: ${e.message}`);
+    console.error('factory: ' + e.message);
     process.exit(2);
   }
 }

@@ -767,6 +767,97 @@ test('#488: tools/factory.mjs triages issues into patch, build, lite or full tra
   assert.ok(fs.existsSync(path.join(out, 'factory.json')));
 });
 
+// #488, the command line: the first version parsed --max-cost and --login and used neither, asked gh for the open
+// issues and kept those it was given (so an issue past the first 30, or a closed one, was dropped without a word),
+// never looked at a pull request's checks, and read no checks, or checks still running, as green.
+test('#488 factory: the command line bounds an issue\'s cost, finds every issue it was given, and reads a pull request\'s checks', async () => {
+  const f = await import('../tools/factory.mjs');
+  // 1. Arguments: a value that is missing or no number is refused, and so is a batch nobody named.
+  assert.throws(() => f.parseFactoryArgs(['--out', 'x', '--issues', '1', '--max-cost', 'lots']), /--max-cost takes a number/);
+  assert.throws(() => f.parseFactoryArgs(['--out', 'x', '--issues', '460,abc']), /--issues takes issue numbers/);
+  assert.throws(() => f.parseFactoryArgs(['--out', 'x', '--issues', '1', '--max-ci-heal', '-1']), /--max-ci-heal takes a whole number/);
+  assert.throws(() => f.parseFactoryArgs(['--out', 'x']), /--issues or --label/);
+  assert.throws(() => f.parseFactoryArgs(['--issues', '1', '--out']), /--out takes a value/);
+  assert.throws(() => f.parseFactoryArgs(['--out', 'x', '--label', '--login']), /--label takes a value/);
+  const o = f.parseFactoryArgs(['--out', 'x', '--issues', '460, 461', '--max-cost', '2.5', '--max-ci-heal', '0', '--login']);
+  assert.deepEqual([o.issues, o.maxCost, o.maxCiHeal, o.login], [[460, 461], 2.5, 0, true]);
+
+  // 2. Each issue given is asked for by number; one gh cannot read stops the batch before anything runs.
+  const asked = [];
+  const gh = (args) => {
+    asked.push(args.join(' '));
+    if (args[0] === 'issue' && args[1] === 'view') {
+      return args[2] === '999' ? { status: 1, stdout: '', stderr: 'GraphQL: Could not resolve to an issue' }
+        : { status: 0, stdout: JSON.stringify({ number: Number(args[2]), title: 'T' + args[2], body: 'B' }), stderr: '' };
+    }
+    if (args[0] === 'issue' && args[1] === 'list') return { status: 0, stdout: JSON.stringify([{ number: 7, title: 'L', body: '' }]), stderr: '' };
+    return { status: 1, stdout: '', stderr: 'unexpected' };
+  };
+  assert.deepEqual(f.fetchIssues({ issues: [460, 461] }, gh).map((i) => i.number), [460, 461]);
+  assert.deepEqual(asked, ['issue view 460 --json number,title,body', 'issue view 461 --json number,title,body']);
+  assert.throws(() => f.fetchIssues({ issues: [460, 999] }, gh), /issue #999 could not be read: GraphQL: Could not resolve/);
+  asked.length = 0;
+  assert.deepEqual(f.fetchIssues({ label: 'P2' }, gh).map((i) => i.number), [7]);
+  assert.match(asked[0], /^issue list --label P2 --state open --limit \d+ --json number,title,body$/);
+
+  // 3. The ceiling reaches claude, and a resumed turn names its session.
+  const first = f.claudeArgs('/speckit-patch x', { model: 'sonnet', maxCost: 2.5 });
+  assert.equal(first[first.indexOf('--max-budget-usd') + 1], '2.5');
+  assert.ok(!first.includes('--resume'));
+  const next = f.claudeArgs('fix', { model: 'sonnet', maxCost: 2.5, resume: 's1' });
+  assert.equal(next[next.indexOf('--resume') + 1], 's1');
+
+  // 4. Checks still running are not green, and neither is a cancelled one (gh's bucket, as gh pr checks --json gives it).
+  assert.equal(f.ciHealPrompt([{ name: 'test', state: 'IN_PROGRESS', bucket: 'pending' }], '').status, 'pending');
+  assert.equal(f.ciHealPrompt([{ name: 'test', state: 'SUCCESS', bucket: 'pass' }, { name: 'docs', state: 'SKIPPED', bucket: 'skipping' }], '').status, 'green');
+  assert.equal(f.ciHealPrompt([{ name: 'test', state: 'CANCELLED', bucket: 'cancel' }], 'log').status, 'heal');
+  assert.equal(f.ciHealPrompt([{ name: 'a', bucket: 'fail', state: 'FAILURE' }, { name: 'b', bucket: 'pending', state: 'QUEUED' }], 'log').status, 'heal');
+
+  // 5. A pull request's checks through gh: waited for, read with their failed logs once per run, or null without any.
+  const link = (run, job) => 'https://github.com/o/r/actions/runs/' + run + '/job/' + job;
+  const calls = [];
+  const ghChecks = (rows) => (args) => {
+    calls.push(args.join(' '));
+    if (args.join(' ').startsWith('pr checks --watch')) return { status: rows.some((r) => r.bucket === 'fail') ? 1 : 0, stdout: '', stderr: '' };
+    if (args.join(' ').startsWith('pr checks --json')) return { status: rows.some((r) => r.bucket === 'fail') ? 1 : 0, stdout: JSON.stringify(rows), stderr: '' };
+    if (args[0] === 'run' && args[1] === 'view') return { status: 0, stdout: 'log of run ' + args[2], stderr: '' };
+    return { status: 1, stdout: '', stderr: 'unexpected' };
+  };
+  const red = f.prChecks(ghChecks([{ name: 'test (windows-latest)', state: 'FAILURE', bucket: 'fail', link: link(11, 1) },
+    { name: 'test (ubuntu-latest)', state: 'FAILURE', bucket: 'fail', link: link(11, 2) }, { name: 'CodeQL', state: 'SUCCESS', bucket: 'pass', link: 'https://github.com/o/r/runs/5' }]));
+  assert.equal(red.checks.length, 3);
+  assert.equal(red.logs, 'log of run 11', 'two failed jobs of one run: its failed log is read once');
+  assert.ok(calls[0].startsWith('pr checks --watch'), 'the checks are waited for before they are read');
+  assert.equal(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' })), null);
+
+  // 6. The batch: over the ceiling no heal round starts; no checks is not green; a turn that failed is no result to check.
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
+  const issue = (n) => ({ number: n, title: 'Fix typo in README.md', body: '' });
+  const turn = (cost) => ({ status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: cost, num_turns: 3, result: 'DONE' }), stderr: '' });
+  const failing = () => ({ checks: [{ name: 'lint', state: 'FAILURE', bucket: 'fail' }], logs: 'x' });
+  let turns = 0;
+  const over = f.runBatch({ out, issues: [issue(1)], maxCost: 1, invoke: () => { turns++; return turn(1.2); }, checkCi: failing });
+  assert.equal(turns, 1, 'no heal round once the issue has cost more than --max-cost');
+  assert.deepEqual([over.results[0].ciStatus, over.results[0].overCost, over.results[0].ciHealRounds], ['red', true, 0]);
+  const under = f.runBatch({ out, issues: [issue(1)], maxCost: 1, maxCiHeal: 1, invoke: () => turn(0.2), checkCi: failing });
+  assert.deepEqual([under.results[0].ciStatus, under.results[0].overCost, under.results[0].ciHealRounds], ['red', false, 1]);
+  assert.equal(f.runBatch({ out, issues: [issue(1)], invoke: () => turn(0.1), checkCi: () => null }).results[0].ciStatus, 'no-checks');
+  assert.equal(f.runBatch({ out, issues: [issue(1)], invoke: () => turn(0.1), checkCi: () => ({ checks: [{ name: 't', bucket: 'pending' }], logs: '' }) }).results[0].ciStatus, 'pending');
+  let checked = 0;
+  const apiError = f.runBatch({ out, issues: [issue(1)], invoke: () => ({ status: 0, stdout: JSON.stringify({ session_id: 's', is_error: true, result: 'API Error: 529' }), stderr: '' }), checkCi: () => { checked++; return failing(); } });
+  assert.match(apiError.results[0].error, /infrastructure/);
+  assert.equal(checked, 0, 'a turn that ended in an API error opened nothing to check');
+  assert.throws(() => f.runBatch({ out, issues: [issue(1)], invoke: () => ({ status: null, stdout: null, stderr: null, error: Object.assign(new Error('spawnSync claude ENOENT'), { code: 'ENOENT' }) }) }), /claude did not start/);
+
+  // 7. An issue starts where the batch started: when that cannot be had, the batch stops and says at which issue.
+  const ran = [];
+  const stopped = f.runBatch({ out, issues: [issue(1), issue(2), issue(3)], invoke: (p) => { ran.push(p); return turn(0.1); },
+    prepare: (i) => (i.number === 2 ? 'the working tree changed' : null) });
+  assert.equal(ran.length, 1);
+  assert.match(stopped.stopped, /issue #2: the working tree changed/);
+  assert.deepEqual(stopped.results.map((r) => r.number), [1]);
+});
+
 // #480: --team build and --team lite against the full team; a preset runs fewer roles, so the run is
 // judged on the steps of the roles it has.
 test('#480 full run: --team takes a preset or a role list, types it, and runs only a whole pipeline in agents mode', () => {
