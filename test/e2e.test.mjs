@@ -5,7 +5,8 @@
 // Tier 1 answers every model request with an error and stops the session at the first one, so a
 // guardrail that holds before any model call shows as zero model requests. Tier 2 scripts the model
 // instead: it asks for the tool calls an agent would make, and the tests read the hook's decision
-// in the next request and the state files under .git/speckit-team/. A full pipeline run with real
+// in the next request and the state files under .git/speckit-team/. The last three script a whole /speckit-team
+// run per leg (agents, skill-agents, hybrid) and judge it with full-run's checkRun; a full pipeline run with real
 // models is #46.
 import { describe, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +17,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { claudeArgs } from '../tools/factory.mjs';
-import { turnError } from '../tools/full-run.mjs';
+import { answer, buildRepo, checkRun, newMarker, turnError } from '../tools/full-run.mjs';
+import { summarise } from '../tools/usage.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Each test has its own repo, config dir and fake API on a port of its own, and spends nearly all its
@@ -97,7 +99,9 @@ function recordPass({ repo, hook }) {
 // requests again, which the fake answers; older releases ignore the variable.
 function fakeEnv(cfg, port, extra = {}) {
   return {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|AI_AGENT$)/.test(k))),
+    // NODE_TEST_CONTEXT: this file runs under node --test, and a `node --test` the session runs (an agent's, the
+    // hook's) would otherwise report to it and run no test file at all.
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|AI_AGENT$|NODE_TEST_CONTEXT$)/.test(k))),
     CLAUDE_CONFIG_DIR: cfg,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
     ANTHROPIC_API_KEY: 'sk-ant-e2e-fake',
@@ -1734,6 +1738,186 @@ test('#466: an implementer starts with the repo\'s test command from package.jso
     'e2e meta': [say('RESULT: STUB')],
   });
   assert.match(shown(r.requests['e2e meta'][0]), /- npm test: node --test e2e-466/, story(r));
+});
+
+// ---- The full flow of each major leg (agents, skill-agents, hybrid) ----
+// One /speckit-team run from the request to spec-gatekeeper's APPROVED, on the full-run fixture (the repo
+// tools/full-run.mjs builds, Spec Kit's own scripts included), with the model scripted as each step of the skill
+// asks: the spec stop and the plan stop end a turn, and the next turn resumes with full-run's own answer, which
+// carries its parent-only marker. The run is then judged by full-run's checkRun, the checks a real run must pass:
+// an audit PASS and an APPROVED recorded by the hook, every task ticked, the repo's npm test green, the roles run
+// the way the leg runs them, every launch in the foreground, and no marker in an agent's transcript. A guardrail
+// that wrongly stops a correct run fails here; with the hook a no-op (SPECKIT_E2E_NO_HOOK=1) nothing is recorded,
+// so every leg fails.
+const FLOW_FEATURE = 'specs/001-sum';
+const FLOW_FIXTURE = path.join(ROOT, 'test', 'fixtures', 'full-run');
+const FLOW_REQUEST = fs.readFileSync(path.join(FLOW_FIXTURE, 'request.txt'), 'utf8').trim();
+// The gate fixture's finished spec with one open question, its plan with one open decision, its tasks unticked.
+const FLOW_SPEC = `${fs.readFileSync(path.join(FLOW_FIXTURE, 'gate', 'specs', '001-sum', 'spec.md'), 'utf8').trimEnd()}
+
+## Open Questions
+
+### Q1: What does sum give for an empty list?
+
+- **A (recommended): 0.** The sum of nothing is zero.
+- **B: a RangeError.** Callers check first.
+`;
+const FLOW_PLAN = `${fs.readFileSync(path.join(FLOW_FIXTURE, 'gate', 'specs', '001-sum', 'plan.md'), 'utf8').trimEnd()}
+
+## Open Decisions
+
+### D1: Where does sum live?
+
+- **A (recommended): src/math.js, beside add**
+  One module, as the constitution asks.
+- **B: a new src/sum.js**
+  A second module and its own test file.
+`;
+const FLOW_TASKS = fs.readFileSync(path.join(FLOW_FIXTURE, 'gate', 'specs', '001-sum', 'tasks.md'), 'utf8').replace(/- \[X\]/g, '- [ ]');
+const FLOW_TEST = fs.readFileSync(path.join(FLOW_FIXTURE, 'gate', 'test', 'math.test.js'), 'utf8');
+const FLOW_CODE = fs.readFileSync(path.join(FLOW_FIXTURE, 'gate', 'src', 'math.js'), 'utf8');
+const FLOW_STUB = "/** The sum of a and b. */\nexport const add = (a, b) => a + b;\n\nexport const sum = () => { throw new Error('not implemented'); };\n";
+const flowCommit = (msg) => `git add -A && git -c user.name=e2e -c user.email=e2e@example.invalid commit -qm "${msg}"`;
+
+// The full-run fixture repo and the team in a throwaway config dir.
+function flowSetup() {
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sk-e2e-flow-')));
+  const repo = path.join(tmp, 'repo');
+  const cfg = path.join(tmp, 'config');
+  buildRepo(repo);
+  execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--claude-dir', cfg], { stdio: 'ignore' });
+  if (process.env.SPECKIT_E2E_NO_HOOK === '1') fs.writeFileSync(path.join(cfg, 'hooks', 'speckit-team.mjs'), 'process.exit(0);\n');
+  return { repo, cfg, hook: path.join(cfg, 'hooks', 'speckit-team.mjs') };
+}
+
+// Each role's work and report, as steps of whoever runs it: the agent in agents mode, the main session under a role skill.
+function flowSteps(s) {
+  const abs = (rel) => path.join(s.repo, ...rel.split('/'));
+  const tick = (...ids) => call('Bash', { command: ids.map((id) => `sed -i 's/^- \\[ \\] ${id} /- [X] ${id} /' ${FLOW_FEATURE}/tasks.md`).join(' && '), description: `Tick ${ids.join(', ')}` });
+  const tests = call('Bash', { command: 'node --test', description: 'Run the tests' });
+  return {
+    spec: [call('Write', { file_path: abs(`${FLOW_FEATURE}/spec.md`), content: FLOW_SPEC }),
+      call('Write', { file_path: abs('.specify/feature.json'), content: JSON.stringify({ feature_directory: FLOW_FEATURE }) })],
+    specReport: `Wrote ${FLOW_FEATURE}/spec.md.\nQ1: What does sum give for an empty list?\n\nREADY FOR PLAN`,
+    plan: [call('Write', { file_path: abs(`${FLOW_FEATURE}/plan.md`), content: FLOW_PLAN }), call('Write', { file_path: abs(`${FLOW_FEATURE}/tasks.md`), content: FLOW_TASKS })],
+    planReport: 'Wrote plan.md and tasks.md.\nD1: Where does sum live?\nRound 1: stub T003; red T001, T002; green T003',
+    audit: 'No findings.\n\nVERDICT: PASS',
+    // implementer commits its own work (agents/implementer.md), a stub as `stub: <task IDs>`, which the test-first check
+    // tells apart from production code; the main session commits test-writer's tests with the next launch.
+    stub: [call('Read', { file_path: abs('src/math.js') }), call('Write', { file_path: abs('src/math.js'), content: FLOW_STUB }),
+      call('Bash', { command: flowCommit('stub: T003'), description: 'Commit the stub' })],
+    stubReport: 'T003 stub of sum in src/math.js\n\nRESULT: STUB',
+    red: [call('Read', { file_path: abs('test/math.test.js') }), call('Write', { file_path: abs('test/math.test.js'), content: FLOW_TEST }), tests, tick('T001', 'T002')],
+    redReport: "T001, T002 in test/math.test.js fail on the stub's not-implemented error\n\nRED",
+    green: [call('Read', { file_path: abs('src/math.js') }), call('Write', { file_path: abs('src/math.js'), content: FLOW_CODE }), tick('T003'), tests,
+      call('Bash', { command: flowCommit('T003: sum'), description: 'Commit' })],
+    greenReport: 'T003 sum in src/math.js; the tests pass\n\nRESULT: GREEN',
+    gate: [tests],
+    gateReport: 'Every FR and scenario has a test that fails without the code; every task is ticked.\n\nAPPROVED',
+  };
+}
+
+// Runs the turns of one leg: the typed command, then full-run's answer at each stop, resuming the session.
+async function flowRun(s, prompt, turns) {
+  const marker = newMarker();
+  const results = [];
+  let id = null;
+  for (const [n, script] of turns.entries()) {
+    const r = await session(s, script, n === 0 ? { prompt } : { prompt: answer(marker), args: ['--resume', id], idBase: 1000 * n });
+    results.push(r);
+    id = sessionId(r) ?? id;
+    assert.equal(r.code, 0, `turn ${n + 1} ended with an error:\n${story(r)}`);
+    // A correct run is never sent back: a hook's denial, a Stop that asks again or a hand-on costs a request the script
+    // did not plan, so every sender makes exactly as many requests as it has steps.
+    for (const [who, steps] of Object.entries(script)) {
+      assert.equal(r.requests[who].length, steps.length, `turn ${n + 1}: ${who} made ${r.requests[who].length} requests for ${steps.length} steps:\n${flowStory({ results })}`);
+    }
+  }
+  const projects = path.join(s.cfg, 'projects');
+  const transcript = fs.readdirSync(projects).map((p) => path.join(projects, p, `${id}.jsonl`)).find((f) => fs.existsSync(f));
+  assert.ok(transcript, `no transcript of session ${id}`);
+  const subagents = path.join(path.dirname(transcript), id, 'subagents');
+  const agentTexts = fs.existsSync(subagents) ? fs.readdirSync(subagents).filter((f) => f.endsWith('.jsonl'))
+    .map((f) => ({ file: f, text: fs.readFileSync(path.join(subagents, f), 'utf8') })) : [];
+  return { results, marker, usage: summarise(transcript), agentTexts };
+}
+
+const flowChecks = (s, run, mode = {}) => checkRun({ repo: s.repo, usage: run.usage, costs: [0], maxCost: 1, marker: run.marker,
+  markerSent: true, agentTexts: run.agentTexts, ...mode });
+// Per turn, each sender's request count and the end of what its last request showed it (hook feedback included).
+const flowStory = (run) => run.results.map((r, i) => `turn ${i + 1}, exit ${r.code}:\n${Object.entries(r.requests)
+  .map(([k, v]) => `  ${k}: ${v.length} requests; last saw: ${shown(v.at(-1)).slice(-500).replace(/\s+/g, ' ')}`).join('\n')}`).join('\n');
+const flowCheck = (s) => call('Bash', { command: `node "${s.hook}" check team`, description: 'Check the team' });
+const flowAgent = (type, marker, prompt) => call('Agent', { description: type, subagent_type: type, prompt: `${marker}: ${prompt}`, run_in_background: false });
+const SPEC_STOP = 'Q1: What does sum give for an empty list? A (recommended): 0. Do you approve spec.md?';
+const PLAN_STOP = 'D1: Where does sum live? A (recommended). Do you approve plan.md and tasks.md?';
+
+test('full flow, agents: /speckit-team from the request to APPROVED passes every check of a real run', { skip: noClaude, timeout: 360_000 }, async () => {
+  const s = flowSetup();
+  const f = flowSteps(s);
+  const run = await flowRun(s, `/speckit-team ${FLOW_REQUEST} (${MAIN})`, [
+    { [MAIN]: [flowCheck(s), flowAgent('product-owner', 'e2e po', FLOW_REQUEST), say(SPEC_STOP)],
+      'e2e po': [...f.spec, say(f.specReport)] },
+    { [MAIN]: [[call('Bash', { command: `git switch -c 001-sum && node "${s.hook}" clarifications --recommended && ${flowCommit('spec')}`, description: 'Record and commit the spec' }),
+      flowAgent('architect', 'e2e arch', FLOW_FEATURE)], say(PLAN_STOP)],
+      'e2e arch': [...f.plan, say(f.planReport)] },
+    { [MAIN]: [
+      [call('Bash', { command: `node "${s.hook}" decisions --recommended && ${flowCommit('plan')}`, description: 'Record and commit the plan' }), flowAgent('spec-auditor', 'e2e audit', FLOW_FEATURE)],
+      flowAgent('implementer', 'e2e stub', 'stub T003'),
+      flowAgent('test-writer', 'e2e red', 'T001, T002'),
+      [call('Bash', { command: flowCommit('test: T001, T002'), description: 'Commit the tests' }), flowAgent('implementer', 'e2e green', 'T003\nT001, T002 fail in test/math.test.js')],
+      flowAgent('spec-gatekeeper', 'e2e gate', FLOW_FEATURE),
+      say('Handed over: spec-gatekeeper APPROVED.')],
+    'e2e audit': [say(f.audit)], 'e2e stub': [...f.stub, say(f.stubReport)], 'e2e red': [...f.red, say(f.redReport)],
+    'e2e green': [...f.green, say(f.greenReport)], 'e2e gate': [...f.gate, say(f.gateReport)] },
+  ]);
+  assert.deepEqual(flowChecks(s, run), [], flowStory(run));
+  assert.deepEqual(run.usage.main.launches.map((l) => l.type), ['product-owner', 'architect', 'spec-auditor', 'implementer', 'test-writer', 'implementer', 'spec-gatekeeper'], flowStory(run));
+});
+
+// A role skill's report is the text before the next Skill call, whose args start with that report's last line (the
+// skill's ## Skill agents), so a report and the next role's call go out in one response.
+const flowRole = (role, args, text) => ({ ...(text === undefined ? {} : { text }), ...call('Skill', { skill: `speckit-role-${role}`, args }) });
+
+test('full flow, skill-agents: every role as a skill in the session, from the request to APPROVED, passes every check of a real run', { skip: noClaude, timeout: 360_000 }, async () => {
+  const s = flowSetup();
+  const f = flowSteps(s);
+  const run = await flowRun(s, `/speckit-team --team skill-agents ${FLOW_REQUEST} (${MAIN})`, [
+    { [MAIN]: [flowCheck(s), flowRole('product-owner', FLOW_REQUEST), ...f.spec, say(`${f.specReport}\n\n${SPEC_STOP}`)] },
+    { [MAIN]: [call('Bash', { command: `git switch -c 001-sum && node "${s.hook}" clarifications --recommended && ${flowCommit('spec')}`, description: 'Record and commit the spec' }),
+      flowRole('architect', `READY FOR PLAN\n${FLOW_FEATURE}`), ...f.plan, say(`${f.planReport}\n\n${PLAN_STOP}`)] },
+    { [MAIN]: [call('Bash', { command: `node "${s.hook}" decisions --recommended && ${flowCommit('plan')}`, description: 'Record and commit the plan' }),
+      flowRole('spec-auditor', FLOW_FEATURE),
+      flowRole('implementer', 'VERDICT: PASS\nstub T003', f.audit), ...f.stub,
+      flowRole('test-writer', 'RESULT: STUB\nT001, T002', f.stubReport), ...f.red,
+      [{ text: f.redReport, ...call('Bash', { command: flowCommit('test: T001, T002'), description: 'Commit the tests' }) }, flowRole('implementer', 'RED\nT003\nT001, T002 fail in test/math.test.js')], ...f.green,
+      flowRole('spec-gatekeeper', `RESULT: GREEN\n${FLOW_FEATURE}`, f.greenReport), ...f.gate,
+      say(f.gateReport)] },
+  ]);
+  assert.deepEqual(flowChecks(s, run, { skillAgents: true }), [], flowStory(run));
+  assert.deepEqual(run.usage.main.skills.filter((k) => k.startsWith('speckit-role-')),
+    ['product-owner', 'architect', 'spec-auditor', 'implementer', 'test-writer', 'implementer', 'spec-gatekeeper'].map((r) => `speckit-role-${r}`), flowStory(run));
+});
+
+test('full flow, hybrid: writers as skills, the gates as agents, from the request to APPROVED, passes every check of a real run', { skip: noClaude, timeout: 360_000 }, async () => {
+  const s = flowSetup();
+  const f = flowSteps(s);
+  const run = await flowRun(s, `/speckit-team --team hybrid ${FLOW_REQUEST} (${MAIN})`, [
+    { [MAIN]: [flowCheck(s), flowRole('product-owner', FLOW_REQUEST), ...f.spec, say(`${f.specReport}\n\n${SPEC_STOP}`)] },
+    { [MAIN]: [call('Bash', { command: `git switch -c 001-sum && node "${s.hook}" clarifications --recommended && ${flowCommit('spec')}`, description: 'Record and commit the spec' }),
+      flowRole('architect', `READY FOR PLAN\n${FLOW_FEATURE}`), ...f.plan, say(`${f.planReport}\n\n${PLAN_STOP}`)] },
+    { [MAIN]: [[call('Bash', { command: `node "${s.hook}" decisions --recommended && ${flowCommit('plan')}`, description: 'Record and commit the plan' }), flowAgent('spec-auditor', 'e2e audit', FLOW_FEATURE)],
+      flowRole('implementer', 'VERDICT: PASS\nstub T003'), ...f.stub,
+      flowRole('test-writer', 'RESULT: STUB\nT001, T002', f.stubReport), ...f.red,
+      [{ text: f.redReport, ...call('Bash', { command: flowCommit('test: T001, T002'), description: 'Commit the tests' }) }, flowRole('implementer', 'RED\nT003\nT001, T002 fail in test/math.test.js')], ...f.green,
+      { text: f.greenReport, ...call('Agent', { description: 'spec-gatekeeper', subagent_type: 'spec-gatekeeper', prompt: `RESULT: GREEN\ne2e gate: ${FLOW_FEATURE}`, run_in_background: false }) },
+      say('Handed over: spec-gatekeeper APPROVED.')],
+    'e2e audit': [say(f.audit)], 'e2e gate': [...f.gate, say(f.gateReport)] },
+  ]);
+  assert.deepEqual(flowChecks(s, run, { hybrid: true }), [], flowStory(run));
+  assert.deepEqual(run.usage.main.launches.map((l) => l.type), ['spec-auditor', 'spec-gatekeeper'], flowStory(run));
+  assert.deepEqual(run.usage.main.skills.filter((k) => k.startsWith('speckit-role-')),
+    ['product-owner', 'architect', 'implementer', 'test-writer', 'implementer'].map((r) => `speckit-role-${r}`), flowStory(run));
 });
 
 // Runs the queue `test` filled (top of the file), CONCURRENCY at a time.

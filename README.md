@@ -1903,7 +1903,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 946 tests:
+`npm test` runs 949 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1918,7 +1918,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 12 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566) |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 80 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one ([End-to-end tests](#end-to-end-tests)) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 83 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
@@ -2034,7 +2034,7 @@ need no login and cost nothing.
   "1 model requests".
 - **A scripted model.** The fake API answers as a model would: the main session asks for an `Agent`
   call, the agent for a `Write`, a `Bash` command or a report. The test then reads the hook's
-  decision in the agent's next request, and the state files under `.git/speckit-team/`. The 61
+  decision in the agent's next request, and the state files under `.git/speckit-team/`. The 64
   tests fire every hook entry the installer writes: each agent's scope rule (on a write tool and
   on Bash), both gates, every lane check (product-owner's and architect's `lane only` from the `start` entry's record
   among them, and the read-only agents' `lane none`, #412), `verdict`, `result` and `ends` on both report paths (`Stop`, and the
@@ -2084,8 +2084,18 @@ need no login and cost nothing.
   One types `--team hybrid`, calls the implementer role and launches spec-gatekeeper with
   `RESULT: GREEN` on the prompt's first line: the gate's first request holds the rest of the prompt
   and not that line ([#510](https://github.com/PIsberg/speckit-agents/issues/510)).
+  Three run the whole pipeline, one per leg: agents, `--team skill-agents` and `--team hybrid`. Each types
+  `/speckit-team` on the full-run fixture's request in the repo `tools/full-run.mjs` builds, Spec Kit's scripts
+  included, and scripts every step the skill asks for: `check team`, the spec stop and the plan stop as ended turns
+  resumed with full-run's own answer and its parent-only marker, `clarifications --recommended` and
+  `decisions --recommended` with the commits, the audit, a stub pass committed as `stub: T003`, red, green and
+  spec-gatekeeper. The run is then judged by full-run's `checkRun`, the checks a paid run must pass (an audit PASS
+  and an APPROVED recorded by the hook, every task ticked, the repo's `npm test` green, the roles run the way the
+  leg runs them, every launch in the foreground, no marker in an agent's transcript), and every sender must make
+  exactly its scripted number of requests, so a hook that sends a correct run back fails it. With the implementer's
+  tick of T003 left out, the agents leg fails on `e2e green made 7 requests for 6 steps`.
   They run with `--permission-mode bypassPermissions` unless a case says otherwise, so a hook that
-  does not fire lets the action through. With the installed hook replaced by one that only exits, all 61
+  does not fire lets the action through. With the installed hook replaced by one that only exits, all 64
   fail, as do the two blocking cases above (measured again 2026-10-17, Claude Code 2.1.302: 36
   failures, none of the 34 passed). Setting
   `SPECKIT_E2E_NO_HOOK=1` does that replacement: the installer's hook becomes `process.exit(0);`, and
