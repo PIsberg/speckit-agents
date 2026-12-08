@@ -542,6 +542,51 @@ test('#495 eval: parseArgs parses --jobs, --min-free-mb, --resume, and runSweep 
 });
 
 // 2026-12-05: 24 of 30 rows of a resumed sweep said seconds 0; a resumed run keeps the time it took.
+// #565: the limit ended tools/full-run.mjs alone. The claude session it was waiting for in spawnSync is not a child
+// of this process and went on to the end of its turn, spending, beside the next run. The stand-ins here are that pair.
+test('#565 eval: a run stopped at its limit takes the session it started with it, and its log says it was stopped', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-limit-'));
+  const beat = path.join(dir, 'beat');
+  const wait = (ms) => new Promise((res) => { setTimeout(res, ms); });
+  // The session writes on until something stops it (20 s at most, so a failing test leaves nothing behind for long).
+  fs.writeFileSync(path.join(dir, 'session.mjs'), "import fs from 'node:fs';\nsetInterval(() => fs.appendFileSync(process.argv[2], '.'), 50);\nsetTimeout(() => process.exit(0), 20000);\n");
+  fs.writeFileSync(path.join(dir, 'run.mjs'), "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, [process.argv[2], process.argv[3]], { stdio: 'ignore' });\n");
+  const t0 = Date.now();
+  const r = await evalTool.spawnCellAsync({}, {}, { limitMs: 4000, command: [process.execPath, [path.join(dir, 'run.mjs'), path.join(dir, 'session.mjs'), beat]] });
+  assert.ok(Date.now() - t0 >= 3900, 'not before the limit');
+  assert.ok(Date.now() - t0 < 15000, 'and at it, not when the session ends by itself');
+  assert.notEqual(r.status, 0);
+  assert.match(r.error?.message ?? '', /^stopped at its limit of 4 s, with every process it started$/);
+  assert.ok(fs.existsSync(beat) && fs.statSync(beat).size > 0, 'the session had started');
+  await wait(1000);
+  const size = fs.statSync(beat).size;
+  await wait(1000);
+  assert.equal(fs.statSync(beat).size, size, 'the session wrote nothing in the second after: it is gone');
+  // The stop is in the kept log, and the sweep's line for the run.
+  keepLog(dir, r);
+  assert.match(fs.readFileSync(path.join(dir, 'full-run.log'), 'utf8'), /^error: stopped at its limit of 4 s/m);
+  const said = [];
+  const o = { out: dir, arms: [{ label: 'a', dir }], cases: ['defect'], runs: 1 };
+  assert.deepEqual(await runSweep(o, { runCell: async () => r, log: (l) => said.push(l) }), [], 'a stopped run is not scored');
+  assert.match(said.join('\n'), /a defect #1: NOT SCORED .*stopped at its limit of 4 s/);
+  // A run that ends by itself reports its exit and no stop.
+  const own = await evalTool.spawnCellAsync({}, {}, { limitMs: 60000, command: [process.execPath, ['-e', 'process.exit(3)']] });
+  assert.deepEqual([own.status, own.error], [3, undefined]);
+  // A stop from outside (main passes SIGINT and SIGTERM on, since a run is its own process group on POSIX and the
+  // terminal's Ctrl-C no longer reaches it) ends every run going, with its session.
+  const beat2 = path.join(dir, 'beat2');
+  const going = evalTool.spawnCellAsync({}, {}, { limitMs: 60000, command: [process.execPath, [path.join(dir, 'run.mjs'), path.join(dir, 'session.mjs'), beat2]] });
+  for (let n = 0; n < 100 && !fs.existsSync(beat2); n++) await wait(100);
+  assert.ok(fs.existsSync(beat2), 'the second session started');
+  evalTool.stopRunning();
+  const ended = await going;
+  assert.notEqual(ended.status, 0);
+  await wait(1000);
+  const size2 = fs.statSync(beat2).size;
+  await wait(1000);
+  assert.equal(fs.statSync(beat2).size, size2, 'its session is gone too');
+});
+
 test('eval: a resumed run keeps the seconds its first sweep measured', async () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-secs-'));
   const o = { out, arms: [{ label: 'base', dir: ROOT }], cases: ['defect'], runs: 1, jobs: 1, minFreeMb: 0, resume: true };
