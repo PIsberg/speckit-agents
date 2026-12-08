@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES, LOAD_WORDS, armArg, parseArgs, fullRunArgs, contestRuling, gateWord, keepLog, patchTested, scoreRun, table, tally, versionCommand, runSweep } from '../tools/eval.mjs';
 import { args as fullRunArgv, auditRequest, auditWord, buildRepo, gateReport, gateRequest, firstPrompt } from '../tools/full-run.mjs';
+import * as evalTool from '../tools/eval.mjs'; // prepareArm is read from the namespace
 import * as fullRun from '../tools/full-run.mjs'; // loadRequest is read from the namespace: 012 T023 adds it
 import { drift } from '../hooks/speckit-drift.mjs';
 
@@ -142,6 +143,47 @@ test('eval: --arm takes label=path or label=ref:<gitref>, one equals sign, no em
   assert.deepEqual(armArg('baseline=ref:main'), { label: 'baseline', ref: 'main' });
   assert.deepEqual(armArg('treatment=.'), { label: 'treatment', dir: path.resolve('.') });
   for (const bad of ['x', '=y', 'x=', 'x=ref:']) assert.throws(() => armArg(bad), /--arm/);
+});
+
+// A ref: arm is a worktree under <out>/arms/<label>. One left by an earlier sweep with the same --out was used as it
+// stood: "baseline=ref:main" a week later measured the main of a week before, and the table called it baseline.
+test('eval: a ref arm is checked out at what the ref names now, and a resume never mixes two commits under one label', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-arm-'));
+  git(root, 'init', '-q', '-b', 'main');
+  commit(root, { 'a.txt': 'one\n' }, 'one');
+  const first = git(root, 'rev-parse', 'HEAD').stdout.trim();
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-out-'));
+  const said = [];
+  const opts = (more = {}) => ({ root, log: (l) => said.push(l), ...more });
+  const headOf = (dir) => git(dir, 'rev-parse', 'HEAD').stdout.trim();
+
+  const made = evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts());
+  assert.equal(made.dir, path.join(out, 'arms', 'baseline'));
+  assert.deepEqual([made.commit, headOf(made.dir)], [first, first]);
+  assert.equal(fs.readFileSync(path.join(made.dir, 'a.txt'), 'utf8').trim(), 'one');
+  assert.deepEqual(evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts()), made, 'the same commit: the worktree is used as it is');
+  assert.deepEqual(said, []);
+
+  commit(root, { 'a.txt': 'two\n' }, 'two');
+  const second = git(root, 'rev-parse', 'HEAD').stdout.trim();
+  assert.throws(() => evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts({ resume: true })),
+    new RegExp('--resume: arm baseline was run at ' + first.slice(0, 12) + ' and main is now ' + second.slice(0, 12)));
+  assert.equal(headOf(made.dir), first, 'a refused resume moves nothing');
+  const moved = evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts());
+  assert.deepEqual([moved.commit, headOf(moved.dir)], [second, second]);
+  assert.equal(fs.readFileSync(path.join(moved.dir, 'a.txt'), 'utf8').trim(), 'two');
+  assert.match(said.join('\n'), new RegExp('arm baseline: .* ' + first.slice(0, 12) + ' to ' + second.slice(0, 12)));
+
+  // The folder gone with git still listing the worktree (a cleaned temp folder): it is made again.
+  fs.rmSync(moved.dir, { recursive: true, force: true });
+  assert.equal(headOf(evalTool.prepareArm({ label: 'baseline', ref: 'main' }, out, opts()).dir), second);
+  // A folder there that is no worktree of its own is not taken for one: git would answer for the repo around it.
+  const inside = path.join(root, 'out');
+  fs.mkdirSync(path.join(inside, 'arms', 'x'), { recursive: true });
+  assert.throws(() => evalTool.prepareArm({ label: 'x', ref: 'main' }, inside, opts()), /is not a git worktree/);
+  assert.throws(() => evalTool.prepareArm({ label: 'y', ref: 'no-such-ref' }, out, opts()), /no-such-ref is not a commit/);
+  // A path arm is the checkout as it stands.
+  assert.deepEqual(evalTool.prepareArm({ label: 'here', dir: root }, out, opts()), { dir: root, commit: second });
 });
 
 // The seeded defect has to be one the repo's own tests cannot see, or the case tests nothing about the gatekeeper.

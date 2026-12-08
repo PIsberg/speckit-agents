@@ -7,7 +7,8 @@
 //                       [--runs 6] [--model sonnet] [--max-cost 6] [--login] [--skill-agents] [--claim] [--models tier]
 //
 // An arm is a label and the checkout whose agents, skills and hook get installed: a path, or ref:<gitref>
-// for a worktree of that ref under <out>/arms. Everything else is this checkout's, so only the team varies.
+// for a worktree of that ref under <out>/arms, at the commit the ref names when the sweep starts (prepareArm).
+// Everything else is this checkout's, so only the team varies.
 // The scoring below is pure code over a run's git history and run.json and is tested without a model.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -250,6 +251,41 @@ function spawnCellAsync(o, { dir, c, armDir }) {
   });
 }
 
+// An arm's checkout and the commit it is at. A path arm is the folder as it stands. A ref: arm is a detached worktree
+// of this repository under <out>/arms/<label>, at the commit the ref names now: one an earlier sweep left there at
+// another commit is moved to it, since otherwise `baseline=ref:main` would measure the main of that earlier day under
+// today's label. With --resume it is refused instead: the runs kept were of the older commit, and the new ones would
+// be of another team in the same cells. A worktree whose folder is gone (a cleaned temp folder) is made again.
+export function prepareArm(arm, out, { resume = false, root = ROOT, log = console.log } = {}) {
+  const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
+  if (!arm.ref) return { dir: arm.dir, commit: git(arm.dir, 'rev-parse', 'HEAD').stdout.trim() };
+  const dir = path.join(out, 'arms', arm.label);
+  const want = git(root, 'rev-parse', '--verify', '--quiet', `${arm.ref}^{commit}`).stdout.trim();
+  if (!want) throw new Error(`--arm ${arm.label}: ${arm.ref} is not a commit of ${root}`);
+  if (!fs.existsSync(dir)) {
+    git(root, 'worktree', 'prune');
+    const w = git(root, 'worktree', 'add', '--detach', dir, want);
+    if (w.status !== 0) throw new Error(`git worktree add ${arm.ref}: ${w.stderr}`);
+    return { dir, commit: want };
+  }
+  // git answers for the repository around a folder that is none itself, so the folder must be its own top level.
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+  const top = git(dir, 'rev-parse', '--show-toplevel');
+  if (top.status !== 0 || path.relative(real(top.stdout.trim()), real(dir)) !== '') {
+    throw new Error(`--arm ${arm.label}: ${dir} exists and is not a git worktree of its own; remove it or use another --out`);
+  }
+  const have = git(dir, 'rev-parse', 'HEAD').stdout.trim();
+  if (have === want) return { dir, commit: want };
+  if (resume) {
+    throw new Error(`--resume: arm ${arm.label} was run at ${have.slice(0, 12)} and ${arm.ref} is now ${want.slice(0, 12)}, so the runs kept and the new ones would be of two teams. `
+      + `Use a new --out, or name the arm ref:${have.slice(0, 12)} to finish the sweep as it started.`);
+  }
+  const c = git(dir, 'checkout', '--detach', '--quiet', want);
+  if (c.status !== 0) throw new Error(`--arm ${arm.label}: ${dir} could not be moved to ${arm.ref} (${c.stderr.trim()}); remove it or use another --out`);
+  log(`arm ${arm.label}: the worktree an earlier sweep left was moved from ${have.slice(0, 12)} to ${want.slice(0, 12)} (${arm.ref})`);
+  return { dir, commit: want };
+}
+
 // #495: bounded parallel execution (--jobs), memory circuit-breaker (--min-free-mb), and --resume.
 export async function runSweep(o, { runCell = (cell) => spawnCellAsync(o, cell), freemem = () => os.freemem(), log = console.log } = {}) {
   const queue = [];
@@ -304,16 +340,7 @@ async function main() {
   const o = parseArgs(process.argv.slice(2));
   fs.mkdirSync(o.out, { recursive: true });
   const version = spawnSync(...versionCommand()).stdout?.trim() || 'unknown';
-  for (const arm of o.arms) {
-    if (arm.ref) {
-      arm.dir = path.join(o.out, 'arms', arm.label);
-      if (!fs.existsSync(arm.dir)) {
-        const w = spawnSync('git', ['worktree', 'add', '--detach', arm.dir, arm.ref], { cwd: ROOT, encoding: 'utf8' });
-        if (w.status !== 0) throw new Error(`git worktree add ${arm.ref}: ${w.stderr}`);
-      }
-    }
-    arm.commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: arm.dir, encoding: 'utf8' }).stdout.trim();
-  }
+  for (const arm of o.arms) Object.assign(arm, prepareArm(arm, o.out, { resume: o.resume }));
   const rows = await runSweep(o);
   const summary = { when: new Date().toISOString(), claude: version, model: o.model, runs: o.runs, jobs: o.jobs, skillAgents: o.skillAgents, claim: o.claim, models: o.models,
     arms: o.arms.map(({ label, dir, commit }) => ({ label, dir, commit })), cases: o.cases, tally: tally(rows), rows };
