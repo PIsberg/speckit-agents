@@ -1788,8 +1788,8 @@ test('noagents: README "Choosing the team" and the guardrail table describe --te
   assert.match(row, /noagents/);
 });
 
-test('006 T016 FR-011: CLAUDE.md Rules name the Team: and Unbuilt: lines as held by test/install.test.mjs', () => {
-  const rules = mdSection(repoText('CLAUDE.md'), '## Rules');
+test('006 T016 FR-011: docs/INVARIANTS.md names the Team: and Unbuilt: lines as held by test/install.test.mjs', () => {
+  const rules = repoText('docs/INVARIANTS.md');
   for (const word of ['Team:', 'Unbuilt:']) {
     const para = rules.split(/\n(?=- )/).find((p) => p.includes(word));
     assert.ok(para, `a Rules bullet names ${word}`);
@@ -2219,9 +2219,9 @@ test('009 T022 FR-010: README "Requirements" Claude Code row names skill frontma
   assert.match(row, /user-invocable/);
 });
 
-test('009 T022 FR-010: CLAUDE.md "Rules" names the ROLE_LANES twin', () => {
-  const rules = mdSection(repoText('CLAUDE.md'), '## Rules');
-  assert.ok(rules, 'CLAUDE.md has a Rules section');
+test('009 T022 FR-010: docs/INVARIANTS.md names the ROLE_LANES twin', () => {
+  const rules = repoText('docs/INVARIANTS.md');
+  assert.ok(rules, 'docs/INVARIANTS.md exists');
   assert.match(rules, /ROLE_LANES/);
 });
 
@@ -2272,9 +2272,9 @@ test('009 T028 FR-008 FR-010 plan D10: README skill-agents section says the verd
   assert.match(sec, /verdict.{0,200}\bword\b.{0,200}\bargs\b|\bargs\b.{0,200}verdict.{0,100}\bword\b/i, 'verdict and word are read from args');
 });
 
-test('009 T028 FR-010 plan D10: CLAUDE.md "Rules" names the args report line as a skill half and a hook half', () => {
-  const rules = flat(mdSection(repoText('CLAUDE.md'), '## Rules'));
-  assert.ok(rules, 'CLAUDE.md has a Rules section');
+test('009 T028 FR-010 plan D10: docs/INVARIANTS.md names the args report line as a skill half and a hook half', () => {
+  const rules = flat(repoText('docs/INVARIANTS.md'));
+  assert.ok(rules, 'docs/INVARIANTS.md exists');
   assert.match(rules, /`args`.{0,200}(report|last) line|(report|last) line.{0,200}`args`/i, 'the args report line');
   assert.match(rules, /`args`.{0,300}(skill|Skill)[^.]{0,80}hook|(skill|Skill)[^.]{0,80}hook.{0,300}`args`/i, 'a skill half and a hook half');
 });

@@ -1903,7 +1903,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 949 tests:
+`npm test` runs 953 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1919,7 +1919,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 12 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566) |
 | [`test/e2e.test.mjs`](test/e2e.test.mjs) | 83 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
-| [`test/docs.test.mjs`](test/docs.test.mjs) | 1 | every relative link in `README.md`, `CLAUDE.md` and `docs/`: the file exists, and so does the heading an anchor names |
+| [`test/docs.test.mjs`](test/docs.test.mjs) | 5 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 24 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
 | [`test/live-board.test.mjs`](test/live-board.test.mjs) | 11 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566) |
@@ -2939,7 +2939,8 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | Path | What it holds |
 |---|---|
 | [`agents/`](agents/) | the nine subagent definitions; the installer replaces `{{HOOK}}` in them with the installed hook's absolute path |
-| [`hooks/speckit-team.mjs`](hooks/speckit-team.mjs) | every guardrail, in one script with the hook modes `scope`, `gate`, `verdict`, `result`, `ends`, `start`, `lane` and `patch`, and `project`, which the skills run from Bash |
+| [`hooks/speckit-team.mjs`](hooks/speckit-team.mjs) | every guardrail, in one script; its modes and where each runs: [docs/CAPABILITIES.md](docs/CAPABILITIES.md#hook-modes) |
+| [`hooks/speckit-drift.mjs`](hooks/speckit-drift.mjs) | the drift check and the test-first check, installed beside the hook and loaded at spec-gatekeeper's `APPROVED` (#228); `tools/drift.mjs` is its command line |
 | [`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs) | the host edge of feature 011: another assistant's hook payloads and answers translated to and from the form the hook decides on, and `GUARDRAILS`, what holds on which host ([docs/hosts.md](docs/hosts.md)). Read only when a hook command starts with `--host`; not installed for Claude Code, installed beside the hook by `--host codex` |
 | [`skills/`](skills/) | the `/speckit-team` pipeline skill, the `/speckit-patch` fast-track skill and the advisory `/speckit-triage` skill, each in `<name>/SKILL.md` |
 | [`install.mjs`](install.mjs) | the installer; [`setup.sh`](setup.sh) and [`setup.ps1`](setup.ps1) only check for Node 22 or newer and call it |
@@ -2957,13 +2958,15 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | [`docs/media/`](docs/media/) | this README's GIFs, screenshot and diagram, the vhs tapes, `record.mjs` and the demo feature |
 | [`docs/measurements.md`](docs/measurements.md), [`docs/live-results.md`](docs/live-results.md) | the record behind this README: what runs cost and what each finding changed; what was seen in a real session, by date |
 | [`docs/hosts.md`](docs/hosts.md) | which assistants the team installs for, the guardrail table by host, and what was measured about each host |
+| [`docs/architecture.md`](docs/architecture.md) | an index of `docs/architecture/`: the pipeline and its roles, the team modes, the host edge, the security review |
+| [`docs/HARNESS.md`](docs/HARNESS.md), [`docs/TESTING.md`](docs/TESTING.md), [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md), [`docs/GLOSSARY.md`](docs/GLOSSARY.md), [`docs/INVARIANTS.md`](docs/INVARIANTS.md) | working on this repository: the commands, how tests are written, what each part can do, the words, and the facts kept in two places; [`CLAUDE.md`](CLAUDE.md) indexes them |
 | [`docs/spec-kit-and-speckit-agents.html`](docs/spec-kit-and-speckit-agents.html) | the presentation on Spec Kit and this team, one self-contained HTML file ([Publications](#publications)) |
-| [`.specify/`](.specify/), [`specs/`](specs/) | this repo's own Spec Kit setup: its [constitution](.specify/memory/constitution.md) and features 001 to 009 |
+| [`.specify/`](.specify/), [`specs/`](specs/) | this repo's own Spec Kit setup: its [constitution](.specify/memory/constitution.md), and one folder per feature |
 | [`.claude/settings.json`](.claude/settings.json) | turns fork subagents off for sessions in this repo, so the team's agents run in the foreground ([Foreground launches](#foreground-launches)) |
 
 ### Making a change
 
-See [`CLAUDE.md`](CLAUDE.md). In short: edit `agents/`, `hooks/`, `skills/` or `install.mjs`, run
+See [`CLAUDE.md`](CLAUDE.md), the index of the docs on working here, [docs/HARNESS.md](docs/HARNESS.md) for the commands and [docs/TESTING.md](docs/TESTING.md) for the tests. In short: edit `agents/`, `hooks/`, `skills/` or `install.mjs`, run
 `npm test`, rerun the installer, and do the [live check](#live-check) if you touched how a hook is
 wired. After changing what the board draws or what its buttons do, run `node tools/live-board.mjs`
 (vhs, git and `claude` on your PATH; about 70 s, no model calls): it types the keys of feature 004's

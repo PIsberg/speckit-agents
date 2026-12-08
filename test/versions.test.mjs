@@ -89,15 +89,19 @@ test('versions: Dependabot bumps codeql-action as one group, and watches npm and
   assert.match(d, /groups:\n\s+codeql-action:\n\s+patterns:\n\s+- 'github\/codeql-action\*'/, 'codeql-action steps come as one pull request');
 });
 
-test('versions: the docs give the CI Claude Code version package.json holds, and no eslint or typescript version', () => {
+// The agent-facing docs name where a version is pinned, never the version: CLAUDE.md's copy of the CI Claude Code
+// version was a second place to move by hand.
+test('versions: the README gives the CI Claude Code version package.json holds; the agent docs give none, nor eslint\'s or typescript\'s', () => {
   const v = pkg.config.claudeCode;
   const readme = read('README.md');
-  const claudeMd = read('CLAUDE.md');
   assert.ok(readme.includes(`Claude_Code-${v}_in_CI`), `README badge says ${v}`);
-  assert.ok(claudeMd.includes(`Claude Code ${v}`), `CLAUDE.md says ${v}`);
-  for (const [name, text] of [['README.md', readme], ['CLAUDE.md', claudeMd]]) {
+  for (const name of ['CLAUDE.md', 'docs/HARNESS.md', 'docs/TESTING.md']) {
+    const text = read(name);
+    assert.doesNotMatch(text, /Claude Code \d+\.\d+\.\d+/, `${name} spells out a Claude Code version; name config.claudeCode`);
     assert.doesNotMatch(text, /eslint[ @]\d|typescript@\d/, `${name} spells out a version package.json holds`);
   }
+  assert.doesNotMatch(readme, /eslint[ @]\d|typescript@\d/, 'README.md spells out a version package.json holds');
+  assert.match(read('docs/HARNESS.md'), /config\.claudeCode/, 'HARNESS.md names where the CI version is pinned');
 });
 
 // #223: the Node floor was 18 in package.json, the README, the setup scripts, the installer and the
