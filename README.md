@@ -2091,9 +2091,11 @@ need no login and cost nothing.
   `decisions --recommended` with the commits, the audit, a stub pass committed as `stub: T003`, red, green and
   spec-gatekeeper. The run is then judged by full-run's `checkRun`, the checks a paid run must pass (an audit PASS
   and an APPROVED recorded by the hook, every task ticked, the repo's `npm test` green, the roles run the way the
-  leg runs them, every launch in the foreground, no marker in an agent's transcript), and every sender must make
-  exactly its scripted number of requests, so a hook that sends a correct run back fails it. With the implementer's
-  tick of T003 left out, the agents leg fails on `e2e green made 7 requests for 6 steps`.
+  leg runs them, every launch in the foreground, no marker in an agent's transcript). Every sender must also make
+  exactly its scripted number of requests (a Stop that sends it back costs one more) and get no tool call back as an
+  error (a hook's denial), so a hook that stops a correct run fails it. With the tasks left unticked, the agents leg
+  fails on `e2e green made 8 requests for 7 steps` and the other two on the denied gatekeeper call. Tasks are ticked
+  with Read and Edit, not `sed -i`, which BSD sed on macOS reads differently.
   They run with `--permission-mode bypassPermissions` unless a case says otherwise, so a hook that
   does not fire lets the action through. With the installed hook replaced by one that only exits, all 64
   fail, as do the two blocking cases above (measured again 2026-10-17, Claude Code 2.1.302: 36

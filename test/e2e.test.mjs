@@ -1793,8 +1793,13 @@ function flowSetup() {
 // Each role's work and report, as steps of whoever runs it: the agent in agents mode, the main session under a role skill.
 function flowSteps(s) {
   const abs = (rel) => path.join(s.repo, ...rel.split('/'));
-  const tick = (...ids) => call('Bash', { command: ids.map((id) => `sed -i 's/^- \\[ \\] ${id} /- [X] ${id} /' ${FLOW_FEATURE}/tasks.md`).join(' && '), description: `Tick ${ids.join(', ')}` });
+  // Read and Edit, not sed -i: BSD sed on macOS reads the script as -i's backup suffix and ticks nothing.
+  const tasksFile = abs(`${FLOW_FEATURE}/tasks.md`);
+  const tick = (...ids) => [call('Read', { file_path: tasksFile }), ...ids.map((id) => call('Edit', { file_path: tasksFile, old_string: `- [ ] ${id} `, new_string: `- [X] ${id} ` }))];
   const tests = call('Bash', { command: 'node --test', description: 'Run the tests' });
+  // Red tests exit 1, which Claude Code returns as an error result: the red run reports its exit code instead, so that
+  // only an unplanned error (a hook's denial, a failed command) counts against the run.
+  const redRun = call('Bash', { command: 'node --test test/math.test.js; echo "exit $?"', description: 'Run the new tests, red' });
   return {
     spec: [call('Write', { file_path: abs(`${FLOW_FEATURE}/spec.md`), content: FLOW_SPEC }),
       call('Write', { file_path: abs('.specify/feature.json'), content: JSON.stringify({ feature_directory: FLOW_FEATURE }) })],
@@ -1807,15 +1812,19 @@ function flowSteps(s) {
     stub: [call('Read', { file_path: abs('src/math.js') }), call('Write', { file_path: abs('src/math.js'), content: FLOW_STUB }),
       call('Bash', { command: flowCommit('stub: T003'), description: 'Commit the stub' })],
     stubReport: 'T003 stub of sum in src/math.js\n\nRESULT: STUB',
-    red: [call('Read', { file_path: abs('test/math.test.js') }), call('Write', { file_path: abs('test/math.test.js'), content: FLOW_TEST }), tests, tick('T001', 'T002')],
+    red: [call('Read', { file_path: abs('test/math.test.js') }), call('Write', { file_path: abs('test/math.test.js'), content: FLOW_TEST }), redRun, ...tick('T001', 'T002')],
     redReport: "T001, T002 in test/math.test.js fail on the stub's not-implemented error\n\nRED",
-    green: [call('Read', { file_path: abs('src/math.js') }), call('Write', { file_path: abs('src/math.js'), content: FLOW_CODE }), tick('T003'), tests,
+    green: [call('Read', { file_path: abs('src/math.js') }), call('Write', { file_path: abs('src/math.js'), content: FLOW_CODE }), ...tick('T003'), tests,
       call('Bash', { command: flowCommit('T003: sum'), description: 'Commit' })],
     greenReport: 'T003 sum in src/math.js; the tests pass\n\nRESULT: GREEN',
     gate: [tests],
     gateReport: 'Every FR and scenario has a test that fails without the code; every task is ticked.\n\nAPPROVED',
   };
 }
+
+// The error results in a request's history: a denied or failed tool call, as the model saw it.
+const toolErrors = (req) => (req?.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  .filter((p) => p?.type === 'tool_result' && p.is_error).map((p) => strings(p.content).join(' ').replace(/\s+/g, ' ').slice(0, 300));
 
 // Runs the turns of one leg: the typed command, then full-run's answer at each stop, resuming the session.
 async function flowRun(s, prompt, turns) {
@@ -1827,10 +1836,12 @@ async function flowRun(s, prompt, turns) {
     results.push(r);
     id = sessionId(r) ?? id;
     assert.equal(r.code, 0, `turn ${n + 1} ended with an error:\n${story(r)}`);
-    // A correct run is never sent back: a hook's denial, a Stop that asks again or a hand-on costs a request the script
-    // did not plan, so every sender makes exactly as many requests as it has steps.
+    // A correct run is never sent back. A Stop that asks again or a hand-on costs a request the script did not plan, so
+    // every sender makes exactly as many requests as it has steps; a denied tool call (a hook's, or a command that
+    // failed) comes back as an error result, so no sender's history may hold one.
     for (const [who, steps] of Object.entries(script)) {
       assert.equal(r.requests[who].length, steps.length, `turn ${n + 1}: ${who} made ${r.requests[who].length} requests for ${steps.length} steps:\n${flowStory({ results })}`);
+      assert.deepEqual(toolErrors(r.requests[who].at(-1)), [], `turn ${n + 1}: ${who} got a tool call back as an error:\n${flowStory({ results })}`);
     }
   }
   const projects = path.join(s.cfg, 'projects');
