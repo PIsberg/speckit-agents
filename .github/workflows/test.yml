@@ -98,9 +98,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # vhs is a release binary, which Dependabot cannot see: its version and checksums move together here.
     env:
-      VHS_VERSION: 0.11.0
-      VHS_SHA256_LINUX: 99cb634587eaae0473c1ea377db80c3a048c27f99fe0a7febb1a1e8cb7ee5009
-      VHS_SHA256_MACOS: eec91ee450ba50b6d4fce2800593b2ac5fdd88a73056367d2c3b870ee44de3f7
+      VHS_VERSION: 0.12.1
+      VHS_SHA256_LINUX: eb33787a5b1cebf91fe0b18bd231e2d71d36c1ff4babd99ddac1a6ab411efd10
+      VHS_SHA256_MACOS: b5b524ed60c949eb80dfb685a18eeb135eb863c97f7279689b4e153363cd27c5
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
