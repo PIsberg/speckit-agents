@@ -3721,7 +3721,24 @@ function readings(command) {
 // (a variable, a substitution, a cd into one, xargs or find feeding a writer); `tree` a git command that
 // changes the working tree or the history as a whole. Not a shell: what an interpreter writes (node -e,
 // python -c, a package script) is not seen, and the lane check at Stop is still the line for the lanes.
-const PREFIX_PROGRAMS = new Set(['sudo', 'doas', 'env', 'command', 'builtin', 'exec', 'nohup', 'nice', 'time', 'timeout', 'stdbuf']);
+// Programs that only run another, and what each takes before it: `short`, the letters whose value is the rest of
+// their word or the next word; `long`, the long options with a value, attached with = or the next word, by any prefix
+// getopt_long takes; `operands`, the words of its own that come before the command (timeout's duration, taskset's
+// mask or list, chrt's priority). Any other option is a flag.
+const PREFIX_PROGRAMS = {
+  sudo: { short: 'ugCDhpRrTtU', long: ['--user', '--group', '--close-from', '--chdir', '--host', '--prompt', '--chroot', '--role', '--type', '--command-timeout', '--other-user'] },
+  doas: { short: 'uC' },
+  env: { short: 'uC', long: ['--unset', '--chdir'] },
+  command: {}, builtin: {}, nohup: {}, setsid: {},
+  exec: { short: 'a' },
+  nice: { short: 'n', long: ['--adjustment'] },
+  time: { short: 'fo', long: ['--format', '--output'] },
+  timeout: { short: 'ks', long: ['--kill-after', '--signal'], operands: 1 },
+  stdbuf: { short: 'ioe', long: ['--input', '--output', '--error'] },
+  ionice: { short: 'cnpPu', long: ['--class', '--classdata', '--pid', '--pgid', '--uid'] },
+  taskset: { operands: 1 },
+  chrt: { short: 'TPD', long: ['--sched-runtime', '--sched-period', '--sched-deadline'], operands: 1 },
+};
 const EVERY_ARG = new Set(['rm', 'rmdir', 'unlink', 'touch', 'mkdir', 'truncate', 'shred', 'tee']);
 const TO_DEST = new Set(['cp', 'ln', 'install', 'mv']);
 const VALUE_OPTIONS = { touch: ['-d', '-t', '-r', '--date', '--time', '--reference'], mkdir: ['-m', '--mode'],
@@ -3796,16 +3813,31 @@ function destOperands(prog, a) {
 }
 // The words after sudo, env NAME=value, nohup and the other programs that only run the next one.
 function unprefixed(words) {
-  let k = 0;
-  while (k < words.length && PREFIX_PROGRAMS.has(program(words[k]))) {
-    const p = program(words[k++]);
-    while (k < words.length && (words[k].startsWith('-') || (p === 'env' && /^[A-Za-z_]\w*=/.test(words[k])))) {
-      const valued = (p === 'sudo' && /^-[ugCDhpRrTt]$/.test(words[k])) || (p === 'nice' && words[k] === '-n') || (p === 'env' && /^-[uSC]$/.test(words[k]));
-      k += valued ? 2 : 1;
+  let w = words; let k = 0;
+  for (;;) {
+    const p = k < w.length ? program(w[k]) : '';
+    if (!Object.hasOwn(PREFIX_PROGRAMS, p)) break;
+    const { short = '', long = [], operands = 0 } = PREFIX_PROGRAMS[p];
+    k++;
+    while (k < w.length) {
+      const x = w[k];
+      if (p === 'env' && /^[A-Za-z_]\w*=/.test(x)) { k++; continue; }
+      if (x === '--') { k++; while (p === 'env' && /^[A-Za-z_]\w*=/.test(w[k] ?? '')) k++; break; }
+      if (!x.startsWith('-')) break;
+      // env -S splits its string into more of its own words: assignments, then the command.
+      const split = p === 'env' && (x === '-S' ? w[k + 1] ?? '' : x.startsWith('-S') ? x.slice(2) : longIs(x, '--split-string', 3) ? (x.includes('=') ? x.slice(x.indexOf('=') + 1) : w[k + 1] ?? '') : null);
+      if (typeof split === 'string') {
+        const taken = x === '-S' || (x.startsWith('--') && !x.includes('=')) ? 2 : 1;
+        w = [...w.slice(0, k), ...split.trim().split(/\s+/).filter(Boolean), ...w.slice(k + taken)];
+        continue;
+      }
+      if (x.startsWith('--')) { k += !x.includes('=') && long.some((name) => longIs(x, name, 3)) ? 2 : 1; continue; }
+      const c = [...x].findIndex((ch, n) => n > 0 && short.includes(ch));
+      k += c === x.length - 1 ? 2 : 1;
     }
-    if (p === 'timeout' && k < words.length) k++;
+    k += operands;
   }
-  return words.slice(k);
+  return w.slice(k);
 }
 // sed -i and perl -i: the files they rewrite. The first operand is the script unless -e or -f gave one.
 function inPlaceFiles(prog, a) {

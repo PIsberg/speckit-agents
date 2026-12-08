@@ -1292,8 +1292,13 @@ file it writes as it would judge a `Write` of that file, before anything runs:
   `-fprintf` and `-fls` name ([#352](https://github.com/PIsberg/speckit-agents/issues/352));
 - the file `curl -o` (`--output`, `-sSLo f`), `wget -O` (and its `-o` and `-a` logs) and `sort -o` write
   ([#378](https://github.com/PIsberg/speckit-agents/issues/378));
-- after `cd`, `pushd` or `git -C`, paths from that folder; `sudo`, `env`, `nohup` and the like
-  before a program are skipped.
+- after `cd`, `pushd` or `git -C`, paths from that folder; a program that only runs another is skipped
+  with its own options and words, so the command after it is the one judged: `sudo`, `doas`, `env` (its
+  assignments, and the string of `-S`), `command`, `builtin`, `exec`, `nohup`, `setsid`, `nice`, `ionice`,
+  `time`, `timeout` (its duration), `stdbuf`, `taskset` (its mask or list) and `chrt` (its priority). An
+  option of theirs that takes a value takes it in any form the program accepts (`timeout -s KILL 5`,
+  `sudo --user me`, `env --unset=A`); until 2026-12-08 such a value was taken for the program, and the
+  write after it passed. The folder `env -C` or `sudo -D` changes to is not followed.
 
 A here-document's body is text, unless a shell on its line reads it, and a `#` comment is skipped.
 A file git ignores (a test log, a coverage report) passes, because the lane check leaves it out too;
@@ -1898,11 +1903,11 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 937 tests:
+`npm test` runs 938 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 330 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 331 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |

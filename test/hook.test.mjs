@@ -374,6 +374,40 @@ test('scope on Bash: sed, perl, cp, mv, install and ln options are read in every
   }
 });
 
+// A program that only runs another (README: "sudo, env, nohup and the like before a program are skipped") takes
+// options and words of its own before it. Read without them, the word after was taken for the program: the signal
+// of "timeout -s KILL 5 tee f", the user of "sudo --user me tee f". Then nothing was known to write, and f passed.
+test('scope on Bash: the options and operands of a program that runs another are skipped with it', () => {
+  const { dir, write: w } = repo();
+  w('test/a.test.js', 'test("a");\n');
+  const tw = ['scope', 'tests'];
+  const agent = { agent_type: 'test-writer' };
+  for (const prefix of [
+    'timeout 5', 'timeout -s KILL 5', 'timeout -sKILL 5', 'timeout -k 3 5', 'timeout --signal KILL 5', 'timeout --kill-after=3 --foreground 5',
+    'timeout --sig KILL -- 5', 'nice -n 5', 'nice --adjustment 5', 'nice --adj=5', 'nice -5',
+    'env A=1 -u B', 'env --unset B', 'env --unset=B A=1', 'env -i -- A=1', "env -S 'A=1'", 'env --split-string=A=1',
+    'sudo -u me', 'sudo -nu me', 'sudo --user me', 'sudo --user=me --group staff', 'sudo -U me -n', 'doas -u me', 'doas -n',
+    'exec -a name', 'exec -cl', 'command -p', 'stdbuf -oL', 'stdbuf -o L -e 0', 'stdbuf --output=L', 'time -p', 'command time -o /dev/null -f %e',
+    'setsid', 'setsid -w', 'ionice -c 3', 'ionice -c2 -n 7', 'ionice --class 3', 'taskset 0x3', 'taskset -c 0-3', 'chrt -f 10', 'chrt --rr 10',
+    'nohup nice -n 5 timeout -k 3 5 env A=1',
+  ]) {
+    const command = prefix + ' tee src/main/App.java';
+    const out = bash(dir, tw, command, agent);
+    assert.ok(denied(out), command);
+    assert.ok(whyDenied(out).includes(' src/main/App.java is production code'), command + ': ' + whyDenied(out));
+  }
+  // env -S splits its string into the command itself.
+  assert.ok(denied(bash(dir, tw, "env -S 'tee src/main/App.java'", agent)), 'env -S');
+  // The same forms before a write in the lane pass, and so do a read and the program's own words.
+  for (const command of [
+    'timeout -s KILL 5 tee test/a.test.js', 'sudo --user me tee test/a.test.js', 'env --unset B A=1 tee test/a.test.js', 'nice --adjustment 5 tee test/a.test.js',
+    'taskset -c 0-3 tee test/a.test.js', 'chrt -f 10 tee test/a.test.js', 'ionice -c 3 tee test/a.test.js', 'stdbuf -o L tee test/a.test.js',
+    'timeout -k 3 5 cat src/main/App.java', 'timeout 5', 'nice', 'env', 'sudo -u me', 'exec -a name',
+  ]) {
+    assert.equal(bash(dir, tw, command, agent), null, command);
+  }
+});
+
 // #541: on Codex for Windows a role's shell command runs in PowerShell (011 research.md R9), and Codex's payload does
 // not name the shell. The host edge marks it (`tool_shell`), and scope reads such a command with PowerShell's own
 // words: its write cmdlets and their aliases, parameters by name, prefix or position, its redirections, and the
