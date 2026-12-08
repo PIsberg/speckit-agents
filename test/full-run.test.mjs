@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TEAM_PRESETS, dropDuplicateGates, teamStops, answer, args, buildRepo, checkRun, firstPrompt, installArgs, newMarker, preflightProblem, runFailures, runTurns, shadowingSkills, tempOutProblem, trustFolder, turnError } from '../tools/full-run.mjs';
+import { TEAM_PRESETS, dropDuplicateGates, teamStops, answer, args, buildRepo, checkRun, firstPrompt, installArgs, newMarker, outProblem, preflightProblem, runFailures, runTurns, shadowingSkills, tempOutProblem, trustFolder, turnError } from '../tools/full-run.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -336,6 +336,46 @@ test('full run: without an API key it stops before writing anything and names --
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /ANTHROPIC_API_KEY is not set.*--login/);
   assert.ok(!fs.existsSync(out), 'nothing written');
+});
+
+// main() starts by removing --out, to build the scratch repo in a clean folder. Until 2026-12-08 it removed whatever
+// the path named: "--out ." typed in a checkout was the checkout, and a --draft kept in the folder went with it.
+test('full run: --out is removed only when it is new, empty, or holds nothing but what a run writes', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skfull-out-'));
+  assert.equal(outProblem(path.join(tmp, 'new')), null, 'no such folder yet');
+  const empty = path.join(tmp, 'empty');
+  fs.mkdirSync(empty);
+  assert.equal(outProblem(empty), null);
+  // Everything a run, or tools/eval.mjs around it, leaves in the folder.
+  const former = path.join(tmp, 'former');
+  fs.mkdirSync(path.join(former, 'repo', '.git'), { recursive: true });
+  fs.mkdirSync(path.join(former, 'cfg'));
+  for (const f of ['run.json', 'full-run.log', 'patch-draft.patch']) fs.writeFileSync(path.join(former, f), 'x');
+  assert.equal(outProblem(former), null, 'a former run is replaced');
+
+  const mine = path.join(tmp, 'mine');
+  fs.mkdirSync(path.join(mine, 'repo'), { recursive: true });
+  fs.writeFileSync(path.join(mine, 'notes.md'), 'keep');
+  assert.match(outProblem(mine), /^--out .*mine holds notes\.md, which no run wrote, and a run starts by removing the folder/);
+  for (const f of ['a.txt', 'b.txt', 'c.txt', 'd.txt']) fs.writeFileSync(path.join(mine, f), '');
+  assert.match(outProblem(mine), /holds a\.txt, b\.txt, c\.txt and 2 more, which no run wrote/, 'a long list is cut');
+  assert.match(outProblem(path.join(mine, 'notes.md')), /notes\.md is a file, not a folder/);
+  // A draft inside the folder would be removed before it is read.
+  const draft = path.join(former, 'patch-draft.patch');
+  assert.match(outProblem(former, { draft }), /^--draft .*patch-draft\.patch is inside --out .*former, which the run removes before it reads the draft/);
+  assert.equal(outProblem(empty, { draft }), null, 'a draft elsewhere is fine');
+
+  // The command line refuses before anything else, the key included, and removes nothing.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ANTHROPIC_API_KEY'));
+  const cli = (...a) => spawnSync(process.execPath, [path.join(ROOT, 'tools', 'full-run.mjs'), ...a], { env, encoding: 'utf8' });
+  const r = cli('--out', mine);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /full-run: --out .*mine holds a\.txt, b\.txt, c\.txt and 2 more, which no run wrote/);
+  const d = cli('--out', former, '--draft', draft);
+  assert.equal(d.status, 2, d.stdout + d.stderr);
+  assert.match(d.stderr, /full-run: --draft .* is inside --out/);
+  assert.equal(fs.readFileSync(path.join(mine, 'notes.md'), 'utf8'), 'keep');
+  assert.equal(fs.readFileSync(draft, 'utf8'), 'x');
 });
 
 // #114: the only run that can show a real main session building [P] slices side by side. The fixture's

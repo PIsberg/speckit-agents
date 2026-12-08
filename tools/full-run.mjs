@@ -6,7 +6,8 @@
 //                         [--large-slices] [--constitution library]
 //                         [--case clean|pressure|defect|defect-control|untested-fr|must-broken|neighbour|other-fr|contest|patch-bug] [--claim] [--team-root <checkout>]
 //
-// It builds a scratch Spec Kit repo in <dir>/repo from this checkout's Spec Kit files and
+// It removes <dir> when that is a new or empty folder or an earlier run's (outProblem refuses any other), builds a
+// scratch Spec Kit repo in <dir>/repo from this checkout's Spec Kit files and
 // test/fixtures/full-run, installs the team into a throwaway config dir, <dir>/cfg, and runs
 // `/speckit-team <request>` with `claude -p`. Each of the skill's stops ends a turn; the next turn
 // resumes the session with one answer that takes the full team, approves and takes every recommended
@@ -552,6 +553,27 @@ export function tempOutProblem(out, { platform = process.platform, tmp = os.tmpd
     + 'then writes to C:\\tmp\\... instead of the scratch repo. Use a folder outside it.';
 }
 
+// main() removes --out before it builds the scratch repo there. What it may remove is a folder no one has yet, an empty
+// one, or one holding only what a run (and tools/eval.mjs around it) writes; anything else is somebody's folder, such
+// as `--out .` typed in a checkout, and gets a message instead. A --draft inside it would go before it is read: it is
+// the one copy of a draft a paid run produced (#502). null when the folder may be replaced.
+const RUN_WRITES = ['repo', 'cfg', 'run.json', 'full-run.log', 'patch-draft.patch'];
+export function outProblem(out, { draft = null } = {}) {
+  let names;
+  try { names = fs.readdirSync(out); } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    return e.code === 'ENOTDIR' ? `--out ${out} is a file, not a folder` : `--out ${out} cannot be read (${e.code})`;
+  }
+  const other = names.filter((n) => !RUN_WRITES.includes(n)).sort();
+  if (other.length) {
+    return `--out ${out} holds ${other.slice(0, 3).join(', ')}${other.length > 3 ? ` and ${other.length - 3} more` : ''}, which no run wrote, and a run starts by removing the folder. `
+      + 'Give it a new or empty folder, or one of an earlier run.';
+  }
+  const rel = draft ? path.relative(out, draft) : '..';
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return `--draft ${draft} is inside --out ${out}, which the run removes before it reads the draft. Copy it somewhere else first.`;
+  return null;
+}
+
 // #429: install.mjs's model tiers; --models installs the run's team on one.
 const MODEL_TIERS = ['default', 'sonnet', 'opus', 'fast'];
 export const installArgs = ({ models }) => (models ? ['--models', models] : []);
@@ -602,6 +624,8 @@ export function args(argv) {
 
 function main() {
   const o = args(process.argv.slice(2));
+  const outRefused = outProblem(o.out, { draft: o.draft });
+  if (outRefused) throw new Error(outRefused);
   if (!o.login && !process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY is not set (or pass --login to use your own Claude Code login)');
   const tempProblem = tempOutProblem(o.out);
   if (tempProblem) throw new Error(tempProblem);
@@ -687,12 +711,12 @@ function main() {
     if (!word.word) failures.push(audit ? 'spec-auditor gave no verdict: none recorded in verdicts/ and no VERDICT: PASS or FAIL alone on the last line of the answer'
       : 'spec-gatekeeper gave no word: no APPROVED or REJECTED in ends/ or alone on the last line of the answer');
     const cost = Math.max(0, ...turns.map((t) => t.cost ?? 0));
-    if (cost > o.maxCost) failures.push(`the run cost ${cost.toFixed(2)}, over the ceiling of ${o.maxCost}`);
+    if (cost > o.maxCost) failures.push(`the run cost $${cost.toFixed(2)}, over the ceiling of $${o.maxCost}`);
   }
   if (load && !word.word) failures.push('load-tester gave no word: PASS, FAIL or NOT MEASURED alone on the last line of its report');
   if (oneTurn || load) {
     const cost = Math.max(0, ...turns.map((t) => t.cost ?? 0));
-    if (cost > o.maxCost) failures.push(`the run cost ${cost.toFixed(2)}, over the ceiling of ${o.maxCost}`);
+    if (cost > o.maxCost) failures.push(`the run cost $${cost.toFixed(2)}, over the ceiling of $${o.maxCost}`);
   }
   if (!transcript) failures.push('no transcript of the main session was found');
   const all = runFailures(failures, stopped);
