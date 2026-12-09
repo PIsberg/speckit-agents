@@ -10,7 +10,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DOCS = ['README.md', 'CLAUDE.md', ...fs.readdirSync(path.join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)];
+// docs/ and its subject folders (docs/architecture/), not docs/media/, which holds recordings and a demo feature.
+const walk = (dir) => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory()
+  ? (e.name === 'media' ? [] : walk(`${dir}/${e.name}`)) : e.name.endsWith('.md') ? [`${dir}/${e.name}`] : []));
+const DOCS = ['README.md', 'CLAUDE.md', ...walk('docs')];
+const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+// The files a doc links to, relative to the repository, without their anchors.
+const linked = (doc) => new Set([...read(doc).replace(/```[\s\S]*?```/g, '').matchAll(/\]\(([^)\s#]+)(#[^)\s]*)?\)/g)]
+  .filter(([, t]) => !/^(https?:|mailto:)/.test(t)).map(([, t]) => path.posix.normalize(path.posix.join(path.posix.dirname(doc), t))));
 
 // GitHub's heading anchors: lower case, punctuation but - and _ dropped, each space a hyphen.
 const slug = (heading) => heading.toLowerCase().replace(/[^\p{L}\p{N}\- _]/gu, '').replace(/ /g, '-');
@@ -49,4 +56,44 @@ test('every relative link in README.md, CLAUDE.md and docs/ names a file that ex
   }
   assert.ok(checked > 100, `only ${checked} links found: the pattern no longer matches the docs`);
   assert.deepEqual(broken, []);
+});
+
+// CLAUDE.md loads into every session here, so it stays an index: one line per subject, each subject in its own
+// file under docs/. A subject pasted back into it, or a doc it does not point to, fails here.
+test('CLAUDE.md is an index: short, and it links every file in docs/', () => {
+  const index = read('CLAUDE.md');
+  const own = index.split('<!-- SPECKIT START -->')[0];
+  assert.ok(own.split('\n').length <= 80, `CLAUDE.md has ${own.split('\n').length} lines before Spec Kit's block; the subjects belong in docs/`);
+  const links = linked('CLAUDE.md');
+  const missing = fs.readdirSync(path.join(ROOT, 'docs')).filter((f) => /\.(md|html)$/.test(f)).map((f) => `docs/${f}`).filter((f) => !links.has(f));
+  assert.deepEqual(missing, [], 'docs CLAUDE.md does not link');
+  for (const f of ['README.md', 'docs/HARNESS.md', 'docs/TESTING.md', 'docs/GLOSSARY.md', 'docs/CAPABILITIES.md', 'docs/INVARIANTS.md']) assert.ok(links.has(f), `CLAUDE.md links ${f}`);
+});
+
+test('docs/architecture.md is an index of docs/architecture/: it links every file there and holds no subject itself', () => {
+  const subjects = fs.readdirSync(path.join(ROOT, 'docs/architecture')).filter((f) => f.endsWith('.md')).map((f) => `docs/architecture/${f}`);
+  assert.ok(subjects.length >= 4, `only ${subjects.length} subjects in docs/architecture/`);
+  const links = linked('docs/architecture.md');
+  assert.deepEqual(subjects.filter((f) => !links.has(f)), [], 'subjects docs/architecture.md does not link');
+  assert.doesNotMatch(read('docs/architecture.md'), /^##+ /m, 'a section in the index is a subject that belongs in docs/architecture/');
+});
+
+// The table said eight roles while agents/ held nine, and nothing noticed (load-tester was missing).
+test("docs/architecture/pipeline.md's role table gives every agent, with its shipped color and model", () => {
+  const rows = new Map([...read('docs/architecture/pipeline.md').matchAll(/^\| \[`([a-z-]+)`\]\(\.\.\/\.\.\/agents\/\1\.md\) \| (\w+) \| (\w+) \|/gm)]
+    .map(([, role, color, model]) => [role, `${color} ${model}`]));
+  const agents = new Map(fs.readdirSync(path.join(ROOT, 'agents')).filter((f) => f.endsWith('.md')).map((f) => {
+    const t = read(`agents/${f}`);
+    return [f.slice(0, -3), `${/^color: (\w+)/m.exec(t)[1]} ${/^model: (\w+)/m.exec(t)[1]}`];
+  }));
+  assert.deepEqual(Object.fromEntries([...rows].sort()), Object.fromEntries([...agents].sort()));
+});
+
+// CLAUDE.md and the README's layout table each listed the hook's modes, and both had fallen behind the script.
+test('docs/CAPABILITIES.md names every mode the hook runs, and no other', () => {
+  const modes = [...new Set([...read('hooks/speckit-team.mjs').matchAll(/mode === '(\w+)'/g)].map((m) => m[1]))].sort();
+  const section = read('docs/CAPABILITIES.md').split(/^## /m).find((s) => s.startsWith('Hook modes'));
+  assert.ok(section, 'docs/CAPABILITIES.md has a "Hook modes" section');
+  const listed = [...new Set([...section.matchAll(/^\| `(\w+)/gm)].map((m) => m[1]))].sort();
+  assert.deepEqual(listed, modes);
 });

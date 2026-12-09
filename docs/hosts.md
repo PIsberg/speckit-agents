@@ -151,5 +151,9 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Antigravity CLI 1.4.12 | An empty answer refuses a tool call | measured 2026-11-03, 3 prompts | test/hosts.test.mjs: 011 T003 FR-013: through the hook, --host antigravity answers allow explicitly and refuses in its own form |
 | Antigravity CLI 1.5.19 | A tool call is refused with `decision: "deny"`, a stop with `decision: "continue"`, and context is injected with `injectSteps` | read 2026-11-29, bundled docs | test/hosts.test.mjs: 011 T003 FR-006: toHost gives Claude Code and Codex the hook's JSON, and Antigravity its own decisions |
 
+Rechecked 2026-12-08 on Codex CLI 0.174.0, the version `config.codex` now names: the 14 tests of
+`test/e2e-codex.test.mjs` pass against the fake API on Windows 11 with `SPECKIT_REQUIRE_CODEX=1`, so every row above
+that an e2e test holds held there too. The rows `test/hosts.test.mjs` holds rest on payloads recorded on 0.166.0.
+
 One fact no test can hold, read in Codex's source at its 0.166.0 tag: Codex sends no hook for `write_stdin`, the
 tool that types into a running command. That is why "text typed into a running command" is in the weaker rows.

@@ -1,5 +1,16 @@
 <!--
 Sync Impact Report
+- Version change: 1.6.0 -> 1.6.1 (PATCH, 2026-12-08)
+- Principles modified: VIII. Docs in the Same Change: wording only. `CLAUDE.md` became an index of files under
+  `docs/` (HARNESS, TESTING, CAPABILITIES, GLOSSARY, INVARIANTS, architecture/), so the docs a change updates are
+  named as those files, not `CLAUDE.md` itself. Proposed in the documentation-sweep pull request; the amendment
+  stands only once the owner merges it.
+- Added sections: none
+- Removed sections: none
+- Templates: .specify/templates/plan-template.md (OK), spec-template.md (OK), tasks-template.md (OK)
+- Deferred TODOs: none
+
+Previous report (1.6.0):
 - Version change: 1.5.0 -> 1.6.0 (MINOR, 2026-11-29)
 - Principles modified: II. Guardrails Never Fail Silently: its three rules name hosts, not only Claude Code
   (feature 011, FR-022). A crashed hook lets the action through on Claude Code and Codex and blocks it on
@@ -162,8 +173,8 @@ failing test or a live run exposed.
 
 ### VIII. Docs in the Same Change
 
-- A change is not done until `README.md`, `CLAUDE.md` and the installer's help text describe it.
-  Every count, path and command in those docs MUST match the code it describes.
+- A change is not done until `README.md`, the files under `docs/` that `CLAUDE.md` indexes, and the
+  installer's help text describe it. Every count, path and command in those docs MUST match the code it describes.
 - Docs MUST state what was verified live, what only by unit test, and what not at all.
 - Prose uses no em-dashes and no curly quotes; numbers over adjectives.
 
@@ -224,4 +235,4 @@ Review criteria, checked by the reviewer and not counted as enforced:
   redefining a principle, MINOR for adding one, PATCH for wording. Each amendment updates the
   Sync Impact Report above.
 
-**Version**: 1.6.0 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-11-29
+**Version**: 1.6.1 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-12-08

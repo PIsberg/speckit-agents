@@ -1,0 +1,61 @@
+# Testing
+
+How tests are written here. Which suite runs what: README, [Test suite](../README.md#test-suite). The commands:
+[HARNESS.md](HARNESS.md).
+
+## Rules
+
+- Tests first (constitution, I): the test is seen failing for the reason it names before the code that passes it.
+  When a test is written after the fact, break the code once and watch it go red.
+- Hooks fail open when they crash, so any change that can make the hook throw needs a test.
+- No skipped tests. The ones that need `claude` or `codex` skip only when the tool is missing, and CI sets
+  `SPECKIT_REQUIRE_CLAUDE=1` and `SPECKIT_REQUIRE_CODEX=1` so they cannot.
+- A count stated in a doc (tests, agents, body lengths) is held by a test, or not stated.
+
+## Where a test goes
+
+| You changed | Add a case to |
+|---|---|
+| a hook mode's decision | `test/hook.test.mjs` (`test/hook-patch.test.mjs` for `patch`), with the helpers in `test/hook-helpers.mjs` |
+| a hook entry: its command, event or matcher | `test/e2e.test.mjs`, failing with `SPECKIT_E2E_NO_HOOK=1`; then the [Live check](../README.md#live-check) |
+| the installer, or a rule a skill and an agent state to each other | `test/install.test.mjs` ([INVARIANTS.md](INVARIANTS.md)) |
+| the host edge | `test/hosts.test.mjs`; a Codex behaviour the edge relies on, `test/e2e-codex.test.mjs`, failing with `SPECKIT_E2E_NO_HOOK=1` |
+| a skill's or an agent's text | `test/skills.test.mjs` holds the authoring limits; `docs/rules.md` needs the section's entry (`test/rules.test.mjs`) |
+| a doc's links, or an index | `test/docs.test.mjs` |
+| a version | `test/versions.test.mjs` |
+| a tool in `tools/` | the suite README's table names for it |
+
+## End-to-end cases
+
+Unit tests prove the hook's logic, not that Claude Code fires it; `test/e2e.test.mjs` does. Each case installs the
+team into a throwaway config folder, starts the real `claude -p` in a throwaway Spec Kit repo, and points it at a
+fake Anthropic API on localhost, so it needs no login and costs nothing ([End-to-end tests](../README.md#end-to-end-tests)).
+
+- The fake API scripts replies per sender, which it tells apart by a marker string in the sender's first user
+  message. Each step is one reply: tool calls or text.
+- A resumed turn runs `claude --resume` with an `idBase`, so its tool-use IDs do not repeat the turn before's.
+- A case that proves a hook entry fires must fail with `SPECKIT_E2E_NO_HOOK=1`. README's "The N tests fire every
+  hook entry" is held by `test/install.test.mjs`, which counts from the scope-hook anchor case to the end of the
+  file, so a case added after the anchor changes N.
+- The full-flow cases run `/speckit-team` from the request to `APPROVED` once per leg (agents, skill-agents, hybrid)
+  in the repo `tools/full-run.mjs` builds, and judge it with the same `checkRun` a paid run passes. Every sender
+  must make exactly its scripted number of requests (a Stop sent back costs one more), and no tool call may come
+  back as an error (a hook's denial). A planned failure, such as a red test run, reports its exit code instead of
+  exiting non-zero.
+
+Traps already met:
+
+- The session inherits the test runner's environment. `fakeEnv` drops `CLAUDE*`, `ANTHROPIC_*`, `AI_AGENT` and
+  `NODE_TEST_CONTEXT`; with the last one set, a `node --test` inside the session runs no test file and passes.
+- A scripted shell command runs on Linux, macOS and Windows. BSD sed reads `sed -i 's/../../' file` as a backup
+  suffix and changes nothing; edit files with Read and Edit, or with `node -e`.
+- spec-gatekeeper's test-first check refuses a stub committed with the tests, or without a `stub:` subject: the
+  implementer commits `stub: <task IDs>` itself.
+
+## Checks with a real session
+
+- `tools/live-board.mjs`: the board's checks in an interactive session vhs drives against the fake API, at no cost.
+- `tools/full-run.mjs` and `tools/eval.mjs`: real models, paid; a prompt change meant to alter a verdict is measured
+  with `tools/eval.mjs` before it is kept ([Scored cases and arms](../README.md#scored-cases-and-arms)).
+- `tools/usage.mjs`: a session's input tokens; measure a skill or agent change before and after
+  ([Measuring token usage](../README.md#measuring-token-usage)).
