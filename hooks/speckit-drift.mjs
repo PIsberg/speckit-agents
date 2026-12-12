@@ -150,7 +150,10 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
       if (s.unchecked) unchecked.push(s.unchecked);
     }
   }
-  if (testFirst) problems.push(...commitOrder(repo, dirs[0] ?? 'specs', isTest));
+  if (testFirst) {
+    const order = commitOrder(repo, dirs[0] ?? 'specs', isTest);
+    if (order.unchecked) unchecked.push(order.unchecked); else problems.push(...order.problems);
+  }
   return { features, tasks, problems, unchecked };
 }
 
@@ -165,10 +168,19 @@ function stubCommit(repo, hash, prodFiles) {
   const signal = (l) => /not implemented/i.test(l);
   return code.some(signal) && code.every((l) => signal(l) || /\{$/.test(l) || /^[{}()[\];,]+$/.test(l));
 }
+// { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578): the first commit
+// the log shows is then the boundary, not the base the check drops, so the answer would follow the depth (a false
+// finding at depth 2, nothing read at 1). A repo made shallow by an unrelated fetch, whose HEAD history is whole, is checked.
 function commitOrder(repo, label, isTest) {
-  if (spawnSync('git', ['rev-parse', '--git-dir'], { cwd: repo }).status !== 0) return [];
+  const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository', '--git-path', 'shallow'], { cwd: repo, encoding: 'utf8' });
+  if (rp.status !== 0) return { problems: [] };
+  const [, isShallow, shallowFile] = (rp.stdout ?? '').split(/\r?\n/).map((l) => l.trim());
+  const boundary = new Set(isShallow === 'true' ? readOr(path.resolve(repo, shallowFile ?? ''), '').split(/\s+/).filter(Boolean) : []);
   const r = spawnSync('git', ['log', '--reverse', '--name-only', '--format=@@%H%n%s'], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) return [];
+  if (r.status !== 0) return { problems: [] };
+  if (boundary.size && [...(r.stdout ?? '').matchAll(/^@@([0-9a-f]+)$/gm)].some((m) => boundary.has(m[1]))) {
+    return { unchecked: `${label}: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary; run git fetch --unshallow to check it` };
+  }
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
   const commits = (r.stdout ?? '').split('@@').filter(Boolean).slice(1).map((c) => {
     const [hash, subject, ...files] = c.split(/\r?\n/).filter(Boolean);
@@ -176,10 +188,10 @@ function commitOrder(repo, label, isTest) {
     return stub ? files.filter((f) => !isProd(f)) : files;
   });
   const prod = commits.findIndex((fs_) => fs_.some(isProd));
-  if (prod < 0) return [];
+  if (prod < 0) return { problems: [] };
   const test = commits.findIndex((fs_) => fs_.some(isTest) && !fs_.some(isProd));
-  if (test >= 0 && test < prod) return [];
-  return [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code)`];
+  if (test >= 0 && test < prod) return { problems: [] };
+  return { problems: [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code)`] };
 }
 
 // #465: the requirements a feature's spec.md defines that no test task of its tasks.md cites (a task that writes tests and

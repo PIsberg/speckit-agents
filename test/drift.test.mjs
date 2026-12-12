@@ -417,6 +417,47 @@ test('#486: drift with testFirst checks that a test-only commit precedes the fir
 });
 
 // #496: tools/drift.mjs CLI accepts --spec and --feature <dir>, reports r.unchecked, and full-run.yml passes --allow-scripts=@anthropic-ai/claude-code.
+// #578: the test-first check drops the first commit it sees as the base. In a shallow clone that is the boundary,
+// so the answer followed the depth: a false finding at depth 2, a pass that read nothing at depth 1. Nothing in a
+// shallow clone says where the feature's base is, so the check reports itself unchecked there.
+test('drift (#578): in a shallow clone the test-first check is unchecked, neither a finding nor a pass', () => {
+  const dir = repo(SUM_TASKS, { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n', 'src/math.js': 'export const add = (a, b) => a + b;\n' });
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'base');
+  fs.mkdirSync(path.join(dir, 'test'));
+  fs.writeFileSync(path.join(dir, 'test', 'sum.test.js'), "test('001 FR-001 adds', () => {});\n// 001 FR-002\n");
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'test: failing tests');
+  fs.writeFileSync(path.join(dir, 'src', 'math.js'), 'export const sum = (n) => n.reduce((a, b) => a + b, 0);\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'feat: sum');
+  const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
+  const full = drift(dir, opts);
+  assert.deepEqual([full.problems, full.unchecked], [[], []], 'the full clone passes: the tests came first');
+  for (const depth of ['1', '2']) {
+    const shallow = fs.mkdtempSync(path.join(os.tmpdir(), `skdrift-tf${depth}-`));
+    const cl = spawnSync('git', ['clone', '-q', '--depth', depth, `file://${dir.replace(/\\/g, '/')}`, shallow], { encoding: 'utf8' });
+    assert.equal(cl.status, 0, cl.stderr);
+    const r = drift(shallow, opts);
+    assert.deepEqual(r.problems, [], `depth ${depth}: no test-first finding`);
+    assert.equal(r.unchecked.length, 1, `depth ${depth}: ${JSON.stringify(r.unchecked)}`);
+    assert.match(r.unchecked[0], /^specs\/001-sum: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary; run git fetch --unshallow to check it$/);
+  }
+  // A full clone made shallow by a shallow fetch of another branch still holds HEAD's whole history: it is checked.
+  git(dir, 'checkout', '-q', '-b', 'other');
+  fs.writeFileSync(path.join(dir, 'other.txt'), 'x\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'other');
+  git(dir, 'checkout', '-q', 'main');
+  const mixed = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-tfmix-'));
+  assert.equal(spawnSync('git', ['clone', '-q', '--single-branch', '-b', 'main', `file://${dir.replace(/\\/g, '/')}`, mixed], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('git', ['fetch', '-q', '--depth', '1', 'origin', 'other'], { cwd: mixed, encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: mixed, encoding: 'utf8' }).stdout.trim(), 'true');
+  const m = drift(mixed, opts);
+  assert.deepEqual([m.problems, m.unchecked], [[], []], 'checked, and the tests came first');
+});
+
 test('#496: tools/drift.mjs CLI accepts --spec and --feature flags and reports r.unchecked warnings; full-run.yml passes --allow-scripts', () => {
   const dir = repo('- [X] T001 Test FR-001 in `test/sum.test.js`\n', {
     'specs/001-sum/spec.md': '- **FR-001**: adds.\n- **FR-002**: empty.\n',

@@ -2088,6 +2088,23 @@ test('#572: in a shallow clone test-writer\'s RED goes on with a note naming the
   assert.match(msg(out), /test-writer's RED goes on without part of the cited-ID check: specs\/001-demo\/tasks\.md T001: can't tell whether test\/gone\.test\.mjs/);
 });
 
+test('#578: in a shallow clone spec-gatekeeper\'s APPROVED is not refused by the test-first check, and the note says it was not read', () => {
+  const r = repo();
+  r.write(`${FEAT}/spec.md`, '# Spec\n- **FR-001**: adds.\n');
+  r.write(`${FEAT}/tasks.md`, '- [X] T001 Test FR-001 in `test/a.test.mjs`\n- [X] T002 Implement `src/a.mjs`\n');
+  commitAll(r, 'spec');
+  r.write('test/a.test.mjs', "test('001 FR-001 adds', () => {});\n");
+  commitAll(r, 'test: failing');
+  r.write('src/a.mjs', 'export const a = 1;\n');
+  commitAll(r, 'feat: a');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skteam-tf-'));
+  execFileSync('git', ['clone', '-q', '--depth', '2', `file://${r.dir.replace(/\\/g, '/')}`, dir], { stdio: 'ignore' });
+  const out = run(dir, GK, { hook_event_name: 'SubagentStop', agent_id: 'gk578', last_assistant_message: '| FR-001 | test/a.test.mjs:1 | ok |\n\nAPPROVED' });
+  assert.ok(!decided(out), JSON.stringify(out));
+  assert.match(msg(out), /recorded without part of the drift check: specs\/001-demo: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary/);
+  assert.equal(endsWord(dir)?.word, 'APPROVED');
+});
+
 // ---- 011 T005, FR-008: a write call that names several files -----------------------------------------
 // Claude Code's write tools name one file. Another host's edit tool can change several in one call (Codex's
 // apply_patch), and the host edge passes them as tool_input.file_paths: every one is checked.

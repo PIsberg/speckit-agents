@@ -512,8 +512,8 @@ const citedRefusal = (word, problems) => `Your ${word} leaves requirements a tic
 const citedStands = (name, word, problems) => `speckit-team: ${name} reported ${word} with cited requirements no test names: ${problems.join('; ')}. `
   + 'spec-gatekeeper\'s APPROVED is refused while they stand.';
 const citedUnchecked = (name, word, failed) => `speckit-team: the cited-ID check could not run (${failed}), so ${name}'s ${word} goes on without it.`;
-// #371: a spec whose FR IDs the check cannot read as requirements, and #572: a missing test path a shallow clone
-// cannot place, are recorded, and the user told so.
+// #371: a spec whose FR IDs the check cannot read as requirements, #572: a missing test path a shallow clone cannot
+// place, and #578: a test-first check whose history stops at a shallow boundary, are recorded, and the user told so.
 const driftPartly = (name, unchecked) => `speckit-team: ${name}'s APPROVED is recorded without part of the drift check: ${unchecked.join('; ')}`;
 const citedPartly = (name, word, unchecked) => `speckit-team: ${name}'s ${word} goes on without part of the cited-ID check: ${unchecked.join('; ')}`;
 const driftUnchecked = (name, failed) => `speckit-team: the drift check could not run (${failed}), so ${name}'s APPROVED is `

@@ -65,5 +65,6 @@ Words this repository uses in a sense of its own. Where a README section explain
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: production code must
-  come in a commit after the tests that cover it.
+  come in a commit after the tests that cover it. When the history it reads stops at a shallow clone's boundary, it
+  reports itself unchecked rather than passing or failing (#578).
 - **twin**: a fact kept in two places, held equal by a test ([INVARIANTS.md](INVARIANTS.md)).
