@@ -1525,7 +1525,7 @@ test('#371: spec-gatekeeper\'s APPROVED on a spec whose FR IDs the drift check c
   commitAll(r, 'feat');
   const out = stopAs(r.dir, ['ends', '--record', 'APPROVED', 'REJECTED'], 'gk1', 'fine\nAPPROVED');
   assert.equal(out?.decision, undefined);
-  assert.match(msg(out), /recorded without the spec-level drift check: specs\/001-demo\/spec\.md names FR-001 but defines none/);
+  assert.match(msg(out), /recorded without part of the drift check: specs\/001-demo\/spec\.md names FR-001 but defines none/);
 });
 
 // #380: per-agent markers and per-session records were never removed (147 files over 6 weeks in one checkout). The
@@ -2053,6 +2053,39 @@ test('#315: an FR of spec.md no test names yet does not send test-writer back, a
   const out = run(dir, TW, { hook_event_name: 'SubagentStop', agent_id: 'tw7', agent_type: 'test-writer', last_assistant_message: 'x\nRED' }, alone);
   assert.ok(!decided(out));
   assert.match(msg(out), /cited-ID check could not run/);
+});
+
+// #572: in a shallow clone the drift check cannot tell a test file deleted before the boundary from an example
+// path, and once skipped it in silence. Now the gatekeeper's APPROVED is recorded with a note naming the task,
+// and test-writer's RED goes on with one, since neither can be refused on what the clone does not hold.
+function shallowDriftRepo() {
+  const r = repo();
+  r.write(`${FEAT}/spec.md`, '# Spec\n- **FR-001**: adds.\n');
+  r.write(`${FEAT}/tasks.md`, '- [X] T001 Test FR-001 in `test/a.test.mjs` and `test/gone.test.mjs`\n');
+  r.write('test/a.test.mjs', "test('001 FR-001 adds', () => {});\n");
+  r.write('test/gone.test.mjs', '// 001 FR-001\n');
+  commitAll(r, 'tests');
+  fs.rmSync(path.join(r.dir, 'test', 'gone.test.mjs'));
+  commitAll(r, 'drop one');
+  r.write('README.md', 'x\n');
+  commitAll(r, 'later');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skteam-shallow-'));
+  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${r.dir.replace(/\\/g, '/')}`, dir], { stdio: 'ignore' });
+  return dir;
+}
+test('#572: in a shallow clone spec-gatekeeper\'s APPROVED is recorded with a note naming the task it could not check', () => {
+  const dir = shallowDriftRepo();
+  const out = run(dir, GK, { hook_event_name: 'SubagentStop', agent_id: 'gk572', last_assistant_message: '| FR-001 | test/a.test.mjs:1 | ok |\n\nAPPROVED' });
+  assert.ok(!decided(out), JSON.stringify(out));
+  assert.match(msg(out), /recorded without part of the drift check: specs\/001-demo\/tasks\.md T001: can't tell whether test\/gone\.test\.mjs was ever committed: shallow clone/);
+  assert.match(msg(out), /git fetch --unshallow/);
+  assert.equal(endsWord(dir)?.word, 'APPROVED');
+});
+test('#572: in a shallow clone test-writer\'s RED goes on with a note naming the task the cited-ID check could not read', () => {
+  const dir = shallowDriftRepo();
+  const out = run(dir, TW, { hook_event_name: 'SubagentStop', agent_id: 'tw572', agent_type: 'test-writer', last_assistant_message: 'T001 red.\nRED' });
+  assert.ok(!decided(out), JSON.stringify(out));
+  assert.match(msg(out), /test-writer's RED goes on without part of the cited-ID check: specs\/001-demo\/tasks\.md T001: can't tell whether test\/gone\.test\.mjs/);
 });
 
 // ---- 011 T005, FR-008: a write call that names several files -----------------------------------------

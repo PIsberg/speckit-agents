@@ -50,7 +50,8 @@ many tests it has: README, [Test suite](../README.md#test-suite). How to write a
 
 ## CI
 
-- `.github/workflows/test.yml`: `npm test` on Linux, macOS and Windows with the oldest supported Claude Code
+- `.github/workflows/test.yml`: `npm test` on Linux, macOS and Windows, from a checkout with the whole history
+  (`fetch-depth: 0`, which the drift check's run on this repository needs, #572), with the oldest supported Claude Code
   (`package.json` `config.claudeCode`, moved by hand) and the Codex CLI of `config.codex`, both required; then
   the lint on Linux; and a `live-board` job on Linux and macOS, with the mod's type-check on Linux.
 - `.github/workflows/latest.yml`: the same jobs weekly on the newest Claude Code and Node (#381).

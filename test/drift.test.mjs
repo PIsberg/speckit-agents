@@ -59,6 +59,7 @@ test('drift: in a git repo, a path git never tracked is an example, not a file t
   const tasks = '- [X] T001 Test FR-001 in `test/sum.test.js` with an input like `test/fixtures/x.bin`\n';
   const r = drift(repo(tasks, { 'test/sum.test.js': SUM_TEST }, { removed: ['test/other.test.js'] }));
   assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.unchecked, [], 'in a full clone the never-tracked path is placed, not left unchecked (#572)');
 });
 
 // #342: a `git log --all` per missing path was 90% of a drift(spec) call on this repo (5 calls, ~800 ms of
@@ -84,6 +85,44 @@ test('drift (#342): gone, renamed-away and never-tracked paths across tasks are 
     'specs/001-sum/tasks.md T002: test/moved.test.js is gone',
   ]);
   assert.equal(logs.length, 1, logs.join('\n'));
+});
+
+// #572: in a shallow clone the history before the boundary is missing, so a test file deleted before it looks
+// never committed and was skipped as an example: `drift` said "no drift" where a full clone finds the file gone.
+// Since nothing there tells a deleted test from an example, the task is reported as unchecked, not passed.
+test('drift (#572): a shallow clone reports a missing test path it cannot place as unchecked, not as no drift', () => {
+  const dir = repo(SUM_TASKS, {}, { removed: ['test/sum.test.js'] });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'drop the test');
+  fs.writeFileSync(path.join(dir, 'test', 'kept.test.js'), SUM_TEST);
+  for (const n of [1, 2]) { fs.writeFileSync(path.join(dir, `f${n}.txt`), String(n)); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', `c${n}`); }
+  const full = drift(dir);
+  assert.deepEqual(full.problems, ['specs/001-sum/tasks.md T001: test/sum.test.js is gone'], 'the full clone finds it');
+  assert.deepEqual(full.unchecked, [], 'a full clone leaves nothing unchecked');
+  const shallow = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-shallow-'));
+  const cl = spawnSync('git', ['clone', '-q', '--depth', '1', `file://${dir.replace(/\\/g, '/')}`, shallow], { encoding: 'utf8' });
+  assert.equal(cl.status, 0, cl.stderr);
+  assert.equal(spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: shallow, encoding: 'utf8' }).stdout.trim(), 'true');
+  const r = drift(shallow);
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.unchecked.length, 1, JSON.stringify(r.unchecked));
+  assert.match(r.unchecked[0], /^specs\/001-sum\/tasks\.md T001: can't tell whether test\/sum\.test\.js was ever committed: shallow clone/);
+  assert.match(r.unchecked[0], /git fetch --unshallow/);
+  const cli = spawnSync(process.execPath, [TOOL, shallow], { encoding: 'utf8' });
+  assert.equal(cli.status, 1, cli.stdout + cli.stderr);
+  assert.match(cli.stdout, /can't tell whether test\/sum\.test\.js/);
+  assert.match(cli.stdout, /checked, 1 unchecked$/m);
+  assert.doesNotMatch(cli.stdout, /no drift/);
+  // A test file the shallow history does hold (in the boundary commit) and that is gone from disk is still drift.
+  fs.rmSync(path.join(shallow, 'test', 'kept.test.js'));
+  fs.writeFileSync(path.join(shallow, 'specs/001-sum/tasks.md'), '- [X] T001 Test FR-001 in `test/kept.test.js` and `test/sum.test.js`\n');
+  const both = drift(shallow);
+  assert.deepEqual(both.problems, ['specs/001-sum/tasks.md T001: test/kept.test.js is gone']);
+  assert.equal(both.unchecked.length, 1, 'only the path the shallow history cannot place');
+  // A task the check does not read, one citing no ID or only IDs a No test: excuses, is not unchecked either.
+  fs.writeFileSync(path.join(shallow, 'specs/001-sum/tasks.md'), '- [X] T001 Tests in `test/sum.test.js`\n'
+    + '- [X] T002 Test FR-003 (No test: a process rule) in `test/sum.test.js`\n');
+  assert.deepEqual(drift(shallow).unchecked, []);
 });
 
 test('drift: success criteria (SC-) are not looked for in tests, only requirements (FR-)', () => {
@@ -193,6 +232,8 @@ test('drift: a task that names test files but does not write tests is not checke
 test('drift: this repository\'s finished features name the test files that hold their IDs', () => {
   const r = drift(ROOT);
   assert.deepEqual(r.problems, []);
+  // #572: in a shallow clone the check cannot place a missing path, so CI's checkout fetches the whole history.
+  assert.deepEqual(r.unchecked, [], 'a shallow clone of this repo cannot be checked: git fetch --unshallow');
   assert.ok(r.tasks >= 30, `checked ${r.tasks} test tasks`);
 });
 

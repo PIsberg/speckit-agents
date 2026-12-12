@@ -8,7 +8,8 @@
 // test-writer puts each ID in a test's name or a comment. Only a task that says it writes tests, before
 // the first file it names, counts; a docs task that names a test file to point at it does not. Success
 // criteria (SC-) are not promised there and are not looked for. In a git repo a path git never tracked is an example input or a path
-// inside a subproject, not a file the task built, and is skipped. An ID is matched as text, line by line: a line
+// inside a subproject, not a file the task built, and is skipped; in a shallow clone, where that cannot be told, the
+// task is reported as unchecked (#572). An ID is matched as text, line by line: a line
 // that names a feature by its number (`009 T010 FR-008 ...`, `specs/009-x`) holds the ID for that
 // feature only, and a line naming no feature holds it for any (#212). So in tests that name no feature,
 // the same ID of another feature in the same file still hides drift: a pass is not proof. The drift report of
@@ -85,7 +86,10 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
     .filter((rel) => isTest(rel) && !fs.existsSync(path.join(repo, rel))))];
   const everTracked = trackedOf(repo, missing);
   // Outside a git repo every missing path counts, since nothing tells a built file from an example.
-  const tracked = (rel) => !everTracked || everTracked.has(rel);
+  const tracked = (rel) => !everTracked || everTracked.seen.has(rel);
+  // #572: a shallow clone lacks the history before its boundary, so a test file deleted before it looks never
+  // committed. Nothing there tells it from an example input, so such a path leaves its task unchecked, not passed.
+  const shallow = everTracked?.shallow === true;
   const problems = []; const unchecked = []; let features = 0; let tasks = 0;
   // A feature's number is its folder's leading digits. A line names one when that number stands alone,
   // once requirement and story IDs (FR-001, SC-006, US3-1) are taken out: FR-001 does not name 001.
@@ -113,9 +117,15 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
     const all = tasksOf(text);
     const excused = new Set(all.flatMap((t) => [...excusedBy(t.text)]));
     for (const t of all.filter((x) => x.done && writesTests(x.text))) {
-      const tests = [...new Set(t.text.match(PATHS) ?? [])]
-        .filter((rel) => isTest(rel) && (fs.existsSync(path.join(repo, rel)) || tracked(rel)));
+      const named = [...new Set(t.text.match(PATHS) ?? [])].filter(isTest);
+      const tests = named.filter((rel) => fs.existsSync(path.join(repo, rel)) || tracked(rel));
       const ids = [...new Set(t.text.match(IDS) ?? [])].filter((id) => !excused.has(id));
+      // Only a task the check would read: one with IDs left to hold, as below.
+      if (shallow && ids.length) {
+        for (const rel of named.filter((x) => !tests.includes(x))) {
+          unchecked.push(`${file} ${t.id}: can't tell whether ${rel} was ever committed: shallow clone, whose history stops at its boundary; run git fetch --unshallow to check it`);
+        }
+      }
       if (!tests.length || !ids.length) continue;
       tasks++;
       const present = tests.filter((rel) => fs.existsSync(path.join(repo, rel)));
@@ -187,20 +197,24 @@ export function planned(repo, dir) {
   return defined.filter((id) => !excused.has(id) && !cited.has(id)).sort();
 }
 
-// The paths of rels that some commit on any ref ever touched, or null outside a git repo. One `git log` for
+// The paths of rels that some commit on any ref ever touched, and whether the clone is shallow (#572), or null outside a
+// git repo; with no rels, no git call and an empty set. One `git log` for
 // all of them (#342; a call per path cost 150 to 190 ms each on Windows). --no-renames lists a renamed-away
 // path under its old name too; --relative keeps names relative to repo when it is a subdirectory.
 function trackedOf(repo, rels) {
   const seen = new Set();
-  if (!rels.length) return seen;
-  if (spawnSync('git', ['rev-parse', '--git-dir'], { cwd: repo }).status !== 0) return null;
+  if (!rels.length) return { seen, shallow: false };
+  // One call answers both: the git dir on line 1, then true or false.
+  const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository'], { cwd: repo, encoding: 'utf8' });
+  if (rp.status !== 0) return null;
+  const shallow = (rp.stdout ?? '').split(/\r?\n/)[1]?.trim() === 'true';
   // Chunked, so that a long list stays under Windows' command line limit.
   for (let i = 0; i < rels.length; i += 200) {
     const r = spawnSync('git', ['log', '--all', '--no-renames', '--relative', '--format=', '--name-only', '-z', '--', ...rels.slice(i, i + 200)],
       { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     for (const name of (r.stdout ?? '').split(/[\0\n]/)) if (name) seen.add(name);
   }
-  return seen;
+  return { seen, shallow };
 }
 
 // The IDs a task's `No test: <reason>` excuses: the last one before it, in its own clause or the one before

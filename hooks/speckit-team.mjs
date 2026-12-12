@@ -512,8 +512,10 @@ const citedRefusal = (word, problems) => `Your ${word} leaves requirements a tic
 const citedStands = (name, word, problems) => `speckit-team: ${name} reported ${word} with cited requirements no test names: ${problems.join('; ')}. `
   + 'spec-gatekeeper\'s APPROVED is refused while they stand.';
 const citedUnchecked = (name, word, failed) => `speckit-team: the cited-ID check could not run (${failed}), so ${name}'s ${word} goes on without it.`;
-// #371: a spec whose FR IDs the check cannot read as requirements is recorded, and the user told so.
-const specUnread = (name, unchecked) => `speckit-team: ${name}'s APPROVED is recorded without the spec-level drift check: ${unchecked.join('; ')}`;
+// #371: a spec whose FR IDs the check cannot read as requirements, and #572: a missing test path a shallow clone
+// cannot place, are recorded, and the user told so.
+const driftPartly = (name, unchecked) => `speckit-team: ${name}'s APPROVED is recorded without part of the drift check: ${unchecked.join('; ')}`;
+const citedPartly = (name, word, unchecked) => `speckit-team: ${name}'s ${word} goes on without part of the cited-ID check: ${unchecked.join('; ')}`;
 const driftUnchecked = (name, failed) => `speckit-team: the drift check could not run (${failed}), so ${name}'s APPROVED is `
   + 'recorded without it. Reinstall the team (node install.mjs) to put speckit-drift.mjs beside the hook.';
 
@@ -1295,7 +1297,7 @@ function recordReport(rec, last = null, where = 'stop') {
     return;
   }
   if (drifted?.failed) addNote(driftUnchecked('the spec-gatekeeper role', drifted.failed));
-  if (drifted?.unchecked?.length) addNote(specUnread('the spec-gatekeeper role', drifted.unchecked));
+  if (drifted?.unchecked?.length) addNote(driftPartly('the spec-gatekeeper role', drifted.unchecked));
   writeJson(endsFile(feat), { word, feature: feat, at, agent_id: null, role: rec.role });
 }
 
@@ -1479,6 +1481,7 @@ function closeRole(rec, at, gate = null) {
     }
     const cited = feat && (word === 'RED' || word === 'FIXED') ? driftOf(feat, false) : null;
     if (cited?.failed) addNote(citedUnchecked('the test-writer role', word, cited.failed));
+    if (cited?.unchecked?.length) addNote(citedPartly('the test-writer role', word, cited.unchecked));
     if (cited?.problems?.length) {
       refuseOnce(readState(roleFile(id)) ?? rec, at, 'cited', citedRefusal(word, cited.problems));
       addNote(citedStands('the test-writer role', word, cited.problems));
@@ -2935,6 +2938,7 @@ if (mode === 'ends') {
     const feat = feature();
     const cited = feat ? driftOf(feat, false) : null;
     if (cited?.failed) citedNote = citedUnchecked(who, word, cited.failed);
+    else if (cited?.unchecked?.length) citedNote = citedPartly(who, word, cited.unchecked);
     if (cited?.problems?.length) {
       const asked2 = agentKey && path.join(stateDir, 'agents', `${agentKey}.cited-asked`);
       if (asked2 && !fs.existsSync(asked2)) {
@@ -2979,7 +2983,7 @@ if (mode === 'ends') {
       writeJson(loadFile(activeFeat), { word, feature: activeFeat, head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
     }
     const notes = [drifted?.failed ? driftUnchecked(gk, drifted.failed) : null,
-      drifted?.unchecked?.length ? specUnread(gk, drifted.unchecked) : null, faultNote, citedNote].filter(Boolean);
+      drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, faultNote, citedNote].filter(Boolean);
     if (notes.length) emit({ systemMessage: notes.join('\n') });
     if (recordActivity) recordActivity('record');
     process.exit(0);
