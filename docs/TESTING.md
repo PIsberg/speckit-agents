@@ -52,6 +52,11 @@ Traps already met:
 - spec-gatekeeper's test-first check refuses a stub committed with the tests, or without a `stub:` subject: the
   implementer commits `stub: <task IDs>` itself. TypeScript declaration lines in that commit (types,
   interfaces, `declare`, signatures) count as stubs; runtime code does not (#581).
+- A fresh `CODEX_HOME` syncs OpenAI's curated plugins with a `git fetch` from github.com, which can hold
+  `codex exec`'s exit until it ends: 14 s of a 15 s session unloaded, past the 150 s limit with four suites at once
+  (measured 2026-12-13, Codex 0.166.0). `test/e2e-codex.test.mjs` sets `[features] plugins = false` and fails a
+  session whose `CODEX_HOME/.tmp` holds anything of the sync (`plugins.sync.lock`, `plugins-clone-*`) (#571). A
+  session still tries `ab.chatgpt.com`; nothing waits on it.
 
 ## Checks with a real session
 

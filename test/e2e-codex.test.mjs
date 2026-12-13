@@ -115,9 +115,10 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  // The installer never writes config.toml; this one points Codex at the fake API and has hooks and agents on.
+  // The installer never writes config.toml; this one points Codex at the fake API and has hooks and agents on, and
+  // plugins off, so codex fetches nothing from github.com (#571; skills still load, held by FR-002).
   fs.writeFileSync(path.join(home, 'config.toml'), ['model = "e2e-model"', 'model_provider = "fake"', '[model_providers.fake]', 'name = "fake"',
-    `base_url = "http://127.0.0.1:${server.address().port}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false', '[features]', 'hooks = true', 'multi_agent = true', ''].join('\n'));
+    `base_url = "http://127.0.0.1:${server.address().port}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false', '[features]', 'hooks = true', 'multi_agent = true', 'plugins = false', ''].join('\n'));
   try {
     return await new Promise((resolve, reject) => {
       const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|OPENAI_|CODEX_|AI_AGENT$)/.test(k))), CODEX_HOME: home };
@@ -133,8 +134,18 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { out += d; });
       child.on('error', reject);
-      const timer = setTimeout(() => { child.kill(); reject(new Error(`codex did not finish in ${150 * TIME_SCALE} s and was killed\n${out.slice(-1500)}`)); }, 150_000 * TIME_SCALE);
-      child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, requests }); });
+      const pluginSync = () => { const tmp = path.join(home, '.tmp'); return fs.existsSync(tmp) ? fs.readdirSync(tmp).filter((n) => n.startsWith('plugins')) : []; };
+      const timer = setTimeout(() => { child.kill(); reject(new Error(`codex did not finish in ${150 * TIME_SCALE} s and was killed; CODEX_HOME/.tmp plugin sync: ${pluginSync().join(', ') || 'none'} (#571)\n${out.slice(-1500)}`)); }, 150_000 * TIME_SCALE);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        // #571: a fresh CODEX_HOME syncs OpenAI's curated plugins with a git fetch from github.com at start, which can
+        // hold codex's exit until it ends (measured 2026-12-13 on 0.166.0: the turn done at 0.7 s, the exit at 15 s;
+        // four suites at once kept codex past the 150 s limit after its last answer). The session fetches nothing
+        // from github.com; the sync leaves plugins.sync.lock in .tmp even when it ends early.
+        const synced = pluginSync();
+        if (synced.length) reject(new Error(`codex started its curated plugin sync (${synced.join(', ')} in CODEX_HOME/.tmp): an e2e session fetches nothing from github.com\nexit ${code}\n${out.slice(-1500)}`));
+        else resolve({ code, out, requests });
+      });
     });
   } finally {
     server.close();
