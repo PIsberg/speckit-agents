@@ -68,6 +68,7 @@ Words this repository uses in a sense of its own. Where a README section explain
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's
   commits, from the one that added its `spec.md` (#580), production code must come in a commit after the tests that
-  cover it. When the history it reads stops at a shallow clone's boundary (#578), or no commit adds the spec (#580), it
+  cover it. Only commits descending from the spec's commit count: a branch merged in that does not hold it (`main`,
+  for a fix) is left out (#582). When the history it reads stops at a shallow clone's boundary (#578), or no commit adds the spec (#580), it
   reports itself unchecked rather than passing or failing.
 - **twin**: a fact kept in two places, held equal by a test ([INVARIANTS.md](INVARIANTS.md)).

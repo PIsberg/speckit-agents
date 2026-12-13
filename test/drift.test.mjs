@@ -523,8 +523,8 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
   assert.equal(spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: mixed, encoding: 'utf8' }).stdout.trim(), 'true');
   const m = drift(mixed, opts);
   assert.deepEqual([m.problems, m.unchecked], [[], []], 'checked, and the tests came first');
-  // The spec added after the boundary, but a branch merged into the feature reaches it: its commits are in the range
-  // the check reads (#580), and where they stop at the boundary it cannot tell either.
+  // The spec added after the boundary, but a branch merged into the feature reaches it. Whether that branch holds the
+  // spec commit (#582) is past the boundary too, so the check cannot tell.
   const side = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-side-'));
   const at = (m, rel, text) => { fs.mkdirSync(path.dirname(path.join(side, rel)), { recursive: true }); fs.writeFileSync(path.join(side, rel), text); git(side, 'add', '-A'); git(side, 'commit', '-qm', m); };
   git(side, 'init', '-q', '-b', 'main');
@@ -552,6 +552,73 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
 // carry the not-implemented signal, and the check counted it as production code before the tests: feature 013's
 // `stub: T001` (types/index.d.ts only) would have had the gatekeeper's APPROVED refused. In a stub: commit, a TypeScript
 // file's declaration lines (types, interfaces, declare, signatures) count as stubs; runtime code still does not.
+// #582: a branch merged into the feature after its spec (main, to pick up a fix) brings its own commits into the range
+// #580 reads. They are not the feature's: a merge whose other parent does not hold the feature's spec commit is left
+// out with all it brings. A branch cut from the feature, as an implementer's worktree is, still counts.
+test('drift (#582): commits a merged-in branch brings are not the feature\'s; a worktree branch cut from the feature still counts', () => {
+  const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
+  const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
+  const PROD_BODY = 'export const sum = (n) => n.reduce((a, b) => a + b, 0);\n';
+  const mk = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-merge-'));
+    let t = 1_700_000_000;
+    const at = (cmd, ...args) => {
+      t += 60;
+      const d = `@${t} +0000`;
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', cmd, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: d, GIT_COMMITTER_DATE: d } });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    const commit = (m, files) => {
+      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+      git(dir, 'add', '-A'); at('commit', '-qm', m);
+    };
+    git(dir, 'init', '-q', '-b', 'main');
+    commit('root', { 'README.md': '# app\n' });
+    git(dir, 'switch', '-q', '-c', '001-sum');
+    commit('spec: 001', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
+    return { dir, commit, at, sw: (b, c) => git(dir, 'switch', '-q', ...(c ? ['-c', b] : [b])) };
+  };
+  // main gets a code fix after the spec; the feature merges main in, then goes test-first.
+  const a = mk();
+  a.sw('main'); a.commit('fix: hotfix on main', { 'src/hotfix.js': 'export const fix = 1;\n' });
+  a.sw('001-sum'); a.at('merge', '-q', '--no-edit', 'main');
+  a.commit('test: failing', { 'test/sum.test.js': TEST_BODY });
+  a.commit('feat: sum', { 'src/math.js': PROD_BODY });
+  const merged = drift(a.dir, opts);
+  assert.deepEqual([merged.problems, merged.unchecked], [[], []], 'main merged in is not the feature');
+  // A worktree branch cut from the feature after its spec, coding before the feature's test: still a finding.
+  const b = mk();
+  b.sw('wt', true); b.commit('feat: sum in a worktree', { 'src/math.js': PROD_BODY });
+  b.sw('001-sum'); b.commit('test: after', { 'test/sum.test.js': TEST_BODY });
+  b.at('merge', '-q', '--no-edit', 'wt');
+  const wt = drift(b.dir, opts);
+  assert.equal(wt.problems.length, 1, `a branch cut from the feature is the feature's: ${JSON.stringify(wt.problems)}`);
+  assert.match(wt.problems[0], /Test-first check: production code was committed before the first test commit/);
+  // main merged in AND the feature itself coding first: the feature's own finding stays.
+  const c = mk();
+  c.sw('main'); c.commit('fix: hotfix on main', { 'src/hotfix.js': 'export const fix = 1;\n' });
+  c.sw('001-sum'); c.at('merge', '-q', '--no-edit', 'main');
+  c.commit('feat: sum', { 'src/math.js': PROD_BODY });
+  c.commit('test: after', { 'test/sum.test.js': TEST_BODY });
+  const own = drift(c.dir, opts);
+  assert.equal(own.problems.length, 1, `the feature's own code-first order is still a finding: ${JSON.stringify(own.problems)}`);
+  // main merges the feature, main first: main's commits since the fork are still not the feature's.
+  const d = mk();
+  d.sw('main'); d.commit('fix: hotfix on main', { 'src/hotfix.js': 'export const fix = 1;\n' });
+  d.sw('001-sum');
+  d.commit('test: failing', { 'test/sum.test.js': TEST_BODY });
+  d.commit('feat: sum', { 'src/math.js': PROD_BODY });
+  d.sw('main'); d.at('merge', '-q', '--no-ff', '--no-edit', '001-sum');
+  const intoMain = drift(d.dir, opts);
+  assert.deepEqual([intoMain.problems, intoMain.unchecked], [[], []], 'the feature merged into main, main first');
+  // A shallow clone cut inside a worktree branch cannot tell whether it holds the spec: unchecked, never a silent pass.
+  const sh = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-mergesh-'));
+  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '3', '-b', '001-sum', `file://${b.dir.replace(/\\/g, '/')}`, sh], { encoding: 'utf8' }).status, 0);
+  const cut = drift(sh, opts);
+  assert.deepEqual(cut.problems, []);
+  assert.match(cut.unchecked.join('\n'), /can't tell: the history it reads stops at a shallow clone's boundary/);
+});
+
 test('drift (#581): type declarations in a stub: commit are no production code; runtime code in it still is', () => {
   const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
   const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";

@@ -189,8 +189,9 @@ function stubCommit(repo, hash, prodFiles) {
 }
 // { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578), where the answer
 // would follow the depth (a false finding at depth 2, nothing read at 1), or when no commit adds the feature's spec.md
-// (#580). A repo made shallow by an unrelated fetch, whose HEAD history is whole, is checked. A branch merged into the
-// feature after its spec brings its commits into the range (--no-merges drops only the merge commit itself).
+// (#580), or when git cannot read the range. A repo made shallow by an unrelated fetch, whose HEAD history is whole, is
+// checked. Only commits descending from the spec's commit are read: a branch merged in that does not hold it is not the
+// feature's (#582).
 function commitOrder(repo, label, isTest) {
   const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository', '--git-path', 'shallow'], { cwd: repo, encoding: 'utf8' });
   if (rp.status !== 0) return { problems: [] };
@@ -207,9 +208,20 @@ function commitOrder(repo, label, isTest) {
   if (start && boundary.has(start)) return atBoundary;
   if (!start) return { unchecked: `${label}: Test-first check: can't tell: no commit adds ${spec}, so nothing says where the feature starts; commit the spec to check it` };
   const hasParent = spawnSync('git', ['rev-parse', '--verify', '-q', `${start}^`], { cwd: repo, encoding: 'utf8' }).status === 0;
-  const r = spawnSync('git', ['log', '--reverse', '--no-merges', '--name-only', '--format=@@%H%n%s', `${start}${hasParent ? '^' : ''}..HEAD`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) return { problems: [] };
-  if (boundary.size && [...(r.stdout ?? '').matchAll(/^@@([0-9a-f]+)$/gm)].some((m) => boundary.has(m[1]))) return atBoundary;
+  const range = `${start}${hasParent ? '^' : ''}..HEAD`;
+  const cantTell = (why) => ({ unchecked: `${label}: Test-first check: can't tell: ${why}` });
+  // A shallow clone: whatever the range reaches past its boundary, the feature's own commits included, is unknown.
+  if (boundary.size) {
+    const all = spawnSync('git', ['rev-list', range], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (all.status !== 0) return cantTell(`git rev-list failed (${(all.stderr ?? '').trim().split(/\r?\n/)[0]})`);
+    if ((all.stdout ?? '').split(/\s+/).some((h) => boundary.has(h))) return atBoundary;
+  }
+  // #582: only commits that descend from the spec's commit are the feature's. A branch merged into the feature after
+  // its spec (main, for a fix), or the feature merged into main, brings commits that do not, and they are left out; a
+  // branch cut from the feature, as an implementer's worktree is, descends from it and counts. One git call, however
+  // many merges; --ancestry-path=<commit> needs git 2.38.
+  const r = spawnSync('git', ['log', '--reverse', '--no-merges', '--name-only', '--format=@@%H%n%s', `--ancestry-path=${start}`, range], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) return cantTell(`git log failed (${(r.stderr ?? r.error?.message ?? '').trim().split(/\r?\n/)[0]}); --ancestry-path=<commit> needs git 2.38`);
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
   const commits = (r.stdout ?? '').split('@@').filter(Boolean).map((c) => {
     const [hash, subject, ...files] = c.split(/\r?\n/).filter(Boolean);
