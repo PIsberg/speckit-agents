@@ -1910,7 +1910,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 990 tests:
+`npm test` runs 991 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1924,7 +1924,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 283 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
-| [`test/media.test.mjs`](test/media.test.mjs) | 12 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566) |
+| [`test/media.test.mjs`](test/media.test.mjs) | 13 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566); and vhs 2 on Windows, refused before any folder is made (#592, Windows only) |
 | [`test/e2e.test.mjs`](test/e2e.test.mjs) | 84 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 5 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 29 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), a missing path a shallow clone cannot place, and the test-first check in one, reported as unchecked (#572, #578), the test-first check bounded to the feature's commits (#580) and a stub commit's type declarations (#581), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
@@ -3036,7 +3036,8 @@ The GIFs under [What it looks like](#what-it-looks-like) and the board's screens
 [Board mod](#board-mod-experimental) come from the [vhs](https://github.com/charmbracelet/vhs)
 tapes in `docs/media/`. To record them again, with vhs, `specify`, `claude`, git, ffmpeg and
 tesseract (with its English language data; `TESSDATA_PREFIX`, if set, must name a folder that holds
-`eng.traineddata`) on your PATH:
+`eng.traineddata`) on your PATH, and on Windows a vhs 0.x release with ttyd (vhs 2 leaves stale cells on the screen
+there, #568, so the script refuses it before it makes any folder, #592):
 
 ```sh
 node docs/media/record.mjs                 # all five; makes live Haiku calls

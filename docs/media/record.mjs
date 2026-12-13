@@ -3,7 +3,8 @@
 // Claude Code session (Haiku, main session and subagents: the scratch copies of the agents are set
 // to `model: haiku`) in a throwaway Spec Kit repo, so a run costs a little and the output differs
 // from run to run. Needs vhs, specify, claude and git on PATH, and ffmpeg and tesseract (with its
-// English language data) for the check of every frame.
+// English language data) for the check of every frame. On Windows vhs must be a 0.x release with ttyd: vhs 2
+// leaves stale cells there, and a recording is refused with it (#568, #592).
 //
 //   node docs/media/record.mjs                  all tapes
 //   node docs/media/record.mjs pipeline         only the named tapes
@@ -18,13 +19,14 @@
 // GIF and screenshot before committing it: OCR can misread a name, and the usage line can show other
 // account details.
 // The startup logo names your plan; no setting hides it, and the README's GIFs keep it (#63).
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frameText, identities, publish, sessionEnv } from './leaks.mjs';
 import { recordWrites, workProblem } from '../../tools/work-dir.mjs';
+import { vhsProblem } from '../../tools/live-board.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
@@ -213,6 +215,15 @@ const unknown = wanted.filter((t) => !TAPES.includes(t));
 if (unknown.length) fail(`unknown tape ${unknown.join(', ')}; choose from ${TAPES.join(', ')}`);
 const problem = workProblem(work, recordWrites(TAPES), 'record.mjs');
 if (problem) fail(problem);
+// #592: a GIF recorded on Windows with vhs 2 could carry the stale cells live-board's screens showed (#568);
+// refused before any folder is made.
+// --setup-only runs no vhs.
+if (!setupOnly) {
+  let vhsVersion = '';
+  try { vhsVersion = execFileSync('vhs', ['--version'], { encoding: 'utf8' }); } catch { /* not on PATH: the first tape says so */ }
+  const vhsRefused = vhsProblem(vhsVersion, process.platform);
+  if (vhsRefused) fail(vhsRefused);
+}
 
 // --setup-only leaves the repo for you to use after the script exits, when the drive letter is gone
 // and hook paths written through it would point nowhere.
