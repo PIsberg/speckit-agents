@@ -1810,3 +1810,20 @@ lines. The count checks that a line is cited, not that it is the right line, and
 seeded eval fixtures on the three-task `sum` repo, not from full feature runs. The prompt's rule
 (`agents/spec-auditor.md`: a location as file:line for every finding) holds without a hook, so none was added.
 security-reviewer had one transcript, without a report, so its half is not counted. Counted twice, by two parsers.
+
+## Decisions a task leaves to the plan (#577)
+
+test-writer and implementer read only `tasks.md`, the tests and the contracts a task names, never `plan.md`,
+`research.md` or `data-model.md`. Counted 2026-12-13 over the kept runs. Writes first: the 40 production files that
+implementers wrote through Write or Edit in 135 transcripts, and the 40 production files changed in the 29 run repos
+still on disk, are each named in the feature's `tasks.md` (all 40 in the repos fall within an implementer's run; only
+`src/math.js`, `src/stats.js` and `src/text.js`, so the check has little power). Decisions are where it leaks: 89 of
+the 197 task lines in those repos mention `plan.md`, `research.md`, `data-model.md` or a decision ID, and in a
+sample of 23 of them 7 leave the decision to the pointer alone (`as plan.md Design gives them`, `plan.md DN1-DN4`,
+`counting per plan.md N2`), from 7 different runs. Seen in the reports and the code: an implementer in
+`speckit-runs-2026-11-20/114-sbs-3` guessed the order of two checks a task left to the plan's Design ("I didn't read
+plan.md, so I guessed the order"), and the shipped word pattern of `live/1127b/large1` and `live/1127b/large3`
+(2026-11-27) is not the one their `plan.md` chose, with every test green. So the architect states in each task what
+a decision fixes for it, and spec-auditor rates a task that leaves it to a pointer alone HIGH: until the architect's
+rule takes hold, that can cost an audit round in about half the runs, at the sample's rate. Counted by this session
+and by a fable-model review with its own scripts.

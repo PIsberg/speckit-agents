@@ -334,6 +334,33 @@ test('installed architect excuses a rule of how the work is done when it writes 
   assert.ok(architect.indexOf(rule) < architect.indexOf('## Report'), 'in the Process');
 });
 
+// #577: test-writer and implementer read only tasks.md, the tests and the contracts a task names, never plan.md,
+// research.md or data-model.md. Tasks that left a decision to plan.md by a pointer alone ("Follow plan.md Design:
+// check order", "plan.md DN1-DN4") lost it: an implementer guessed the order, and in two runs the shipped pattern
+// was not the one plan.md chose (docs/measurements.md, "Decisions a task leaves to the plan"). So the architect states in the task
+// what a decision fixes, and spec-auditor rates a task that leaves it to the pointer HIGH, owned by the architect.
+test('#577: architect states in each task what plan.md decides for it, and spec-auditor rates a pointer alone HIGH', () => {
+  const implementer = flat(installedAgent('implementer'));
+  const writer = flat(installedAgent('test-writer'));
+  assert.match(implementer, /`plan\.md`, `research\.md` and `data-model\.md` stay unread/, 'premise: implementer reads no plan');
+  assert.match(writer, /`plan\.md`, `research\.md` and the rest of the spec stay unread/, 'premise: test-writer reads no plan');
+  const architect = flat(installedAgent('architect'));
+  const rule = /Every task states what a decision in `plan\.md`, `research\.md` or `data-model\.md` fixes for it.*?\.(?= |$)/.exec(architect)?.[0] ?? '';
+  assert.match(rule, /not the ID alone/, 'the ID beside the decision, never instead of it');
+  assert.match(rule, /a test task what its tests can fail on \(a pattern, a message, an edge case's result\)/, 'test tasks too, since test-writer reads no plan');
+  assert.match(rule, /an implementation task what no test holds \(the order of the checks\)/, 'and implementation tasks');
+  assert.match(architect, /test-writer and implementer read none of them/, 'and why');
+  assert.match(architect, /point to it elsewhere by its ID \([^)]*\), except what a task needs from `plan\.md`/, 'the say-it-once rule gives way only there');
+  assert.match(architect, /spell out each case or its expected text beyond what a decision fixes/, 'the test-task rule leaves room for it');
+  const auditor = flat(installedAgent('spec-auditor'));
+  const check = /A task that leaves behaviour to `plan\.md`, `research\.md` or `data-model\.md` by a pointer alone.*?\.(?= |$)/.exec(auditor)?.[0] ?? '';
+  assert.match(check, /HIGH, owned by the architect/, 'routes a revision: MEDIUM is never routed');
+  assert.match(check, /test-writer and implementer read none of the three/, 'and says why');
+  assert.match(auditor, /Report every such task as one finding, citing each task's line/, 'one revision clears them all');
+  assert.match(auditor, /A pointer beside the stated behaviour is fine, as is one to behaviour a cited FR, a contract the task names or the slice's test task states/, 'a harmless pointer is no finding');
+  assert.ok(auditor.indexOf(check) < auditor.indexOf('## Verdict'), 'in the Process');
+});
+
 // #298: in the full run of 2026-11-11 spec-gatekeeper asked for a test of behaviour the code already had.
 // The test passes at once, so only breaking the code shows it can fail, and test-writer may not write
 // there: told to break src/, it was denied and ended BLOCKED with its tests committed, then RED for tests

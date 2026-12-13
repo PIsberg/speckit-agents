@@ -59,7 +59,8 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
 - Prompt rules with a half in the skill and a half in an agent (the `## Open Decisions` section, the
   `dictated:` prefix, a `contested` finding and where its ruling is recorded, `Spec:` lines, `last round`, `worktree`,
   the architect's `Round <n>:` report lines, answers that take every recommendation), the Bash `timeout` sentence of the four
-  agents that run tests, and the agent body lengths README.md states are held together by
+  agents that run tests, the architect's rule that a task states what a plan decision fixes for it with
+  spec-auditor's HIGH for a pointer alone (#577), and the agent body lengths README.md states are held together by
   `test/install.test.mjs`. The skill's rule to commit with the next launch relies on Claude Code running
   one message's calls in order, its side-by-side slices on calls in one message running together and on
   a worktree starting from the last commit; `test/e2e.test.mjs` pins all three. patcher's skip of a read after a

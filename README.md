@@ -396,7 +396,7 @@ a mandatory hook that runs first) stays as the skill wrote it, under a `note:` l
 [measurements](docs/measurements.md#spec-kits-setup-calls-in-agent-transcripts-461)). The agent file
 adds only what Spec Kit does not say: its inputs, its lane, and the shape of its report. The Model column is the
 shipped tier; `node install.mjs --models` picks another ([Installer options](#installer-options)). Those bodies
-are 32 to 112 lines long, blank lines not counted; the architect's is the longest. `patcher` runs no
+are 32 to 116 lines long, blank lines not counted; the architect's is the longest. `patcher` runs no
 Spec Kit phase, so its 34-line body carries the whole job. `test/install.test.mjs` counts them.
 
 ### Why the prompts are short
@@ -841,7 +841,11 @@ and whatever files it reads. So the skill passes each agent only what its Inputs
 and never the chat, the product owner's questions and answers, or another agent's full report.
 implementer gets the slice's task IDs and test-writer's report for them, and its own prompt tells
 it to read `tasks.md`, the failing tests and the code they touch, not `spec.md`, `plan.md`,
-`research.md` or `data-model.md`. The tests are its spec.
+`research.md` or `data-model.md`. The tests are its spec. test-writer reads no plan either, so the architect
+states in each task what a decision in the plan fixes for it (a pattern, a message, an order of checks), not only
+the decision's ID, and spec-auditor rates a task that leaves it to a pointer alone HIGH: before that rule an
+implementer guessed an order a task left to the plan, and two runs shipped a pattern the plan had not chosen
+([#577](https://github.com/PIsberg/speckit-agents/issues/577), [measured](docs/measurements.md#decisions-a-task-leaves-to-the-plan-577)).
 
 Every agent starts without Claude Code's `CLAUDE.md` files, the user's and the project's
 (`omitClaudeMd: true` in its frontmatter). The three agents that cannot write, spec-auditor,
@@ -1906,7 +1910,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 987 tests:
+`npm test` runs 988 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1916,7 +1920,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 11 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 15 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 13 of the 15 fail on Windows (12 of 14 elsewhere, where the PowerShell case is skipped), and the other two, the skills loaded and the untrusted hooks, depend on no hook |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
-| [`test/install.test.mjs`](test/install.test.mjs) | 183 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
+| [`test/install.test.mjs`](test/install.test.mjs) | 184 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 272 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
