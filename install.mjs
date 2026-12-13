@@ -76,6 +76,11 @@ const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(SRC, 
 const BUILD = buildOf(SRC);
 const STAMPED = `${MARKER} (speckit-agents ${VERSION}, build ${BUILD})`;
 const HOOK_FILE = 'speckit-team.mjs';
+// #571, measured 2026-12-13 on Claude Code 2.1.346 and Codex 0.166.0: a hook that outlives its timeout lets the tool
+// call through on both hosts, with no word to the agent. The hook's own waits come to a few seconds (a lock, a busy
+// rename), but a stalled Windows runner has stretched 15 s of work to 147 s (#329), so the timeout sits far above that.
+// A hook that never answers holds the agent this long.
+const HOOK_TIMEOUT_S = 120;
 // The drift check the hook loads from beside itself at spec-gatekeeper's APPROVED (#228).
 const DRIFT_FILE = 'speckit-drift.mjs';
 const AGENTS = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer', 'patcher'];
@@ -345,14 +350,14 @@ function withGates(current, addGates) {
       if (!isGate(g)) return [g];
       if (!wanted || placed) return [];
       placed = true;
-      return [{ ...g, matcher: wanted.matcher, hooks: [{ ...g.hooks.find((h) => String(h.command ?? '').includes(HOOK_FILE)), type: 'command', command: hookCommand(wanted.mode ?? 'gate'), timeout: 15 }] }];
+      return [{ ...g, matcher: wanted.matcher, hooks: [{ ...g.hooks.find((h) => String(h.command ?? '').includes(HOOK_FILE)), type: 'command', command: hookCommand(wanted.mode ?? 'gate'), timeout: HOOK_TIMEOUT_S }] }];
     });
     if (!hooks[event].length) delete hooks[event];
   }
   if (addGates) {
     for (const { event, matcher, mode = 'gate' } of SETTINGS_GATES) {
       if (!(hooks[event] ?? []).some(isGate)) {
-        (hooks[event] ??= []).push({ matcher, hooks: [{ type: 'command', command: hookCommand(mode), timeout: 15 }] });
+        (hooks[event] ??= []).push({ matcher, hooks: [{ type: 'command', command: hookCommand(mode), timeout: HOOK_TIMEOUT_S }] });
       }
     }
   }
@@ -640,7 +645,8 @@ let settingsBackup = manifest?.settingsBackup ?? null;
 if (same(nextSettings, settings) && settingsText !== null) {
   log('unchanged', settingsFile);
 } else {
-  if (settingsText !== null && !settingsBackup) {
+  // A file this installer created is its own, not the user's: an upgrade that rewrites it takes no backup (#571).
+  if (settingsText !== null && !settingsBackup && !manifest?.createdSettings) {
     settingsBackup = `settings.json${BACKUP}`;
     log('backup', `${settingsFile} -> ${settingsBackup}`);
     if (!dryRun) fs.writeFileSync(abs(settingsBackup), settingsText);
@@ -835,7 +841,7 @@ function installHost() {
   const ENTRIES = [{ event: 'PreToolUse', matcher: '.*' }, { event: 'PostToolUse', matcher: '.*wait.*' }, { event: 'UserPromptSubmit' },
     { event: 'SubagentStart', matcher: '.*' }, { event: 'SubagentStop', matcher: '.*' }];
   const mine = (g) => (g.hooks ?? []).some((h) => String(h.command ?? '').includes(HOOK_FILE));
-  const group = ({ matcher }) => ({ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: 'command', command, timeout: 15 }] });
+  const group = ({ matcher }) => ({ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_S }] });
   // The team's entries updated where they stand, added where they are missing, or taken out; the user's own keep
   // their place, and a list is dropped only when taking ours out emptied it.
   const withEntries = (obj, add) => {
@@ -962,7 +968,8 @@ function installHost() {
   let hooksBackup = record?.hooksBackup ?? null;
   if (same(next, current) && hooksText !== null) log('unchanged', hooksFile);
   else {
-    if (hooksText !== null && !hooksBackup) {
+    // A file this installer created is its own, not the user's: an upgrade that rewrites it takes no backup (#571).
+    if (hooksText !== null && !hooksBackup && !record?.createdHooksFile) {
       hooksBackup = `hooks.json${BACKUP}`;
       log('backup', `${hooksFile} -> ${hooksBackup}`);
       if (!dryRun) fs.writeFileSync(at(hooksBackup), hooksText);

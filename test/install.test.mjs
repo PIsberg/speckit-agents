@@ -1072,6 +1072,22 @@ test('install then uninstall into an empty config dir leaves it empty', () => {
   assert.deepEqual(roundTrip(dir), []);
 });
 
+// #571: an upgrade rewrites the installer's own entries (a hook timeout of 15 s became 120 s). A settings.json the
+// installer created is not the user's, so it takes no backup of it, and uninstall still leaves the folder empty.
+test('#571: install, an upgrade that rewrites the hook entries, then uninstall, leaves an empty config dir empty', () => {
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  const f = path.join(dir, 'settings.json');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replaceAll('"timeout": 120', '"timeout": 15'));
+  const up = install(dir);
+  assert.equal(up.status, 0, up.stderr + up.stdout);
+  assert.ok(gates(JSON.parse(fs.readFileSync(f, 'utf8'))).length > 0);
+  assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /"timeout": 15\b/, 'the upgrade raises the timeout');
+  const u = install(dir, '--uninstall');
+  assert.equal(u.status, 0, u.stderr + u.stdout);
+  assert.deepEqual(fs.readdirSync(dir).sort(), []);
+});
+
 for (const [name, text] of [
   ['CRLF with 4 spaces', '{\r\n    "model": "opus",\r\n    "hooks": {\r\n        "PreToolUse": []\r\n    }\r\n}\r\n'],
   ['compact one line with inline arrays', '{"model":"opus","permissions":{"deny":["Grep","Glob"]}}'],
