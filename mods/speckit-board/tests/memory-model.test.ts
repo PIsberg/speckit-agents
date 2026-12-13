@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   EMPTY_MEMORY, MEMORY_VERSION, addPrompt, configDirOf, firstLine, forgetAll, forgetGoneFolders, isRecorded, memoryFileFor,
-  memoryNoticeText, parentFolder, parseMemory, pinNote, removeNote, setHistory, setStatus,
+  MEMORY_TRIES, NotKept, keepAtVersion, memoryNoticeText, parentFolder, parseMemory, pinNote, removeNote, setHistory, setStatus, statVersion,
 } from '../hooks/memory'
 
 // 013-board-standalone-memory: the memory's rules, as pure functions on the memory just read.
@@ -421,4 +421,84 @@ test('#548 one call checks at most 20 folder files, from a moving start, so the 
   expect(moved).toHaveLength(40)
   expect(moved).toContain(last)
   expect(await forgetGoneFolders(CFG, disk({ ...files }, ['/work']).io, 41)).toEqual(moved)
+})
+
+// #546: a change is written only while the memory stands at the version it had before the read. A fake io
+// logs each call; `versions` are what successive stats answer (the last repeats), `lands` each write's answer.
+function versionedIo(versions: (number | undefined)[], lands: boolean[] = [true]) {
+  const log: string[] = []
+  let stats = 0
+  let writes = 0
+  return {
+    log,
+    version: async () => { const v = versions[Math.min(stats++, versions.length - 1)]; log.push(`version ${v}`); return v },
+    write: async (text: string, ifVersion: number | undefined) => {
+      log.push(`write ${text} at ${ifVersion}`)
+      return lands[Math.min(writes++, lands.length - 1)]!
+    },
+  }
+}
+const reads = (log: string[], made: () => Promise<unknown> | unknown) => async () => { log.push('read'); return made() as never }
+
+test('#546 keepAtVersion reads the version before the file and writes at that version', async () => {
+  const io = versionedIo([3])
+  expect(await keepAtVersion(io, reads(io.log, () => ({ write: 'x', done: 'kept' })))).toEqual({ value: 'kept', wrote: true })
+  expect(io.log).toEqual(['version 3', 'read', 'write x at 3'])
+})
+
+test('#546 on a miss it reads the version and the file again and applies the change to what is there', async () => {
+  const io = versionedIo([3, 4], [false, true])
+  let n = 0
+  const kept = await keepAtVersion(io, reads(io.log, () => ({ write: `x${++n}`, done: n })))
+  expect(kept).toEqual({ value: 2, wrote: true })
+  expect(io.log).toEqual(['version 3', 'read', 'write x1 at 3', 'version 4', 'read', 'write x2 at 4'])
+})
+
+test('#546 after MEMORY_TRIES misses in a row it gives up with NotKept, having tried that many times', async () => {
+  const io = versionedIo([1], [false])
+  let thrown: unknown = null
+  try { await keepAtVersion(io, reads(io.log, () => ({ write: 'x', done: 'kept' }))) } catch (err) { thrown = err }
+  expect(MEMORY_TRIES).toBe(5)
+  expect(thrown instanceof NotKept).toBe(true)
+  expect((thrown as Error).message).toBe('another session held or changed it 5 times in a row')
+  expect(io.log.filter(l => l === 'read')).toHaveLength(5)
+  expect(io.log.filter(l => l.startsWith('write'))).toHaveLength(5)
+})
+
+test('#546 an absent file is written only while still absent (version 0); with no version it writes plainly', async () => {
+  const absent = versionedIo([0])
+  await keepAtVersion(absent, reads(absent.log, () => ({ write: 'x', done: 1 })))
+  expect(absent.log).toEqual(['version 0', 'read', 'write x at 0'])
+  const plain = versionedIo([undefined])
+  expect(await keepAtVersion(plain, reads(plain.log, () => ({ write: 'x', done: 1 })))).toEqual({ value: 1, wrote: true })
+  expect(plain.log).toEqual(['version undefined', 'read', 'write x at undefined'])
+})
+
+test('#546 a change with nothing to write writes nothing', async () => {
+  const io = versionedIo([2])
+  expect(await keepAtVersion(io, reads(io.log, () => ({ done: 'same' })))).toEqual({ value: 'same', wrote: false })
+  expect(io.log).toEqual(['version 2', 'read'])
+})
+
+test('#546 a file read as unreadable while its version moved is read again; one that stood still is answered', async () => {
+  const moving = versionedIo([2, 3, 3, 3])
+  let n = 0
+  const kept = await keepAtVersion(moving, reads(moving.log, () => (++n === 1 ? { unreadable: 'M-1' } : { write: 'x', done: 'kept' })))
+  expect(kept).toEqual({ value: 'kept', wrote: true })
+  expect(moving.log).toEqual(['version 2', 'read', 'version 3', 'version 3', 'read', 'write x at 3'])
+  const still = versionedIo([2])
+  expect(await keepAtVersion(still, reads(still.log, () => ({ unreadable: 'M-1' })))).toEqual({ value: 'M-1', wrote: false })
+  expect(still.log).toEqual(['version 2', 'read', 'version 2'])
+  const unversioned = versionedIo([undefined])
+  expect(await keepAtVersion(unversioned, reads(unversioned.log, () => ({ unreadable: 'M-1' })))).toEqual({ value: 'M-1', wrote: false })
+  expect(unversioned.log).toEqual(['version undefined', 'read'])
+})
+
+test('#546 statVersion: the version; 0 only for a stat that ends failed: ENOENT; none for a link or another refusal', async () => {
+  expect(await statVersion(async () => ({ version: 7 }))).toBe(7)
+  expect(await statVersion(async () => ({}))).toBeUndefined()
+  expect(await statVersion(async () => ({ version: 7, isLink: true }))).toBeUndefined()
+  expect(await statVersion(async () => { throw new Error('fs.stat C:\\x\\m.json failed: ENOENT') })).toBe(0)
+  expect(await statVersion(async () => { throw new Error('refused: /ENOENT-notes/m.json is outside the sandbox') })).toBeUndefined()
+  expect(await statVersion(async () => { throw new Error('fs.stat /m.json failed: EACCES') })).toBeUndefined()
 })

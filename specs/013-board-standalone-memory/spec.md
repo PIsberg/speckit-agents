@@ -89,7 +89,7 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 ### Edge Cases
 
 - The kept memory is empty or not readable as intended: the board draws as it does today, shows one notice line saying the memory was not read, does not write over it (only `forget` does), and never throws or blocks a prompt. A memory never written is empty, with no notice.
-- Two sessions in the same repository at once: neither loses the other's entries or statuses, unless both change the memory within the same millisecond or so (plan D4), when the later change wins.
+- Two sessions in the same repository at once: neither loses the other's entries or statuses, unless both change the memory within the same millisecond or so (plan D4), when the later change wins; on a Claude Code whose writes take a version, only beside a session on an older one or with another config folder (#546, plan D4).
 - A repository with no Spec Kit: the history, tips and notes still work; the feature progress part shows `no feature`.
 - The user clears the board with `/speckit-board clear`: it does not erase the memory (clear stays about finished agents); a separate `forget` empties it.
 - Prompts containing secrets: only the first line, cut at 120 characters, is kept, and `forget` removes all of it.
@@ -113,7 +113,7 @@ The user pins a short note from the pane or by a command (`remember to rerun the
 - **FR-010**: Memory MUST be kept per repository (outside a git repository, per folder, under the Claude Code config folder, #548), on the user's machine only, and MUST NOT be written into the repository's tracked files or sent anywhere.
 - **FR-011**: The user MUST be able to run `forget` to delete all kept prompts, tips and notes of the repository, and afterwards no kept file MUST hold any of their text.
 - **FR-012**: The memory MUST hold at most 200 prompts, 200 tips and 50 notes per repository; at the limit the oldest `done`, `dropped`, `tried` or `skipped` entry goes first, and an open one goes only when nothing else can.
-- **FR-013**: Concurrent sessions in one repository MUST NOT lose each other's entries or status changes: each change re-reads the kept memory and writes it at once, so only two changes within the same millisecond or so can collide, the later one winning (plan D4).
+- **FR-013**: Concurrent sessions in one repository MUST NOT lose each other's entries or status changes: each change re-reads the kept memory and writes it at once, so only two changes within the same millisecond or so can collide, the later one winning (plan D4), and on a Claude Code whose writes take a version only a session on an older one or with another config folder can (#546).
 - **FR-014**: The board MUST NOT delay, deny or change any prompt, tool call or agent action because of the memory, including when the memory is unreadable, full or locked, and the failure MUST show as one notice line.
 - **FR-015**: With a team run in progress, the team view MUST draw as it does without this feature.
 - **FR-016**: The feature MUST work on Windows, macOS and Linux.
