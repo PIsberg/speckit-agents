@@ -396,7 +396,7 @@ a mandatory hook that runs first) stays as the skill wrote it, under a `note:` l
 [measurements](docs/measurements.md#spec-kits-setup-calls-in-agent-transcripts-461)). The agent file
 adds only what Spec Kit does not say: its inputs, its lane, and the shape of its report. The Model column is the
 shipped tier; `node install.mjs --models` picks another ([Installer options](#installer-options)). Those bodies
-are 32 to 112 lines long, blank lines not counted; the architect's is the longest. `patcher` runs no
+are 32 to 116 lines long, blank lines not counted; the architect's is the longest. `patcher` runs no
 Spec Kit phase, so its 34-line body carries the whole job. `test/install.test.mjs` counts them.
 
 ### Why the prompts are short
@@ -841,7 +841,11 @@ and whatever files it reads. So the skill passes each agent only what its Inputs
 and never the chat, the product owner's questions and answers, or another agent's full report.
 implementer gets the slice's task IDs and test-writer's report for them, and its own prompt tells
 it to read `tasks.md`, the failing tests and the code they touch, not `spec.md`, `plan.md`,
-`research.md` or `data-model.md`. The tests are its spec.
+`research.md` or `data-model.md`. The tests are its spec. test-writer reads no plan either, so the architect
+states in each task what a decision in the plan fixes for it (a pattern, a message, an order of checks), not only
+the decision's ID, and spec-auditor rates a task that leaves it to a pointer alone HIGH: before that rule an
+implementer guessed an order a task left to the plan, and two runs shipped a pattern the plan had not chosen
+([#577](https://github.com/PIsberg/speckit-agents/issues/577), [measured](docs/measurements.md#decisions-a-task-leaves-to-the-plan-577)).
 
 Every agent starts without Claude Code's `CLAUDE.md` files, the user's and the project's
 (`omitClaudeMd: true` in its frontmatter). The three agents that cannot write, spec-auditor,
@@ -1906,7 +1910,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 987 tests:
+`npm test` runs 990 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -1916,7 +1920,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 11 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 15 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 13 of the 15 fail on Windows (12 of 14 elsewhere, where the PowerShell case is skipped), and the other two, the skills loaded and the untrusted hooks, depend on no hook |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
-| [`test/install.test.mjs`](test/install.test.mjs) | 183 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
+| [`test/install.test.mjs`](test/install.test.mjs) | 184 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 272 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
@@ -1925,9 +1929,9 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 5 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 29 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), a missing path a shallow clone cannot place, and the test-first check in one, reported as unchecked (#572, #578), the test-first check bounded to the feature's commits (#580) and a stub commit's type declarations (#581), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
-| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 11 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566) |
+| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 13 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566), and vhs 2 refused on Windows, where it leaves stale cells, before any folder is made (#568; that run on Windows only) |
 | [`test/eval.test.mjs`](test/eval.test.mjs) | 45 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm` and a `ref:` arm's worktree at the commit its ref names now (moved, or refused under `--resume`), a run stopped at its limit or from outside taking its session with it (#565, stand-ins for `full-run.mjs` and `claude`), and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
-| [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), each shown failing on a violating skill |
+| [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), and a skill file Antigravity reads whole in one read (46,080 bytes, 800 lines, #576), each shown failing on a violating skill |
 | [`test/full-run.test.mjs`](test/full-run.test.mjs) | 50 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, an `--out` that is not a run's folder (or holds the `--draft`) refused with nothing removed, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, the gate fixtures against the test-first check (#580), and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)); and `tools/factory.mjs` with stand-ins for `claude` and `gh`: its triage, its arguments, the issues it asks for, an issue's cost ceiling and a later round's share of it, and a pull request's checks read as green, red, pending or absent ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
 | [`test/runner.test.mjs`](test/runner.test.mjs) | 5 | `tools/test.mjs`: the files it lists, that it runs them under its own node with the options given and exits as they did, and that `setup.sh` and `setup.ps1` refuse a stand-in Node 16 by name |
 | [`test/rules.test.mjs`](test/rules.test.mjs) | 2 | [docs/rules.md](docs/rules.md) against the skills and agents: an entry with the current fingerprint and a tag for every section, and a new, changed or dropped section named on a copy ([#232](https://github.com/PIsberg/speckit-agents/issues/232)) |
@@ -2021,7 +2025,7 @@ is installed. It calls the file rather than `npx --no-install eslint` because, w
 
 A second job, `live-board`, runs the board's interactive checks on Linux and macOS
 ([#116](https://github.com/PIsberg/speckit-agents/issues/116)): it installs vhs from its
-release at the version and checksum the job's `env:` pins, and ttyd and ffmpeg from apt or Homebrew, then runs
+release at the version and checksum the job's `env:` pins, and ffmpeg from apt or Homebrew (vhs 2 needs no ttyd), then runs
 `node tools/live-board.mjs`, `node tools/live-board.mjs pane` and `node tools/live-board.mjs memory`, a real interactive Claude Code
 session against the fake API ([Board mod](#board-mod-experimental)). A failed check fails the job and
 keeps the screens vhs wrote as an artifact.
@@ -3003,7 +3007,8 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 See [`CLAUDE.md`](CLAUDE.md), the index of the docs on working here, [docs/HARNESS.md](docs/HARNESS.md) for the commands and [docs/TESTING.md](docs/TESTING.md) for the tests. In short: edit `agents/`, `hooks/`, `skills/` or `install.mjs`, run
 `npm test`, rerun the installer, and do the [live check](#live-check) if you touched how a hook is
 wired. After changing what the board draws or what its buttons do, run `node tools/live-board.mjs`
-(vhs, git and `claude` on your PATH; about 70 s, no model calls): it types the keys of feature 004's
+(vhs, ffmpeg, git and `claude` on your PATH, and on Windows a vhs 0.x release with ttyd: vhs 2.0.0 leaves
+stale cells there, so the tool refuses vhs 2, #568; about 70 s, no model calls): it types the keys of feature 004's
 checks L3 to L6 into an interactive session, writes every screen as text, and prints each check's
 result. `node tools/live-board.mjs pane` presses the pane's `[ clear ]` instead of the band's, and
 `node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls.

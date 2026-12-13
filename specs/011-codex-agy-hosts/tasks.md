@@ -253,7 +253,8 @@ Antigravity payloads, in CI; the written live check on a real login.
 
 - [ ] T028 [US4] Measure Antigravity on the installed release (D3 A), after the owner confirms the
   prompts: the rows research.md lists as to measure, among them what a failed `PreInvocation` hook does
-  to the turn (D4). Record each payload under new
+  to the turn (D4), and whether a typed `/speckit-team` is read on demand or inlined, with markers past byte
+  24,000 and byte 46,080 of its body, in the TUI and with `-p` (D5). Record each payload under new
   `test/fixtures/hosts/antigravity/`, update research.md and `docs/hosts.md`'s measured rows, and move
   `package.json`'s `config.antigravity` to the version measured (FR-018 (No test: the measurement the
   tests of T029 to T033 run on)).

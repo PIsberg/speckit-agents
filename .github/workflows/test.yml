@@ -92,8 +92,8 @@ jobs:
 
   # The board's interactive checks, feature 004's L3 to L6: tools/live-board.mjs lets vhs drive a real
   # Claude Code session against a fake API (no login, no model, $0) and fails on a failed check. On
-  # Linux and macOS; vhs comes from its release with the checksum pinned, ttyd and ffmpeg from apt or
-  # Homebrew (#116). Windows is not in the matrix; the tool's runs there are in docs/live-results.md.
+  # Linux and macOS; vhs comes from its release with the checksum pinned, ffmpeg from apt or Homebrew (#116;
+  # vhs 2 needs no ttyd, #568). Windows is not in the matrix; the tool's runs there are in docs/live-results.md.
   live-board:
     strategy:
       fail-fast: false
@@ -102,9 +102,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # vhs is a release binary, which Dependabot cannot see: its version and checksums move together here.
     env:
-      VHS_VERSION: 0.12.1
-      VHS_SHA256_LINUX: eb33787a5b1cebf91fe0b18bd231e2d71d36c1ff4babd99ddac1a6ab411efd10
-      VHS_SHA256_MACOS: b5b524ed60c949eb80dfb685a18eeb135eb863c97f7279689b4e153363cd27c5
+      VHS_VERSION: 2.0.0
+      VHS_SHA256_LINUX: d6c9a967824f4e324194c042f40bc692dc8441c0d60028d38ec8cb6f4924293b
+      VHS_SHA256_MACOS: a963b55d65031d8afc49fb8bf5093a552c18da23d89ed1769dc7ce93af7c4aa7
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -119,25 +119,25 @@ jobs:
         env:
           CLAUDE_CODE_TAG: ${{ inputs.claude-code }}
         run: npm install -g --allow-scripts=@anthropic-ai/claude-code "@anthropic-ai/claude-code@${CLAUDE_CODE_TAG:-$(node -p "require('./package.json').config.claudeCode")}"
-      - name: Install vhs, ttyd and ffmpeg (Linux)
+      - name: Install vhs and ffmpeg (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ttyd ffmpeg
+          sudo apt-get install -y ffmpeg
           curl -fsSL -o "$RUNNER_TEMP/vhs.tar.gz" "https://github.com/charmbracelet/vhs/releases/download/v$VHS_VERSION/vhs_${VHS_VERSION}_Linux_x86_64.tar.gz"
           echo "$VHS_SHA256_LINUX  $RUNNER_TEMP/vhs.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/vhs.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/vhs_${VHS_VERSION}_Linux_x86_64" >> "$GITHUB_PATH"
       # macos-latest is Apple silicon.
-      - name: Install vhs, ttyd and ffmpeg (macOS)
+      - name: Install vhs and ffmpeg (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install ttyd ffmpeg
+          brew install ffmpeg
           curl -fsSL -o "$RUNNER_TEMP/vhs.tar.gz" "https://github.com/charmbracelet/vhs/releases/download/v$VHS_VERSION/vhs_${VHS_VERSION}_Darwin_arm64.tar.gz"
           echo "$VHS_SHA256_MACOS  $RUNNER_TEMP/vhs.tar.gz" | shasum -a 256 -c -
           tar -xzf "$RUNNER_TEMP/vhs.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/vhs_${VHS_VERSION}_Darwin_arm64" >> "$GITHUB_PATH"
-      - run: vhs --version && ttyd --version && claude --version
+      - run: vhs --version && claude --version
       - name: L3 to L6, pressing the band's [ clear ]
         run: node tools/live-board.mjs band "$RUNNER_TEMP/live-band"
       # Neither `claude plugin validate` nor `claude plugin test` type-checks the mod, and the types it is

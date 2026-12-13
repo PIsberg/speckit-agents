@@ -284,18 +284,19 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Other features' artifacts are not inputs. text, unseen (cost).
 
 ### agents/architect.md: Process
-<!-- fingerprint: 99a18c08 -->
+<!-- fingerprint: 7e9abaab -->
 - Stop on a `[NEEDS CLARIFICATION]` marker. text.
 - A first plan runs `phase plan` and follows speckit-plan, then speckit-tasks, from what it prints, a revision does not run it. pinned; script `phase` (`test/hook-phase.test.mjs`, #461); e2e that nothing is preloaded (#257); no hook.
 - Minimal design; recovery machinery only where an FR or rule demands it. text; spec-auditor checks.
 - Grep for an existing function before a task adds one. pinned; spec-auditor checks (HIGH).
-- Each fact once; write `research.md`, `data-model.md`, `contracts/`, `quickstart.md` only when needed. pinned (facts once), text.
+- Each fact once, except what a task needs from `plan.md`, `research.md` or `data-model.md`; write `research.md`, `data-model.md`, `contracts/`, `quickstart.md` only when needed. pinned (facts once), text.
 - Slices: one behaviour each, every task in one slice. pinned.
 - Every FR is cited by a test task or excused by `No test: <reason>` right after it, which excuses only that ID and those the reason names. hook `ends --record`: at spec-gatekeeper's APPROVED an FR in no test line naming the feature's number and not excused that way is refused (#235); a cited ID any task of the feature excuses is not asked of a test task's files (#299).
 - A test task cites only what a test can fail on; a rule of how the work is done gets its `No test:` on the task that carries it out, in the first `tasks.md`. pinned (#299); no hook: a process rule a test task cites unexcused is refused at spec-gatekeeper's APPROVED, which is late. Whether the architect follows it is unseen in a run.
 - Every requirement of spec.md is cited by a test task that names its test file, or excused by `No test: <reason>` on some task. hook `lane only` (architect's Stop) and `lane role` send the architect back once while one is not, naming it (#465); the cited-but-unexcused process rule above is still caught only at spec-gatekeeper.
 - Every test task names its test file and the IDs it covers. pinned; hook `ends --record` checks at spec-gatekeeper's APPROVED that the test files hold the IDs (#228).
 - Signatures for stubs; file and symbol for what a task uses. pinned.
+- Every task states what a decision in `plan.md`, `research.md` or `data-model.md` fixes for it, not the decision's ID alone: a test task what its tests can fail on, an implementation task what no test holds; test-writer and implementer read none of them (#577). pinned (`test/install.test.mjs`, with spec-auditor's half); spec-auditor checks (HIGH). Seen before the rule: [measurements](measurements.md#decisions-a-task-leaves-to-the-plan-577).
 - A new file needs no stub, so all its functions go in the round that creates it (#505). pinned; no hook: a later round stubbing into it shows only as more rounds.
 - `[P]` only on disjoint files. text; a merge conflict shows a breach.
 - Check every constitution MUST rule before reporting. text; spec-auditor checks (CRITICAL).
@@ -326,12 +327,13 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - The active feature and the constitution. text.
 
 ### agents/spec-auditor.md: Process
-<!-- fingerprint: 870e989e -->
+<!-- fingerprint: 9e3f4a95 -->
 - speckit-analyze, read-only. hook `scope none`, `lane none` (#412).
 - The first response is `phase analyze`, which prints speckit-analyze with the feature found and the hooks checked, with one read each of the constitution, `spec.md`, `plan.md` and `tasks.md` beside it (#536); no preload, no prerequisite script, no read of `extensions.yml` (#531). pinned; script `phase` (`test/hook-phase.test.mjs`); e2e that the agent starts without the skill; no hook: an auditor that skips the call audits without Spec Kit's detection passes. Seen in the scored audit cases of `tools/eval.mjs` on 2026-11-29: the first call in 18 of 18 launches, 18 of 18 verdicts right.
 - A mandatory hook reported as not run (#461), an optional one never named, nor an `## Extension Hooks` block or a line saying none is mandatory (#511). pinned; the command's own lines say the same and name no optional hook. Seen 2026-11-27: 6 of 6 reports named the optional ones before #511, and 4 of 4 after it still said none was mandatory.
 - Read each artifact once; grep the rest. text, unseen (cost).
 - A second implementation of existing behaviour is HIGH. pinned.
+- A task that leaves behaviour to `plan.md`, `research.md` or `data-model.md` by a pointer alone is HIGH, owned by the architect, all such tasks one finding; a pointer beside the behaviour, or to what a cited FR, a named contract or the slice's test task states, is none (#577). pinned (`test/install.test.mjs`, with architect's half); no hook: a pointer the auditor misses reaches the writers unstated.
 
 ### agents/spec-auditor.md: Verdict
 <!-- fingerprint: 17ab67a7 -->

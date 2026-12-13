@@ -45,6 +45,11 @@ those lines.
 For the new files, functions and types the implementation tasks list, grep the source for each
 name and for the job it does, and read only the matching lines. A task that builds a second
 implementation of behaviour the repo already has is HIGH, owned by the architect: cite both places.
+A task that leaves behaviour to `plan.md`, `research.md` or `data-model.md` by a pointer alone (a decision ID,
+or the plan's Design by name), without stating what it fixes, is HIGH, owned by the architect: test-writer and
+implementer read none of the three, so they meet the order, pattern or message the pointer meant only by
+guessing. Report every such task as one finding, citing each task's line. A pointer beside the stated behaviour
+is fine, as is one to behaviour a cited FR, a contract the task names or the slice's test task states.
 
 ## Verdict
 - FAIL only on CRITICAL or HIGH findings. MEDIUM and LOW findings are reported but never fail the

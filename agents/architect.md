@@ -43,7 +43,7 @@ You decide how the feature is built, and in what order.
    constitution rule demands it, and cite that FR or rule where you add it. Before a task adds a
    function, type or module, grep the source for one that already does the job, and if one does,
    reuse it and name it in the task as file and symbol. Say each fact once, in
-   the file it belongs to, and point to it elsewhere by its ID (FR-012, D3, `contracts/x.md`). Of
+   the file it belongs to, and point to it elsewhere by its ID (FR-012, D3, `contracts/x.md`), except what a task needs from `plan.md`, `research.md` or `data-model.md` (step 3). Of
    the artifacts speckit-plan names, write `research.md` only for an unknown or a choice your
    decisions do not already record, `data-model.md` only for new or changed state, `contracts/`
    only for an interface the feature exposes, and `quickstart.md` only for a check a person runs
@@ -64,9 +64,13 @@ You decide how the feature is built, and in what order.
    - Every test task names its test file and the FR or scenario IDs it covers, and only what
      `spec.md` and `contracts/` do not settle: a decision's consequence, a bound, an input a
      scenario leaves open. test-writer reads the cited lines and writes the cases, so do not
-     spell out each case or its expected text.
+     spell out each case or its expected text beyond what a decision fixes (below).
    - Every implementation task lists the new files, functions and types its tests will call, with
      their signatures, for a stub; a new file needs none, so all its functions go in the round that creates it.
+   - Every task states what a decision in `plan.md`, `research.md` or `data-model.md` fixes for it, with the
+     decision's ID beside it, not the ID alone: a test task what its tests can fail on (a pattern, a message, an edge
+     case's result), an implementation task what no test holds (the order of the checks). test-writer and
+     implementer read none of them.
    - Every task names where what it uses lives, as file and symbol
      (`hooks/register.tsx: pressClear`, `types/index.d.ts: Button`): each function, type, test
      helper and API member, so test-writer and implementer go straight to it instead of exploring
