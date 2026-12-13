@@ -64,7 +64,8 @@ Words this repository uses in a sense of its own. Where a README section explain
   not-implemented signal, made before the tests; the test-first check does not count it as production code.
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
-- **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: production code must
-  come in a commit after the tests that cover it. When the history it reads stops at a shallow clone's boundary, it
-  reports itself unchecked rather than passing or failing (#578).
+- **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's
+  commits, from the one that added its `spec.md` (#580), production code must come in a commit after the tests that
+  cover it. When the history it reads stops at a shallow clone's boundary (#578), or no commit adds the spec (#580), it
+  reports itself unchecked rather than passing or failing.
 - **twin**: a fact kept in two places, held equal by a test ([INVARIANTS.md](INVARIANTS.md)).

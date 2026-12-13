@@ -376,8 +376,8 @@ test('#465: planned() names a spec requirement no test task cites and none excus
   assert.deepEqual(planned(noTasks, 'specs/001-sum'), [], 'no tasks.md yet: nothing');
 });
 
-// #486: Test-First commit causality in git history at spec-gatekeeper's APPROVED. When commits after the base commit
-// modify production files, a test-only commit must precede the first non-stub production commit.
+// #486: Test-First commit causality in git history at spec-gatekeeper's APPROVED. When the feature's commits (here
+// after the root, which holds the spec; #580) modify production files, a test-only commit must precede the first non-stub production commit.
 test('#486: drift with testFirst checks that a test-only commit precedes the first production commit', () => {
   const mk = (commits) => {
     const dir = repo(SUM_TASKS, { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'src/math.js': 'export const add = (a, b) => a + b;\n' });
@@ -417,9 +417,76 @@ test('#486: drift with testFirst checks that a test-only commit precedes the fir
 });
 
 // #496: tools/drift.mjs CLI accepts --spec and --feature <dir>, reports r.unchecked, and full-run.yml passes --allow-scripts=@anthropic-ai/claude-code.
-// #578: the test-first check drops the first commit it sees as the base. In a shallow clone that is the boundary,
-// so the answer followed the depth: a false finding at depth 2, a pass that read nothing at depth 1. Nothing in a
-// shallow clone says where the feature's base is, so the check reports itself unchecked there.
+// #580: the test-first check read the whole history and dropped only the root commit, so a repo with code committed
+// before the team (every real one) got a finding for a feature built test-first, and the gatekeeper's APPROVED was
+// refused. It reads the feature's own commits now: those after the commit that added its spec.md.
+test('drift (#580): the test-first check reads only the feature\'s commits, from the one that added its spec.md', () => {
+  const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
+  const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
+  const PROD_BODY = 'export const sum = (n) => n.reduce((a, b) => a + b, 0);\n';
+  const mk = (feature) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-hist-'));
+    const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+    const commit = (m, files) => { for (const [rel, text] of Object.entries(files)) put(rel, text); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m); };
+    git(dir, 'init', '-q', '-b', 'main');
+    commit('root', { 'README.md': '# app\n' });
+    commit('old code, no tests', { 'src/old.js': 'export const old = 1;\n' });
+    commit('old code and its test together', { 'src/old.js': 'export const old = 2;\n', 'test/old.test.js': '// old\n' });
+    commit('spec: 001', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
+    for (const [m, files] of feature) commit(m, files);
+    return dir;
+  };
+  const testFirst = drift(mk([['test: failing', { 'test/sum.test.js': TEST_BODY }], ['feat: sum', { 'src/math.js': PROD_BODY }]]), opts);
+  assert.deepEqual([testFirst.problems, testFirst.unchecked], [[], []], 'built test-first after older code-first history');
+  const codeFirst = drift(mk([['feat: sum', { 'src/math.js': PROD_BODY }], ['test: after', { 'test/sum.test.js': TEST_BODY }]]), opts);
+  assert.equal(codeFirst.problems.length, 1, JSON.stringify(codeFirst.problems));
+  assert.match(codeFirst.problems[0], /^specs\/001-sum: Test-first check: production code was committed before the first test commit/);
+  // The spec's own commit is the feature's: tests committed with it count, and code committed with it is a finding.
+  const SPEC = { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` };
+  const mkFrom = (feature) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-hist-'));
+    const commit = (m, files) => {
+      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+      git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
+    };
+    const rm = (rel) => { git(dir, 'rm', '-rq', rel); git(dir, 'commit', '-qm', `rm ${rel}`); };
+    const mv = (a, b) => { git(dir, 'mv', a, b); git(dir, 'commit', '-qm', `mv ${a}`); };
+    git(dir, 'init', '-q', '-b', 'main');
+    commit('root', { 'README.md': '# app\n' });
+    commit('old code, no tests', { 'src/old.js': 'export const old = 1;\n' });
+    for (const step of feature) step({ commit, rm, mv });
+    return dir;
+  };
+  const withSpec = drift(mkFrom([({ commit }) => commit('spec and failing tests', { ...SPEC, 'test/sum.test.js': TEST_BODY }), ({ commit }) => commit('feat', { 'src/math.js': PROD_BODY })]), opts);
+  assert.deepEqual([withSpec.problems, withSpec.unchecked], [[], []], 'tests committed with the spec count');
+  const codeWithSpec = drift(mkFrom([({ commit }) => commit('spec and code', { ...SPEC, 'src/math.js': PROD_BODY }), ({ commit }) => commit('tests', { 'test/sum.test.js': TEST_BODY })]), opts);
+  assert.equal(codeWithSpec.problems.length, 1, 'code committed with the spec, tests later, is a finding');
+  // A spec deleted and added again: the feature starts at the oldest add, so its first tests still count.
+  const readded = drift(mkFrom([
+    ({ commit }) => commit('spec', SPEC), ({ commit }) => commit('tests', { 'test/sum.test.js': TEST_BODY }),
+    ({ rm }) => rm('specs/001-sum/spec.md'), ({ commit }) => commit('spec again', { 'specs/001-sum/spec.md': SPEC['specs/001-sum/spec.md'] }),
+    ({ commit }) => commit('feat', { 'src/math.js': PROD_BODY })]), opts);
+  assert.deepEqual([readded.problems, readded.unchecked], [[], []], 'the oldest add starts the feature');
+  // A feature folder renamed between its tests and its code: --follow finds where the spec was first added.
+  const renamed = drift(mkFrom([
+    ({ commit }) => commit('spec', { 'specs/009-sum/spec.md': SPEC['specs/001-sum/spec.md'], 'specs/009-sum/tasks.md': SPEC['specs/001-sum/tasks.md'] }),
+    ({ commit }) => commit('tests', { 'test/sum.test.js': TEST_BODY }), ({ mv }) => mv('specs/009-sum', 'specs/001-sum'),
+    ({ commit }) => commit('feat', { 'src/math.js': PROD_BODY })]), opts);
+  assert.deepEqual([renamed.problems, renamed.unchecked], [[], []], 'the rename is followed');
+  // No commit adds the feature's spec.md: nothing says where the feature starts, so the check says it did not run.
+  const dir = repo(SUM_TASKS, { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'test/sum.test.js': TEST_BODY });
+  git(dir, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# app\n');
+  git(dir, 'add', 'README.md');
+  git(dir, 'commit', '-qm', 'root');
+  const loose = drift(dir, opts);
+  assert.deepEqual(loose.problems, []);
+  assert.deepEqual(loose.unchecked, ["specs/001-sum: Test-first check: can't tell: no commit adds specs/001-sum/spec.md, so nothing says where the feature starts; commit the spec to check it"]);
+});
+
+// #578: the test-first check once dropped the first commit it saw as the base. In a shallow clone that is the boundary,
+// so the answer followed the depth: a false finding at depth 2, a pass that read nothing at depth 1. Where the history
+// it reads stops at the clone's boundary, the check reports itself unchecked.
 test('drift (#578): in a shallow clone the test-first check is unchecked, neither a finding nor a pass', () => {
   const dir = repo(SUM_TASKS, { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n', 'src/math.js': 'export const add = (a, b) => a + b;\n' });
   git(dir, 'init', '-q', '-b', 'main');
@@ -456,6 +523,29 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
   assert.equal(spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: mixed, encoding: 'utf8' }).stdout.trim(), 'true');
   const m = drift(mixed, opts);
   assert.deepEqual([m.problems, m.unchecked], [[], []], 'checked, and the tests came first');
+  // The spec added after the boundary, but a branch merged into the feature reaches it: its commits are in the range
+  // the check reads (#580), and where they stop at the boundary it cannot tell either.
+  const side = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-side-'));
+  const at = (m, rel, text) => { fs.mkdirSync(path.dirname(path.join(side, rel)), { recursive: true }); fs.writeFileSync(path.join(side, rel), text); git(side, 'add', '-A'); git(side, 'commit', '-qm', m); };
+  git(side, 'init', '-q', '-b', 'main');
+  at('root', 'README.md', '# app\n');
+  git(side, 'checkout', '-q', '-b', 'side');
+  for (const n of [1, 2, 3, 4]) at(`side ${n}`, `src/side${n}.js`, `export const s = ${n};\n`);
+  git(side, 'checkout', '-q', 'main');
+  at('x1', 'docs/x1.md', 'x\n');
+  at('x2', 'docs/x2.md', 'x\n');
+  at('spec', 'specs/001-sum/spec.md', '- **FR-001**: sums.\n');
+  at('tests', 'test/sum.test.js', "test('001 FR-001', () => {});\n");
+  git(side, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+  at('feat', 'src/math.js', 'export const sum = () => 0;\n');
+  const sideShallow = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-sides-'));
+  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '5', `file://${side.replace(/\\/g, '/')}`, sideShallow], { encoding: 'utf8' }).status, 0);
+  const bound = spawnSync('git', ['rev-parse', '--git-path', 'shallow'], { cwd: sideShallow, encoding: 'utf8' }).stdout.trim();
+  const spec = spawnSync('git', ['log', '--format=%H', '-1', '--', 'specs/001-sum/spec.md'], { cwd: sideShallow, encoding: 'utf8' }).stdout.trim();
+  assert.ok(!fs.readFileSync(path.resolve(sideShallow, bound), 'utf8').includes(spec), 'the spec commit is not a boundary');
+  const s = drift(sideShallow, { feature: 'specs/001-sum', testFirst: true });
+  assert.deepEqual(s.problems, []);
+  assert.match(s.unchecked.join('\n'), /Test-first check: can't tell: the history it reads stops at a shallow clone's boundary/);
 });
 
 test('#496: tools/drift.mjs CLI accepts --spec and --feature flags and reports r.unchecked warnings; full-run.yml passes --allow-scripts', () => {

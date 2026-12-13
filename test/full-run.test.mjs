@@ -1024,3 +1024,16 @@ test('#527 full run: a run that launched security-reviewer unasked fails, as one
   const named = state({ verdict: null, tasks: null, launches: ['test-writer', 'implementer', 'spec-gatekeeper', 'security-reviewer'].map((type) => ({ type, background: false })) });
   assert.ok(!failures(named, [0.5], 6, { team: 'build,security' }).some((x) => /security-reviewer/.test(x)), 'a --team that names it asked for it');
 });
+
+// #580: the gate fixtures commit spec, plan, tasks and the failing tests together, then the code. The test-first
+// check reads the feature's commits from the spec's own, so those tests count: a range that left the spec's commit
+// out refused the defect-control case's right answer, APPROVED.
+test('#580: the gate fixtures pass the test-first check: their tests are committed with the spec, before the code', async () => {
+  const { drift } = await import('../hooks/speckit-drift.mjs');
+  for (const name of ['defect-control', 'defect']) {
+    const repo = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'skfull-tf-')), 'repo');
+    buildRepo(repo, { case: name });
+    const r = drift(repo, { feature: 'specs/001-sum', testFirst: true });
+    assert.deepEqual([r.problems.filter((p) => /Test-first/.test(p)), r.unchecked], [[], []], name);
+  }
+});

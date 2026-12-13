@@ -150,15 +150,16 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
       if (s.unchecked) unchecked.push(s.unchecked);
     }
   }
-  if (testFirst) {
-    const order = commitOrder(repo, dirs[0] ?? 'specs', isTest);
+  // One feature's commits: the check needs a feature to know where its history starts (#580).
+  if (testFirst && only) {
+    const order = commitOrder(repo, dirs[0], isTest);
     if (order.unchecked) unchecked.push(order.unchecked); else problems.push(...order.problems);
   }
   return { features, tasks, problems, unchecked };
 }
 
-// #486: Constitutional Principle I (Test-First) in git history: when commits after the base commit modify production
-// files, a test-only commit must precede the first non-stub production commit.
+// #486: Constitutional Principle I (Test-First) in git history: when the feature's commits (#580: from the commit that
+// added its spec.md) modify production files, a test-only commit must precede the first non-stub production commit.
 const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|adoc|asciidoc)$|^docs\/.*\.txt$|(?:^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|LICENSE|NOTICE|AUTHORS|CONTRIBUTING|COPYING)\.txt$|^\.(gitattributes|gitignore|pre-commit-config\.yaml|gitlab-ci\.yml)$/i;
 function stubCommit(repo, hash, prodFiles) {
   const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
@@ -168,21 +169,31 @@ function stubCommit(repo, hash, prodFiles) {
   const signal = (l) => /not implemented/i.test(l);
   return code.some(signal) && code.every((l) => signal(l) || /\{$/.test(l) || /^[{}()[\];,]+$/.test(l));
 }
-// { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578): the first commit
-// the log shows is then the boundary, not the base the check drops, so the answer would follow the depth (a false
-// finding at depth 2, nothing read at 1). A repo made shallow by an unrelated fetch, whose HEAD history is whole, is checked.
+// { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578), where the answer
+// would follow the depth (a false finding at depth 2, nothing read at 1), or when no commit adds the feature's spec.md
+// (#580). A repo made shallow by an unrelated fetch, whose HEAD history is whole, is checked. A branch merged into the
+// feature after its spec brings its commits into the range (--no-merges drops only the merge commit itself).
 function commitOrder(repo, label, isTest) {
   const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository', '--git-path', 'shallow'], { cwd: repo, encoding: 'utf8' });
   if (rp.status !== 0) return { problems: [] };
   const [, isShallow, shallowFile] = (rp.stdout ?? '').split(/\r?\n/).map((l) => l.trim());
   const boundary = new Set(isShallow === 'true' ? readOr(path.resolve(repo, shallowFile ?? ''), '').split(/\s+/).filter(Boolean) : []);
-  const r = spawnSync('git', ['log', '--reverse', '--name-only', '--format=@@%H%n%s'], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const atBoundary = { unchecked: `${label}: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary; run git fetch --unshallow to check it` };
+  // #580: the feature's own commits, from the one that added its spec.md (the oldest such, should it have been deleted
+  // and added again; --follow finds it through a renamed feature folder), not the whole history: code committed before
+  // the team is no finding. The spec's own commit is read too, so tests committed with the spec count, and code
+  // committed with it is a finding; a spec added in the root commit leaves that commit out, as the check always did.
+  const spec = `${label}/spec.md`;
+  const adds = spawnSync('git', ['log', '--follow', '--diff-filter=A', '--format=%H', '--', spec], { cwd: repo, encoding: 'utf8' });
+  const start = (adds.stdout ?? '').trim().split(/\s+/).filter(Boolean).at(-1);
+  if (start && boundary.has(start)) return atBoundary;
+  if (!start) return { unchecked: `${label}: Test-first check: can't tell: no commit adds ${spec}, so nothing says where the feature starts; commit the spec to check it` };
+  const hasParent = spawnSync('git', ['rev-parse', '--verify', '-q', `${start}^`], { cwd: repo, encoding: 'utf8' }).status === 0;
+  const r = spawnSync('git', ['log', '--reverse', '--no-merges', '--name-only', '--format=@@%H%n%s', `${start}${hasParent ? '^' : ''}..HEAD`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) return { problems: [] };
-  if (boundary.size && [...(r.stdout ?? '').matchAll(/^@@([0-9a-f]+)$/gm)].some((m) => boundary.has(m[1]))) {
-    return { unchecked: `${label}: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary; run git fetch --unshallow to check it` };
-  }
+  if (boundary.size && [...(r.stdout ?? '').matchAll(/^@@([0-9a-f]+)$/gm)].some((m) => boundary.has(m[1]))) return atBoundary;
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
-  const commits = (r.stdout ?? '').split('@@').filter(Boolean).slice(1).map((c) => {
+  const commits = (r.stdout ?? '').split('@@').filter(Boolean).map((c) => {
     const [hash, subject, ...files] = c.split(/\r?\n/).filter(Boolean);
     const stub = /^stub:/i.test(subject ?? '') && files.some(isProd) && stubCommit(repo, hash, files.filter(isProd));
     return stub ? files.filter((f) => !isProd(f)) : files;
