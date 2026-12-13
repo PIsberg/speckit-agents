@@ -154,6 +154,7 @@ function setup(work) {
   const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', ...a], { cwd: repo, stdio: 'ignore' });
   const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
   git('init', '-q', '-b', '001-greet');
+  git('config', 'core.hooksPath', process.platform === 'win32' ? 'NUL' : '/dev/null'); // #574: none of the user's git hooks
   write('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/001-greet' }));
   write('.specify/memory/constitution.md', '# Constitution\n');
   write('specs/001-greet/spec.md', '# Feature: greet\n\n- FR-001: greet(name) returns "Hello, name".\n');

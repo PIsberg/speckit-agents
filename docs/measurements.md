@@ -1797,3 +1797,16 @@ those paths answers for them together, and a feature with no missing path runs n
 `rev-parse`. The problems found were the same on all 12 calls (the whole repo, and each feature with
 `spec`), compared against main's module. Held by `test/drift.test.mjs` (#342): one `git log` for a
 gone, a renamed-away and two never-tracked paths across three tasks.
+
+## Where spec-auditor's blocking findings point (#575)
+
+Whether a hook should refuse a `VERDICT: FAIL` whose CRITICAL or HIGH finding names no file and line. Counted
+2026-12-13 over every subagent transcript kept under `~/.claude/projects` (the paid runs, the evals and the live
+sweeps since 2026-11-11): 161 spec-auditor transcripts hold 70 distinct FAIL reports. Between them they carry at most
+106 distinct CRITICAL or HIGH findings (about 145 occurrences, since a report often gives a finding a table row and a
+detail block), and none of the 106 lacks a `path:line` (`spec.md:93`, `tasks.md:53`, `plan.md:33-35`): no finding
+cites only a file, a task ID or a requirement. Two detail blocks name only task IDs, and each one's table row cites the
+lines. The count checks that a line is cited, not that it is the right line, and many of the 70 reports come from
+seeded eval fixtures on the three-task `sum` repo, not from full feature runs. The prompt's rule
+(`agents/spec-auditor.md`: a location as file:line for every finding) holds without a hook, so none was added.
+security-reviewer had one transcript, without a report, so its half is not counted. Counted twice, by two parsers.

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { drift } from '../tools/drift.mjs';
 import { excusedBy } from '../hooks/speckit-drift.mjs';
+import { initRepo, NO_HOOKS } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOOL = path.join(ROOT, 'tools', 'drift.mjs');
@@ -27,7 +28,7 @@ function repo(tasks, files = {}, { removed = [] } = {}) {
   write('specs/001-sum/tasks.md', `# Tasks\n\n## Phase 1\n\n${tasks}`);
   for (const [rel, text] of Object.entries(files)) write(rel, text);
   if (removed.length) {
-    git(dir, 'init', '-q');
+    initRepo(dir);
     for (const rel of removed) write(rel, 'test("x", () => {});\n');
     git(dir, 'add', '-A');
     git(dir, 'commit', '-qm', 'tests');
@@ -100,7 +101,7 @@ test('drift (#572): a shallow clone reports a missing test path it cannot place 
   assert.deepEqual(full.problems, ['specs/001-sum/tasks.md T001: test/sum.test.js is gone'], 'the full clone finds it');
   assert.deepEqual(full.unchecked, [], 'a full clone leaves nothing unchecked');
   const shallow = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-shallow-'));
-  const cl = spawnSync('git', ['clone', '-q', '--depth', '1', `file://${dir.replace(/\\/g, '/')}`, shallow], { encoding: 'utf8' });
+  const cl = spawnSync('git', ['clone', '-c', `core.hooksPath=${NO_HOOKS}`, '-q', '--depth', '1', `file://${dir.replace(/\\/g, '/')}`, shallow], { encoding: 'utf8' });
   assert.equal(cl.status, 0, cl.stderr);
   assert.equal(spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: shallow, encoding: 'utf8' }).stdout.trim(), 'true');
   const r = drift(shallow);
@@ -381,7 +382,7 @@ test('#465: planned() names a spec requirement no test task cites and none excus
 test('#486: drift with testFirst checks that a test-only commit precedes the first production commit', () => {
   const mk = (commits) => {
     const dir = repo(SUM_TASKS, { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'src/math.js': 'export const add = (a, b) => a + b;\n' });
-    git(dir, 'init', '-q', '-b', 'main');
+    initRepo(dir, '-b', 'main');
     git(dir, 'add', '-A');
     git(dir, 'commit', '-qm', 'base');
     git(dir, 'checkout', '-q', '-b', '001-sum');
@@ -428,7 +429,7 @@ test('drift (#580): the test-first check reads only the feature\'s commits, from
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-hist-'));
     const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
     const commit = (m, files) => { for (const [rel, text] of Object.entries(files)) put(rel, text); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m); };
-    git(dir, 'init', '-q', '-b', 'main');
+    initRepo(dir, '-b', 'main');
     commit('root', { 'README.md': '# app\n' });
     commit('old code, no tests', { 'src/old.js': 'export const old = 1;\n' });
     commit('old code and its test together', { 'src/old.js': 'export const old = 2;\n', 'test/old.test.js': '// old\n' });
@@ -451,7 +452,7 @@ test('drift (#580): the test-first check reads only the feature\'s commits, from
     };
     const rm = (rel) => { git(dir, 'rm', '-rq', rel); git(dir, 'commit', '-qm', `rm ${rel}`); };
     const mv = (a, b) => { git(dir, 'mv', a, b); git(dir, 'commit', '-qm', `mv ${a}`); };
-    git(dir, 'init', '-q', '-b', 'main');
+    initRepo(dir, '-b', 'main');
     commit('root', { 'README.md': '# app\n' });
     commit('old code, no tests', { 'src/old.js': 'export const old = 1;\n' });
     for (const step of feature) step({ commit, rm, mv });
@@ -475,7 +476,7 @@ test('drift (#580): the test-first check reads only the feature\'s commits, from
   assert.deepEqual([renamed.problems, renamed.unchecked], [[], []], 'the rename is followed');
   // No commit adds the feature's spec.md: nothing says where the feature starts, so the check says it did not run.
   const dir = repo(SUM_TASKS, { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'test/sum.test.js': TEST_BODY });
-  git(dir, 'init', '-q', '-b', 'main');
+  initRepo(dir, '-b', 'main');
   fs.writeFileSync(path.join(dir, 'README.md'), '# app\n');
   git(dir, 'add', 'README.md');
   git(dir, 'commit', '-qm', 'root');
@@ -489,7 +490,7 @@ test('drift (#580): the test-first check reads only the feature\'s commits, from
 // it reads stops at the clone's boundary, the check reports itself unchecked.
 test('drift (#578): in a shallow clone the test-first check is unchecked, neither a finding nor a pass', () => {
   const dir = repo(SUM_TASKS, { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n', 'src/math.js': 'export const add = (a, b) => a + b;\n' });
-  git(dir, 'init', '-q', '-b', 'main');
+  initRepo(dir, '-b', 'main');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'base');
   fs.mkdirSync(path.join(dir, 'test'));
@@ -504,7 +505,7 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
   assert.deepEqual([full.problems, full.unchecked], [[], []], 'the full clone passes: the tests came first');
   for (const depth of ['1', '2']) {
     const shallow = fs.mkdtempSync(path.join(os.tmpdir(), `skdrift-tf${depth}-`));
-    const cl = spawnSync('git', ['clone', '-q', '--depth', depth, `file://${dir.replace(/\\/g, '/')}`, shallow], { encoding: 'utf8' });
+    const cl = spawnSync('git', ['clone', '-c', `core.hooksPath=${NO_HOOKS}`, '-q', '--depth', depth, `file://${dir.replace(/\\/g, '/')}`, shallow], { encoding: 'utf8' });
     assert.equal(cl.status, 0, cl.stderr);
     const r = drift(shallow, opts);
     assert.deepEqual(r.problems, [], `depth ${depth}: no test-first finding`);
@@ -518,7 +519,7 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
   git(dir, 'commit', '-qm', 'other');
   git(dir, 'checkout', '-q', 'main');
   const mixed = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-tfmix-'));
-  assert.equal(spawnSync('git', ['clone', '-q', '--single-branch', '-b', 'main', `file://${dir.replace(/\\/g, '/')}`, mixed], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('git', ['clone', '-c', `core.hooksPath=${NO_HOOKS}`, '-q', '--single-branch', '-b', 'main', `file://${dir.replace(/\\/g, '/')}`, mixed], { encoding: 'utf8' }).status, 0);
   assert.equal(spawnSync('git', ['fetch', '-q', '--depth', '1', 'origin', 'other'], { cwd: mixed, encoding: 'utf8' }).status, 0);
   assert.equal(spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: mixed, encoding: 'utf8' }).stdout.trim(), 'true');
   const m = drift(mixed, opts);
@@ -527,7 +528,7 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
   // spec commit (#582) is past the boundary too, so the check cannot tell.
   const side = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-side-'));
   const at = (m, rel, text) => { fs.mkdirSync(path.dirname(path.join(side, rel)), { recursive: true }); fs.writeFileSync(path.join(side, rel), text); git(side, 'add', '-A'); git(side, 'commit', '-qm', m); };
-  git(side, 'init', '-q', '-b', 'main');
+  initRepo(side, '-b', 'main');
   at('root', 'README.md', '# app\n');
   git(side, 'checkout', '-q', '-b', 'side');
   for (const n of [1, 2, 3, 4]) at(`side ${n}`, `src/side${n}.js`, `export const s = ${n};\n`);
@@ -539,7 +540,7 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
   git(side, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side');
   at('feat', 'src/math.js', 'export const sum = () => 0;\n');
   const sideShallow = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-sides-'));
-  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '5', `file://${side.replace(/\\/g, '/')}`, sideShallow], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('git', ['clone', '-c', `core.hooksPath=${NO_HOOKS}`, '-q', '--depth', '5', `file://${side.replace(/\\/g, '/')}`, sideShallow], { encoding: 'utf8' }).status, 0);
   const bound = spawnSync('git', ['rev-parse', '--git-path', 'shallow'], { cwd: sideShallow, encoding: 'utf8' }).stdout.trim();
   const spec = spawnSync('git', ['log', '--format=%H', '-1', '--', 'specs/001-sum/spec.md'], { cwd: sideShallow, encoding: 'utf8' }).stdout.trim();
   assert.ok(!fs.readFileSync(path.resolve(sideShallow, bound), 'utf8').includes(spec), 'the spec commit is not a boundary');
@@ -572,7 +573,7 @@ test('drift (#582): commits a merged-in branch brings are not the feature\'s; a 
       for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
       git(dir, 'add', '-A'); at('commit', '-qm', m);
     };
-    git(dir, 'init', '-q', '-b', 'main');
+    initRepo(dir, '-b', 'main');
     commit('root', { 'README.md': '# app\n' });
     git(dir, 'switch', '-q', '-c', '001-sum');
     commit('spec: 001', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
@@ -613,7 +614,7 @@ test('drift (#582): commits a merged-in branch brings are not the feature\'s; a 
   assert.deepEqual([intoMain.problems, intoMain.unchecked], [[], []], 'the feature merged into main, main first');
   // A shallow clone cut inside a worktree branch cannot tell whether it holds the spec: unchecked, never a silent pass.
   const sh = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-mergesh-'));
-  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '3', '-b', '001-sum', `file://${b.dir.replace(/\\/g, '/')}`, sh], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('git', ['clone', '-c', `core.hooksPath=${NO_HOOKS}`, '-q', '--depth', '3', '-b', '001-sum', `file://${b.dir.replace(/\\/g, '/')}`, sh], { encoding: 'utf8' }).status, 0);
   const cut = drift(sh, opts);
   assert.deepEqual(cut.problems, []);
   assert.match(cut.unchecked.join('\n'), /can't tell: the history it reads stops at a shallow clone's boundary/);
@@ -629,7 +630,7 @@ test('drift (#581): type declarations in a stub: commit are no production code; 
       for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
       git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
     };
-    git(dir, 'init', '-q', '-b', 'main');
+    initRepo(dir, '-b', 'main');
     commit('root', { 'README.md': '# app\n' });
     commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
     commit('stub: T001', stubFiles);
@@ -659,7 +660,7 @@ test('drift (#581): type declarations in a stub: commit are no production code; 
     for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
     git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
   };
-  git(dir, 'init', '-q', '-b', 'main');
+  initRepo(dir, '-b', 'main');
   commit('root', { 'README.md': '# app\n' });
   commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
   commit('types: T001', { 'types/index.d.ts': TYPES });

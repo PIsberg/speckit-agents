@@ -8,8 +8,49 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { HOOK, FEAT, repo, run, write, denied, pass, handback, decided, stateDir, commitAll, msg } from './hook-helpers.mjs';
+import { HOOK, FEAT, repo, run, write, denied, pass, handback, decided, stateDir, commitAll, msg, initRepo, NO_HOOKS } from './hook-helpers.mjs';
 
+
+// #574: a user's global core.hooksPath runs none of its hooks in a test's repo. The control is a repo made with a
+// plain git init under the same config, whose commit the global pre-commit refuses.
+test('#574: a global core.hooksPath whose pre-commit refuses does not stop a test repo from committing', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skglobal-'));
+  fs.mkdirSync(path.join(tmp, 'hooks'));
+  fs.writeFileSync(path.join(tmp, 'hooks', 'pre-commit'), '#!/bin/sh\necho global pre-commit refuses >&2\nexit 1\n', { mode: 0o755 });
+  const cfg = path.join(tmp, 'gitconfig');
+  fs.writeFileSync(cfg, `[user]\n\tname = t\n\temail = t@t\n[core]\n\thooksPath = ${path.join(tmp, 'hooks').split(path.sep).join('/')}\n`);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: cfg };
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'skplain-'));
+  const g = (...a) => spawnSync('git', a, { cwd: plain, env, encoding: 'utf8' });
+  g('init', '-q'); // the control: no core.hooksPath of its own
+  fs.writeFileSync(path.join(plain, 'a'), 'a\n'); g('add', 'a');
+  const control = g('commit', '-qm', 'a');
+  assert.notEqual(control.status, 0, `precondition: the global hook refuses a plain repo's commit: ${control.stderr}`);
+  assert.match(control.stderr, /global pre-commit refuses/);
+  const helpers = pathToFileURL(path.join(path.dirname(HOOK), '..', 'test', 'hook-helpers.mjs')).href;
+  const made = spawnSync(process.execPath, ['--input-type=module', '-e', `const { repo } = await import(${JSON.stringify(helpers)}); repo();`], { env, encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+});
+
+// #574: every repo a test or a test tool makes goes through initRepo, or names core.hooksPath on the same line or
+// the next (a control that means to run the hooks says so there). A clone does not inherit the source's config, so
+// it passes -c core.hooksPath itself.
+test('#574: no test or test tool makes a git repo that runs the user\'s git hooks', () => {
+  const root = path.join(path.dirname(HOOK), '..');
+  const bad = [];
+  for (const dir of ['test', 'tools', 'docs/media']) {
+    for (const f of fs.readdirSync(path.join(root, dir)).filter((n) => n.endsWith('.mjs') && n !== 'hook-helpers.mjs')) {
+      const lines = fs.readFileSync(path.join(root, dir, f), 'utf8').split(/\r?\n/);
+      lines.forEach((l, i) => {
+        if (/^\s*\/\//.test(l)) return;
+        // Not a commit message ('-qm', 'init') and not Spec Kit's own `specify init`.
+        const makes = /(?<!-q?m['"`],\s*)(?<!specify['"`],\s*\[)['"`](?:init|clone)['"`]\s*[,\])]/.test(l) || /['"`][^'"`]*\bgit (?:init|clone)\b/.test(l);
+        if (makes && !/core\.hooksPath/.test(`${l}\n${lines[i + 1] ?? ''}`)) bad.push(`${dir}/${f}:${i + 1}`);
+      });
+    }
+  }
+  assert.deepEqual(bad, [], 'make the repo with initRepo from test/hook-helpers.mjs, or clone it with -c core.hooksPath');
+});
 
 // 003 FR-010 for `scope protected` and `patch`.
 test('every mode is a no-op outside a Spec Kit repo', () => {
@@ -2138,7 +2179,7 @@ function shallowDriftRepo() {
   r.write('README.md', 'x\n');
   commitAll(r, 'later');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skteam-shallow-'));
-  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${r.dir.replace(/\\/g, '/')}`, dir], { stdio: 'ignore' });
+  execFileSync('git', ['clone', '-c', `core.hooksPath=${NO_HOOKS}`, '-q', '--depth', '1', `file://${r.dir.replace(/\\/g, '/')}`, dir], { stdio: 'ignore' });
   return dir;
 }
 test('#572: in a shallow clone spec-gatekeeper\'s APPROVED is recorded with a note naming the task it could not check', () => {
@@ -2166,7 +2207,7 @@ test('#578: in a shallow clone spec-gatekeeper\'s APPROVED is not refused by the
   r.write('src/a.mjs', 'export const a = 1;\n');
   commitAll(r, 'feat: a');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skteam-tf-'));
-  execFileSync('git', ['clone', '-q', '--depth', '2', `file://${r.dir.replace(/\\/g, '/')}`, dir], { stdio: 'ignore' });
+  execFileSync('git', ['clone', '-c', `core.hooksPath=${NO_HOOKS}`, '-q', '--depth', '2', `file://${r.dir.replace(/\\/g, '/')}`, dir], { stdio: 'ignore' });
   const out = run(dir, GK, { hook_event_name: 'SubagentStop', agent_id: 'gk578', last_assistant_message: '| FR-001 | test/a.test.mjs:1 | ok |\n\nAPPROVED' });
   assert.ok(!decided(out), JSON.stringify(out));
   assert.match(msg(out), /recorded without part of the drift check: specs\/001-demo: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary/);
@@ -2542,7 +2583,7 @@ test('scope protected: the same five paths are ordinary in other repos (FR-007)'
     'never committed': withPkg('package.json', '{"name":"speckit-agents"}', false),
     'no commit': () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skteam-'));
-      execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
+      initRepo(dir);
       fs.mkdirSync(path.join(dir, '.specify'));
       fs.writeFileSync(path.join(dir, '.specify', 'feature.json'), '{}');
       fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"speckit-agents"}');
@@ -3340,7 +3381,7 @@ test('project: outside a Spec Kit repo it refuses instead of exiting silently (a
   const outer = repo();
   const inner = path.join(outer.dir, 'nested');
   fs.mkdirSync(inner);
-  execFileSync('git', ['init', '-q'], { cwd: inner });
+  initRepo(inner);
   assert.deepEqual([project(inner, 'x').status, project(inner, 'x').out], [1, want], 'nested repo whose top level has no .specify/');
 });
 

@@ -1,5 +1,6 @@
 // Shared by test/hook.test.mjs and test/hook-patch.test.mjs: the hook, a throwaway repo, and a call
-// that feeds the hook JSON on stdin as Claude Code does. Not a test file: npm test's glob is *.test.mjs.
+// that feeds the hook JSON on stdin as Claude Code does; every test file makes its git repos with initRepo.
+// Not a test file: npm test's glob is *.test.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,10 +11,20 @@ import { fileURLToPath } from 'node:url';
 export const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'speckit-team.mjs');
 export const FEAT = 'specs/001-demo';
 
+// #574: a test's repo runs no git hook of the user's. A global core.hooksPath whose pre-commit refuses broke fixture
+// setup (drift: 3 of 24 failed, 2026-12-12); pointing the repo's own core.hooksPath at the null device skips every
+// hook, in the test's commits and in an e2e agent's, and leaves the user's config alone.
+export const NO_HOOKS = process.platform === 'win32' ? 'NUL' : '/dev/null';
+export function initRepo(dir, ...args) {
+  execFileSync('git', ['init', '-q', ...args], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'core.hooksPath', NO_HOOKS], { cwd: dir, stdio: 'ignore' });
+  return dir;
+}
+
 export function repo({ speckit = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skteam-'));
   const g = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
-  g('init', '-q');
+  initRepo(dir);
   g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
   const write = (rel, text) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });

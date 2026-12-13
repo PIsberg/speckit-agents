@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEAM_PRESETS, dropDuplicateGates, teamStops, answer, args, buildRepo, checkRun, firstPrompt, installArgs, newMarker, outProblem, preflightProblem, runFailures, runTurns, shadowingSkills, tempOutProblem, trustFolder, turnError } from '../tools/full-run.mjs';
+import { initRepo } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -39,7 +40,7 @@ test('full run: the scratch repo is a committed Spec Kit repo with the fixture, 
 function state({ verdict = 'PASS', word = 'APPROVED', tasks = '- [x] T001 Write the test\n- [X] T002 Make it pass\n', testsPass = true,
   launches = [{ type: 'product-owner', background: false }], waits = 0, feature = 'specs/001-sum' } = {}) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'skfull-state-'));
-  git(repo, 'init', '-q');
+  initRepo(repo);
   const dir = path.join(repo, '.git', 'speckit-team');
   if (verdict) { fs.mkdirSync(path.join(dir, 'verdicts'), { recursive: true }); fs.writeFileSync(path.join(dir, 'verdicts', '001-sum.json'), JSON.stringify({ verdict, feature })); }
   if (word) { fs.mkdirSync(path.join(dir, 'ends'), { recursive: true }); fs.writeFileSync(path.join(dir, 'ends', '001-sum.json'), JSON.stringify({ word, feature })); }

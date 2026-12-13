@@ -94,6 +94,7 @@ function buildDemo({ onDrive }) {
   }
   fs.mkdirSync(demo);
   git('init', '-q', '-b', 'main');
+  git('config', 'core.hooksPath', process.platform === 'win32' ? 'NUL' : '/dev/null'); // #574: none of the user's git hooks
   // Without --script, specify waits on an interactive picker. Without UTF-8, specify on Windows
   // crashes printing its banner into a pipe (cp1252).
   run('specify', ['init', '--here', '--integration', 'claude', '--force', '--ignore-agent-tools',

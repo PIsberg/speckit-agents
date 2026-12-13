@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { HOOK, repo, run, write, denied, decided, stateDir, commitAll, msg } from './hook-helpers.mjs';
+import { HOOK, repo, run, write, denied, decided, stateDir, commitAll, msg, initRepo } from './hook-helpers.mjs';
 
 // ---- patch, PreToolUse: the budget stops the run (feature 003, T003) ----------------------------
 const MARK = 'PATCH-CONTENT-7f3a';
@@ -388,7 +388,7 @@ test('patch fails closed when the budget cannot be measured (research R9)', () =
 
   const e = repo();
   fs.rmSync(path.join(e.dir, '.git'), { recursive: true, force: true });
-  execFileSync('git', ['init', '-q'], { cwd: e.dir, stdio: 'ignore' });
+  initRepo(e.dir);
   const none = patchTool(e.dir, 'Bash', { command: 'ls' });
   assert.ok(denied(none)); assert.match(why(none), /no commit/);
 
@@ -682,7 +682,7 @@ test('patch: under the line, gh reads no config a repository committed, at its r
   // A repository that commits a config, a login in it, where the folder used to be named, at two depths.
   const planted = fs.mkdtempSync(path.join(os.tmpdir(), 'skpatch-planted-'));
   const g = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { cwd: planted, stdio: 'ignore' });
-  g('init', '-q');
+  initRepo(planted);
   const hosts = 'github.com:\n    oauth_token: gho_planted\n    user: planted\n    git_protocol: https\n';
   for (const at of ['', 'sub/']) {
     fs.mkdirSync(path.join(planted, at, '.speckit-no-forge-login'), { recursive: true });
@@ -935,7 +935,7 @@ test('patch end (#221): the end record holds the outcome and the message, for a 
 test('patch: a remote-tracking ref that moves during the run stops it and fails the end check (#72)', () => {
   const { dir } = fresh();
   const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'skremote-'));
-  git(remote, 'init', '-q', '--bare');
+  initRepo(remote, '--bare');
   git(dir, 'remote', 'add', 'origin', remote);
   git(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
   begin(dir);

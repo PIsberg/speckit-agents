@@ -14,6 +14,7 @@ import { args as fullRunArgv, auditRequest, auditWord, buildRepo, gateReport, ga
 import * as evalTool from '../tools/eval.mjs'; // prepareArm is read from the namespace
 import * as fullRun from '../tools/full-run.mjs'; // loadRequest is read from the namespace: 012 T023 adds it
 import { drift } from '../hooks/speckit-drift.mjs';
+import { initRepo } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(ROOT, 'hooks', 'speckit-team.mjs');
@@ -149,7 +150,7 @@ test('eval: --arm takes label=path or label=ref:<gitref>, one equals sign, no em
 // stood: "baseline=ref:main" a week later measured the main of a week before, and the table called it baseline.
 test('eval: a ref arm is checked out at what the ref names now, and a resume never mixes two commits under one label', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-arm-'));
-  git(root, 'init', '-q', '-b', 'main');
+  initRepo(root, '-b', 'main');
   commit(root, { 'a.txt': 'one\n' }, 'one');
   const first = git(root, 'rev-parse', 'HEAD').stdout.trim();
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skeval-out-'));
