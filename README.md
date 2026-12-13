@@ -1435,8 +1435,8 @@ RED). The limit is `MAX_RED` in `hooks/speckit-team.mjs`
 
 The write hooks see `Write`, `Edit` and the writes a Bash command names
 ([What a scope rule reads in a Bash command](#what-a-scope-rule-reads-in-a-bash-command)), but a
-script or an interpreter run through Bash can change files no command names. So on the first tool call, the gate records the agent's starting commit and the files
-already dirty. When the agent stops, `lane` diffs everything since then, committed or not, and
+script or an interpreter run through Bash can change files no command names. So as the agent starts, the `start` entry
+records its starting commit and the files already dirty. When the agent stops, `lane` diffs everything since then, committed or not, and
 blocks the stop if any changed file is outside the lane. The agent is told which files to restore.
 Files that were dirty before the agent started are ignored. If the agent stops a second time with
 the problem still there, the hook lets it finish with a WARNING rather than loop. The count is the
@@ -1445,9 +1445,12 @@ for the rest of a turn another Stop hook continued: a test-writer sent back by `
 implementer by `result`, that then wrote outside its lane was only warned
 ([#375](https://github.com/PIsberg/speckit-agents/issues/375)).
 
-For test-writer and implementer the gate records the start on their first tool call. product-owner
-and architect work before the audit and have no gate, so the `start` entry in `settings.json` records
-theirs as each starts, and `lane only` at their Stop holds them to the prefixes of their `scope only`
+Every agent with a lane check gets its record from the `start` entry in `settings.json` as it starts.
+For test-writer, implementer and load-tester the gate used to take it at their first tool call, and a first call whose
+hook did not finish (past its timeout the host lets the call through) left none, so the lane check at Stop said
+nothing ([#587](https://github.com/PIsberg/speckit-agents/issues/587)); the gate still takes it for a worktree launch, in
+the agent's own tree, and a lane check with no record now says it could not run. product-owner
+and architect work before the audit and have no gate, and `lane only` at their Stop holds them to the prefixes of their `scope only`
 rule (`specs/` and `.specify/feature.json`; `specs/` and `CLAUDE.md`), whatever wrote the file
 ([#88](https://github.com/PIsberg/speckit-agents/issues/88)). It costs one hook process per launch
 of either, not one per tool call.
@@ -1480,7 +1483,7 @@ Plus every regex line in the repo's `.specify/test-paths`, less every path a `!`
 Verdicts, retry counts, the gatekeeper's last word and per-agent start points live in
 `$(git rev-parse --git-common-dir)/speckit-team/` (`verdicts/`, `retries/`, `ends/` per feature, where
 an `APPROVED` the drift check or the uncommitted-tree check turned down is a `REJECTED` with `claimed`, `drift` and, for the second, `uncommitted` fields, `gate-output/` per feature: the lockfiles a spec-gatekeeper run's gates wrote, with their hashes, exempt from that check in the feature's next run while it starts from them unchanged (#573),
-`agents/` (spec-gatekeeper's own start record among them, `<id>.gate-start.json`), `team/`: one small record per session that launched a team role or typed
+`agents/` (spec-gatekeeper's own start record among them, `<id>.gate-start.json`; an agent's lane start record names the tree it was taken in, and `<id>.lane-done` marks a lane check that ran, #587), `team/`: one small record per session that launched a team role or typed
 `--team noagents`, rewritten whole by a rename at each launch, as `role/` and `verdicts/` are, so a background agent's gate never reads it half-written; on Windows a state file another process holds for a moment is read again for up to 250 ms instead of being taken as missing ([#583](https://github.com/PIsberg/speckit-agents/issues/583)), `launches/`: the task IDs and stub/worktree flags of the main session's implementer launches, never the prompt's text, until an implementer's SubagentStart claims one (#463), `notices/`: what a subagent's hooks said, per session, until the `relay` entry hands it to the main session, and `role/`: the role acting in a `--team skill-agents` or `--team hybrid` session (for implementer, the task IDs and stub/worktree flags of its call's `args`, never their text, #479), with the claims that keep each of its Stops to one send-back however many role skills the turn loaded, [#284](https://github.com/PIsberg/speckit-agents/issues/284)). The fast track adds `patch/`, one start record per run (and, after a hand-back, a `<key>.handback.json` that says only whether its report had a `No test:` line, [#354](https://github.com/PIsberg/speckit-agents/issues/354)), and `patch-accepted.json`, one
 per worktree under `$(git rev-parse --git-dir)/speckit-team/`, which exists only while the last
 check accepted the run. Both are safe to delete. The fast track never writes `verdicts/`,
@@ -2700,8 +2703,8 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   tool call through, and the agent sees the tool's own result, not a refusal (measured 2026-12-13, [docs/hosts.md](docs/hosts.md#measured-behaviour)).
   The installer gives every hook entry 120 s, far above the hook's own waits of a few seconds, and an agent's
   frontmatter hooks keep Claude Code's default; a hook stalled past that still lets one call through
-  ([#571](https://github.com/PIsberg/speckit-agents/issues/571)), and test-writer's or implementer's lane check at Stop
-  then has no start record and says nothing ([#587](https://github.com/PIsberg/speckit-agents/issues/587)). Claude Code's
+  ([#571](https://github.com/PIsberg/speckit-agents/issues/571)); the lane check at the agent's Stop still sees what it
+  changed ([#587](https://github.com/PIsberg/speckit-agents/issues/587)). Claude Code's
   `onFailure: block` would refuse the call instead ([#586](https://github.com/PIsberg/speckit-agents/issues/586)).
 - **Gates on Markdown.** The uncommitted-tree check at `APPROVED` leaves out Markdown, so in a repo whose gates read
   Markdown (a docs linter, or this repo's prompt tests) an uncommitted `.md` file is not caught by the hook, only by the

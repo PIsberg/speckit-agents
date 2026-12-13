@@ -958,6 +958,9 @@ function branchKey() {
 const runFeature = () => feature() ?? branchKey();
 const verdictFile = (feat) => path.join(stateDir, 'verdicts', `${path.basename(feat)}.json`);
 const baseFile = (id) => path.join(stateDir, 'agents', `${id}.json`);
+// #587: left by `lane` when it removes an agent's record after its check, so a later Stop with no new start (a resumed
+// agent, a report sent back) is not taken for a start that never ran.
+const laneDoneFile = (id) => path.join(stateDir, 'agents', `${id}.lane-done`);
 const retryFile = (feat) => path.join(stateDir, 'retries', `${path.basename(feat)}.json`);
 // #376: the retry record is read, added to and written back by every implementer's report. Two reports at once (slices
 // built side by side) each read the old list and one RED was lost, so the change runs under a lock file created with
@@ -2308,9 +2311,14 @@ if (mode === 'gate') {
   }
   const feat = runFeature();
   if (args[0] === 'retries' && feat) retryLimit(feat);
-  if (agentId && !fs.existsSync(baseFile(agentKey))) {
-    const start = startRecord();
-    if (start) writeJson(baseFile(agentKey), start);
+  if (agentId) {
+    // #587: start writes the record; one it took in another tree (a worktree launch it could not tell) is taken again
+    // here, in the agent's own tree.
+    const had = readState(baseFile(agentKey));
+    if (had === undefined || (had && typeof had.root === 'string' && had.root !== root)) {
+      const start = startRecord();
+      if (start) { writeJson(baseFile(agentKey), { ...start, root }); fs.rmSync(laneDoneFile(agentKey), { force: true }); }
+    }
   }
   // #337: `gate [retries] scope <rule>` is test-writer's and implementer's one PreToolUse entry, so a write
   // or Bash call costs one process and one git call instead of two. The scope rule sees write tools only.
@@ -3326,13 +3334,23 @@ if (mode === 'start') {
     const feat = feature();
     if (feat) writeJson(auditStartFile(agentKey), { feature: feat, fingerprint: fingerprint(feat), at: new Date().toISOString() });
   }
-  const needBase = (type === 'product-owner' || type === 'architect' || READ_ONLY_ROLES.includes(type)) && agentId && AGENT_ID.test(agentId) && !fs.existsSync(baseFile(agentKey));
+  // #587: the writer agents' record too, so their lane check at Stop does not hang on the first tool call's gate, whose
+  // hook may not finish (past its timeout the host lets the call through, #571). A worktree launch keeps the gate's
+  // record, taken in the agent's own tree.
+  const laneWriter = (type === 'test-writer' || type === 'implementer' || type === 'load-tester') && !claimedLaunch?.worktree;
+  const needBase = (type === 'product-owner' || type === 'architect' || READ_ONLY_ROLES.includes(type) || laneWriter) && agentId && AGENT_ID.test(agentId) && !fs.existsSync(baseFile(agentKey));
   const needGate = type === 'spec-gatekeeper' && agentId && AGENT_ID.test(agentId) && !fs.existsSync(gateStartFile(agentKey));
   const start = needBase || needGate ? (needGate ? gateStartRecord() : startRecord()) : null;
-  if (start && needBase) writeJson(baseFile(agentKey), start);
+  // A record that cannot be written is said, not an internal error that stops the start (#380, #587).
+  if (needBase && !start) addNote(`speckit-team: ${type}'s lane check cannot run: the repo has no commit yet to start it from.`);
+  if (start && needBase) {
+    try { writeJson(baseFile(agentKey), { ...start, root }); fs.rmSync(laneDoneFile(agentKey), { force: true }); } catch (e) {
+      addNote(`speckit-team: ${type}'s lane start record could not be written (${e?.code ?? e?.message}); its lane check at Stop cannot run.`);
+    }
+  }
   if (start && needGate) writeJson(gateStartFile(agentKey), start);
   const id = str(input.session_id);
-  if (!type || !id || !SESSION_ID.test(id)) process.exit(0);
+  if (!type || !id || !SESSION_ID.test(id)) { if (note) emit({}); process.exit(0); }
   const meta = META_AGENTS.includes(type) ? repoMeta() : '';
   const slice = (type === 'implementer' || type === 'test-writer') ? assignedSlice(type, claimedLaunch) : '';
   const handoff = upstreamReport(type, claimedLaunch);
@@ -3343,6 +3361,7 @@ if (mode === 'start') {
     try { instructions = writer ? projectInstructions(CONTEXT_ROOM - Buffer.byteLength(others) - 2) : ''; } catch { /* starts without them */ }
     const context = [instructions, others].filter(Boolean).join('\n\n');
     if (context || !quiet) emit({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } });
+    if (note) emit({});
   };
   const rec = readState(projectFile(id));
   if (rec === undefined) { give('', true); if (recordActivity) recordActivity('start'); process.exit(0); }
@@ -3388,7 +3407,14 @@ if (mode === 'lane') {
   const base = f && readState(f);
   if (!base) {
     if (base === null) emit({ systemMessage: `speckit-team: lane check could not run for ${who}: its start record is unreadable.` });
+    // #587: every agent with a lane check gets its record at SubagentStart, so a missing one is said, unless this lane
+    // check already ran and removed it (a later Stop with no new start).
+    if (f && base === undefined && !fs.existsSync(laneDoneFile(agentKey))) emit({ systemMessage: `speckit-team: lane check could not run for ${who}: it has no start record (its start hook did not run or finish, or the repo had no commit).` });
     process.exit(0);
+  }
+  // #587: a record taken in another tree than the one this Stop reads would blame or hide the wrong files.
+  if (typeof base.root === 'string' && base.root !== root) {
+    emit({ systemMessage: `speckit-team: lane check could not run for ${who}: its start record is of ${base.root}, not ${root}.` });
   }
   const found = laneOutside(base, rule, prefixes, who);
   if ('problem' in found) emit({ systemMessage: `speckit-team: ${found.problem}` });
@@ -3445,6 +3471,7 @@ if (mode === 'lane') {
     if (first) block(dryWhy);
   }
   fs.rmSync(f, { force: true });
+  try { writeJson(laneDoneFile(agentKey), {}); } catch { /* a later Stop then says it has no record */ }
   fs.rmSync(asked, { force: true });
   fs.rmSync(secretAsked, { force: true });
   fs.rmSync(planAsked, { force: true });
