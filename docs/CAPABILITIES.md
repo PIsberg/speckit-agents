@@ -46,7 +46,7 @@ against the modes the script runs.
 | `gate` | PreToolUse, and `UserPromptExpansion` of the typed commands | holds implementation back until spec-auditor passed; with `retries`, the retry limit; with `scope <rule>`, the scope rule in the same process |
 | `verdict` | spec-auditor's handback and Stop | records its `VERDICT:` line |
 | `result` | implementer's handback and Stop | counts its `RESULT:` line, and sends back a `GREEN` that leaves a named task unticked |
-| `ends` | a role's handback and Stop | sends back a report whose last line is not one of the role's words; `--record` keeps spec-gatekeeper's, and the drift check runs at `APPROVED` |
+| `ends` | a role's handback and Stop | sends back a report whose last line is not one of the role's words; `--record` keeps spec-gatekeeper's, and the drift check and the uncommitted-tree check (#573) run at `APPROVED` |
 | `start` | `SubagentStart` (settings) | records where a role starts, for its lane check and the audit's record, and hands writers their context |
 | `lane` | a role's Stop | checks the role's whole diff, Bash writes and commits included, against its lane |
 | `patch` | every tool call and the Stop of patcher | the fast track's budget and its end check |

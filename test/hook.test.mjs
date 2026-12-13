@@ -1590,6 +1590,7 @@ test('#370: a resumed spec-gatekeeper\'s APPROVED is drift-checked and replaces 
   r.write(`${FEAT}/tasks.md`, '- [x] T001 Tests in test/a.test.js for FR-001\n');
   r.write('test/a.test.js', '// names no requirement\n');
   commitAll(r, 'feat');
+  run(r.dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'spec-gatekeeper', agent_id: 'gk1', session_id: 's1' });
   const ends = ['ends', '--record', 'APPROVED', 'REJECTED'];
   const recorded = () => JSON.parse(fs.readFileSync(path.join(stateDir(r.dir), 'ends', '001-demo.json'), 'utf8'));
   assert.equal(stopAs(r.dir, ends, 'gk1', 'FR-001 has no test\nREJECTED'), null);
@@ -1629,6 +1630,7 @@ test('#394: a resumed spec-gatekeeper that hands back again with no tool call is
   r.write(`${FEAT}/tasks.md`, '- [x] T001 Tests in test/a.test.js for FR-001\n');
   r.write('test/a.test.js', '// names no requirement\n');
   commitAll(r, 'feat');
+  run(r.dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'spec-gatekeeper', agent_id: 'gk1', session_id: 's1' });
   const ends = ['ends', '--record', 'APPROVED', 'REJECTED'];
   const recorded = () => JSON.parse(fs.readFileSync(path.join(stateDir(r.dir), 'ends', '001-demo.json'), 'utf8')).word;
   assert.equal(handAs(r.dir, ends, 'gk1', 'FR-001 has no test\nREJECTED'), null);
@@ -1959,12 +1961,15 @@ test('#235: spec-gatekeeper\'s APPROVED is refused while an FR of spec.md has no
   r.write(`${FEAT}/tasks.md`, '- [X] T001 Test FR-001 in `test/a.test.mjs`\n- [X] T002 Implement sum (FR-001, FR-002)\n');
   r.write('test/a.test.mjs', "test('001 FR-001 sums', () => {});\ntest('FR-002 empty', () => {});\n");
   const { dir, write: put } = commitAll(r, 'tests');
-  const send = (message, agent_id) => run(dir, GK, { hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback', tool_input: { message }, agent_id });
+  const send = (message, agent_id) => run(dir, GK, { hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback', tool_input: { message }, agent_id, session_id: 's1' });
+  run(r.dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'spec-gatekeeper', agent_id: 'gs1', session_id: 's1' });
+  run(r.dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'spec-gatekeeper', agent_id: 'gs2', session_id: 's1' });
   const out = send('All covered.\n\nAPPROVED', 'gs1');
   assert.ok(denied(out), JSON.stringify(out));
   assert.match(out.hookSpecificOutput.permissionDecisionReason, /specs\/001-demo\/spec\.md FR-002: no test names it with 001/);
   assert.doesNotMatch(out.hookSpecificOutput.permissionDecisionReason, /FR-001:/, 'FR-001 is held');
   put('test/a.test.mjs', "test('001 FR-001 sums', () => {});\ntest('001 FR-002 empty', () => {});\n");
+  commitAll(r, 'names 001 FR-002');
   assert.equal(send('All covered.\n\nAPPROVED', 'gs2'), null, 'goes through once a test line names 001 FR-002');
   assert.equal(endsWord(dir).word, 'APPROVED');
 });
@@ -2121,6 +2126,250 @@ test('#580: spec-gatekeeper\'s APPROVED is not refused by code committed before 
   const out = run(r.dir, GK, { hook_event_name: 'SubagentStop', agent_id: 'gk580', last_assistant_message: '| FR-001 | test/a.test.mjs:1 | ok |\n\nAPPROVED' });
   assert.ok(!decided(out), JSON.stringify(out));
   assert.equal(endsWord(r.dir)?.word, 'APPROVED');
+});
+
+// #573: spec-gatekeeper ran the gates on whatever the working tree held. Uncommitted code there when it started
+// (an aborted worktree merge, another session's edit) could turn the gates green on code the change does not hold,
+// and APPROVED then described something else. Markdown, specs/ and .specify/ are not code a gate runs, and a file
+// the gates themselves write after the start (a lockfile) is not what they ran on.
+const cleanFeature = () => {
+  const r = repo({ speckit: false });
+  r.write('.specify/memory/constitution.md', '# Constitution\nTests first.\n');
+  r.write('.specify/feature.json', JSON.stringify({ feature_directory: FEAT }));
+  r.write(`${FEAT}/spec.md`, '# Spec\n- **FR-001**: adds.\n');
+  r.write(`${FEAT}/tasks.md`, '- [X] T001 Test FR-001 in `test/a.test.mjs`\n- [X] T002 Implement `src/a.mjs`\n');
+  commitAll(r, 'spec');
+  r.write('test/a.test.mjs', "test('001 FR-001 adds', () => {});\n");
+  commitAll(r, 'test: failing');
+  r.write('src/a.mjs', 'export const a = 1;\n');
+  commitAll(r, 'feat: a');
+  return r;
+};
+const gkStart = (dir, id) => run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'spec-gatekeeper', agent_id: id, session_id: 's1' });
+const gkStop = (dir, id, extra = {}) => run(dir, GK, { hook_event_name: 'SubagentStop', agent_type: 'spec-gatekeeper', agent_id: id, session_id: 's1', last_assistant_message: '| FR-001 | test/a.test.mjs:1 | ok |\n\nAPPROVED', ...extra });
+test('#573: spec-gatekeeper\'s APPROVED is refused when uncommitted code was in the tree it started on, then recorded as REJECTED', () => {
+  const r = cleanFeature();
+  r.write('src/a.mjs', 'export const a = 2;\n');
+  r.write('src/fix.mjs', 'export const fix = 1;\n');
+  gkStart(r.dir, 'gk573');
+  const first = gkStop(r.dir, 'gk573');
+  assert.equal(first?.decision, 'block', JSON.stringify(first));
+  assert.match(first.reason, /APPROVED is refused: the working tree held uncommitted changes when it started/);
+  assert.match(first.reason, /src\/a\.mjs, src\/fix\.mjs/);
+  assert.match(first.reason, /REJECTED/);
+  assert.equal(endsWord(r.dir), null, 'a refused APPROVED records nothing');
+  const second = gkStop(r.dir, 'gk573', { stop_hook_active: true });
+  assert.ok(!decided(second), 'never blocks twice');
+  assert.match(msg(second), /APPROVED was recorded as REJECTED/);
+  const e = endsWord(r.dir);
+  assert.equal(e.word, 'REJECTED');
+  assert.equal(e.claimed, 'APPROVED');
+  assert.deepEqual(e.uncommitted, ['src/a.mjs', 'src/fix.mjs']);
+  // At hand-back it is denied each time, as the drift refusal is.
+  const hb = run(r.dir, GK, { hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback', tool_input: { message: 'All covered.\n\nAPPROVED' }, agent_id: 'gk573', session_id: 's1' });
+  assert.ok(denied(hb), JSON.stringify(hb));
+});
+test('#573: spec-gatekeeper\'s APPROVED goes through on a tree dirty only in Markdown, specs/ or files the gates wrote after its start', () => {
+  const r = cleanFeature();
+  r.write('handover-live.md', '# notes\n');
+  r.write(`${FEAT}/notes.md`, 'draft\n');
+  gkStart(r.dir, 'gk573b');
+  r.write('package-lock.json', '{}\n');
+  const out = gkStop(r.dir, 'gk573b');
+  assert.ok(!decided(out), JSON.stringify(out));
+  assert.equal(endsWord(r.dir)?.word, 'APPROVED');
+});
+test('#573: code dirty at the start but committed before APPROVED is held by a commit, and goes through', () => {
+  const r = cleanFeature();
+  r.write('src/a.mjs', 'export const a = 2;\n');
+  gkStart(r.dir, 'gk573c');
+  commitAll(r, 'fix: a');
+  const out = gkStop(r.dir, 'gk573c');
+  assert.ok(!decided(out), JSON.stringify(out));
+  assert.equal(endsWord(r.dir)?.word, 'APPROVED');
+});
+test('#573: lane none at the same Stop does not drop the gatekeeper\'s start record, so the refusal holds to REJECTED', () => {
+  const r = cleanFeature();
+  r.write('src/a.mjs', 'export const a = 2;\n');
+  gkStart(r.dir, 'gk573l');
+  const laneStop = () => run(r.dir, ['lane', 'none'], { hook_event_name: 'SubagentStop', agent_type: 'spec-gatekeeper', agent_id: 'gk573l', session_id: 's1' });
+  laneStop();
+  assert.equal(gkStop(r.dir, 'gk573l')?.decision, 'block', 'lane first');
+  laneStop();
+  const second = gkStop(r.dir, 'gk573l', { stop_hook_active: true });
+  assert.match(msg(second), /recorded as REJECTED/);
+  assert.equal(endsWord(r.dir).word, 'REJECTED');
+});
+test('#573: a second gatekeeper run is not refused for what the first one\'s gates wrote', () => {
+  const r = cleanFeature();
+  r.write('package-lock.json', '{}\n');
+  commitAll(r, 'lock');
+  gkStart(r.dir, 'gk573r1');
+  r.write('package-lock.json', '{"lockfileVersion":3}\n');
+  r.write('coverage/lcov.info', 'TN:\n');
+  assert.ok(!decided(gkStop(r.dir, 'gk573r1')));
+  gkStart(r.dir, 'gk573r2');
+  const out = gkStop(r.dir, 'gk573r2');
+  assert.ok(!decided(out), JSON.stringify(out));
+  assert.equal(endsWord(r.dir)?.word, 'APPROVED');
+});
+test('#573: which uncommitted files refuse APPROVED: tracked code, deletions and new untracked files; not editor files or exempt folders', () => {
+  const pass1 = (change, why) => {
+    const r = cleanFeature();
+    change(r);
+    gkStart(r.dir, 'gk573p');
+    const out = gkStop(r.dir, 'gk573p');
+    assert.ok(!decided(out), `${why}: ${JSON.stringify(out)}`);
+  };
+  const tracked = (r, files) => { for (const [rel, text] of Object.entries(files)) r.write(rel, text); commitAll(r, 'tracked'); };
+  pass1((r) => { for (const [rel, text] of Object.entries({ '.DS_Store': 'x', '.vscode/settings.json': '{}\n', '.idea/workspace.xml': '<x/>\n', 'build.log': 'x\n' })) r.write(rel, text); }, 'untracked editor, OS and log files');
+  pass1((r) => { for (const [rel, text] of Object.entries({ 'coverage/lcov.info': 'TN:\n', 'junit.xml': '<x/>\n', 'dist/a.js': '1;\n', 'tsconfig.tsbuildinfo': '{}\n' })) r.write(rel, text); }, 'untracked build and test output, an implementer\'s run included');
+  pass1((r) => { tracked(r, { 'README.md': '# a\n' }); r.write('README.md', '# b\n'); }, 'a tracked Markdown file');
+  pass1((r) => r.write(`${FEAT}/tasks.md`, '- [X] T001 Test FR-001 in `test/a.test.mjs`\n- [X] T002 Implement `src/a.mjs`\n- [X] T003 more\n'), 'a tracked file under specs/');
+  pass1((r) => r.write('.specify/feature.json', JSON.stringify({ feature_directory: FEAT, x: 1 })), 'a tracked file under .specify/');
+  pass1((r) => { tracked(r, { '.claude/settings.json': '{}\n' }); r.write('.claude/settings.json', '{"a":1}\n'); }, 'a tracked file under .claude/');
+  const refuse = (change, names, why) => {
+    const r = cleanFeature();
+    change(r);
+    gkStart(r.dir, 'gk573x');
+    const out = gkStop(r.dir, 'gk573x');
+    assert.equal(out?.decision, 'block', `${why}: ${JSON.stringify(out)}`);
+    assert.match(out.reason, names, why);
+  };
+  refuse((r) => r.write('src/new.mjs', 'export const n = 1;\n'), /src\/new\.mjs/, 'an untracked source file, a missed git add');
+  for (const rel of ['go.mod', 'Makefile', 'Dockerfile', '.eslintrc.cjs', 'src/style.css', 'requirements.txt', 'CMakeLists.txt', 'test/fixtures/expected.txt', 'test/__image_snapshots__/a.png', '.github/workflows/ci.yml', '.husky/pre-commit', 'src/.hidden/x.mjs']) refuse((r) => r.write(rel, 'x\n'), new RegExp(rel.replace('.', '\\.')), `an untracked ${rel}`);
+  refuse((r) => { tracked(r, { 'requirements.txt': 'a==1\n' }); r.write('requirements.txt', 'a==2\n'); }, /requirements\.txt/, 'a tracked .txt build input');
+  refuse((r) => { tracked(r, { '.vscode/settings.json': '{}\n' }); r.write('.vscode/settings.json', '{"a":1}\n'); }, /\.vscode\/settings\.json/, 'a tracked file in a dot folder');
+  refuse((r) => fs.rmSync(path.join(r.dir, 'src/a.mjs')), /src\/a\.mjs/, 'a deleted tracked file');
+  refuse((r) => { for (let i = 0; i < 14; i++) r.write(`src/n${String(i).padStart(2, '0')}.mjs`, '1;\n'); }, /src\/n09\.mjs and 4 more/, 'a long list is cut at ten');
+});
+test('#573: what a gatekeeper run wrote is exempt only as a lockfile, and only while as that run left it', () => {
+  const twoRuns = (during, between) => {
+    const r = cleanFeature();
+    r.write('package-lock.json', '{}\n');
+    commitAll(r, 'lock');
+    gkStart(r.dir, 'gk573m1');
+    during(r);
+    assert.ok(!decided(gkStop(r.dir, 'gk573m1')), 'run 1 is clean at its start');
+    between?.(r);
+    gkStart(r.dir, 'gk573m2');
+    return gkStop(r.dir, 'gk573m2');
+  };
+  const out1 = twoRuns((r) => r.write('src/a.mjs', 'export const a = 2;\n'));
+  assert.equal(out1?.decision, 'block', 'source another session changed during run 1 is not gate output');
+  assert.match(out1.reason, /src\/a\.mjs/);
+  const out2 = twoRuns((r) => r.write('package-lock.json', '{"v":1}\n'), (r) => r.write('package-lock.json', '{"v":2}\n'));
+  assert.equal(out2?.decision, 'block', 'a lockfile changed again after the run is not the run\'s output');
+  assert.match(out2.reason, /package-lock\.json/);
+  const out3 = twoRuns((r) => r.write('src/new.mjs', 'export const n = 1;\n'));
+  assert.equal(out3?.decision, 'block', 'an untracked source file that appeared during run 1 is not gate output');
+  assert.match(out3.reason, /src\/new\.mjs/);
+  // Gates that rewrite their lockfile on every run: each run is exempt from the last one's.
+  const r = cleanFeature();
+  r.write('package-lock.json', '{}\n');
+  commitAll(r, 'lock');
+  for (let i = 1; i <= 3; i++) {
+    gkStart(r.dir, `gk573w${i}`);
+    r.write('package-lock.json', `{"run":${i}}\n`);
+    const out = gkStop(r.dir, `gk573w${i}`);
+    assert.ok(!decided(out), `run ${i}: ${JSON.stringify(out)}`);
+  }
+  fs.writeFileSync(path.join(stateDir(r.dir), 'gate-output', '001-demo.json'), '{"files":null}');
+  gkStart(r.dir, 'gk573w4');
+  const bad = gkStop(r.dir, 'gk573w4');
+  assert.doesNotMatch(msg(bad), /internal error/, 'a malformed memory file is no crash');
+  assert.equal(bad?.decision, 'block', 'and exempts nothing');
+});
+test('#573: a resumed spec-gatekeeper starts again at its first tool call, so a fix left uncommitted since is caught', () => {
+  const r = cleanFeature();
+  gkStart(r.dir, 'gk573s');
+  assert.ok(!decided(gkStop(r.dir, 'gk573s')));
+  assert.equal(endsWord(r.dir)?.word, 'APPROVED');
+  r.write('src/a.mjs', 'export const a = 3;\n');
+  run(r.dir, ['scope', 'none'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git status --short' }, agent_type: 'spec-gatekeeper', agent_id: 'gk573s', session_id: 's1' });
+  const out = gkStop(r.dir, 'gk573s', { last_assistant_message: 'Again.\n\nAPPROVED' });
+  assert.equal(out?.decision, 'block', JSON.stringify(out));
+  assert.match(out.reason, /src\/a\.mjs/);
+});
+test('#573: APPROVED with no gatekeeper start record is recorded with a note that the check did not run', () => {
+  const r = cleanFeature();
+  r.write('src/a.mjs', 'export const a = 2;\n');
+  const out = gkStop(r.dir, 'gk573n');
+  assert.ok(!decided(out));
+  assert.match(msg(out), /uncommitted-tree check could not run for spec-gatekeeper: no start record/);
+  assert.equal(endsWord(r.dir)?.word, 'APPROVED');
+});
+test('#573: drift and an uncommitted tree are refused in one message and kept together in the record', () => {
+  const r = cleanFeature();
+  r.write('test/a.test.mjs', "test('adds', () => {});\n");
+  commitAll(r, 'drop the ID');
+  r.write('src/a.mjs', 'export const a = 2;\n');
+  gkStart(r.dir, 'gk573d');
+  const first = gkStop(r.dir, 'gk573d');
+  assert.match(first.reason, /no test holds[^]*uncommitted changes when it started/);
+  gkStop(r.dir, 'gk573d', { stop_hook_active: true });
+  const e = endsWord(r.dir);
+  assert.equal(e.word, 'REJECTED');
+  assert.ok(e.drift.length, 'the drift is kept');
+  assert.deepEqual(e.uncommitted, ['src/a.mjs']);
+});
+test('#573: an unreadable gatekeeper start record records APPROVED with a note that the check did not run', () => {
+  const r = cleanFeature();
+  r.write('src/a.mjs', 'export const a = 2;\n');
+  gkStart(r.dir, 'gk573u');
+  const agentsDir = path.join(r.dir, '.git', 'speckit-team', 'agents');
+  const f = fs.readdirSync(agentsDir).find((n) => n.endsWith('.gate-start.json'));
+  assert.ok(f, 'spec-gatekeeper gets a start record of its own');
+  fs.writeFileSync(path.join(agentsDir, f), '{broken');
+  const out = gkStop(r.dir, 'gk573u');
+  assert.ok(!decided(out));
+  assert.match(msg(out), /uncommitted-tree check could not run for spec-gatekeeper: its start record is unreadable/);
+  assert.equal(endsWord(r.dir)?.word, 'APPROVED');
+});
+test('#573: the spec-gatekeeper role keeps its gate output for the next run, and says so when its record has no start', () => {
+  const r = cleanFeature();
+  const { dir } = r;
+  r.write('package-lock.json', '{}\n');
+  commitAll(r, 'lock');
+  skillAgentsTeam(dir);
+  pass(dir);
+  const roleRun = (before, after) => {
+    const t = transcriptIn(dir, [userRow('typed')]);
+    assert.ok(!decided(skillCall(dir, 'speckit-role-spec-gatekeeper', { transcript_path: t })));
+    before?.();
+    say(t, 'Every task is ticked.\n\nAPPROVED');
+    return stopRole(dir, after);
+  };
+  assert.ok(!decided(roleRun(() => r.write('package-lock.json', '{"run":1}\n'))), 'run 1');
+  const second = roleRun(() => r.write('package-lock.json', '{"run":2}\n'));
+  assert.ok(!decided(second), `run 2 is not refused for the lockfile run 1 wrote: ${JSON.stringify(second)}`);
+  assert.equal(endsRec(dir)?.word, 'APPROVED');
+  const t = transcriptIn(dir, [userRow('typed')]);
+  assert.ok(!decided(skillCall(dir, 'speckit-role-spec-gatekeeper', { transcript_path: t })));
+  const rec = JSON.parse(fs.readFileSync(roleFile(dir), 'utf8'));
+  delete rec.dirty;
+  fs.writeFileSync(roleFile(dir), JSON.stringify(rec));
+  say(t, 'Every task is ticked.\n\nAPPROVED');
+  assert.match(msg(stopRole(dir)), /uncommitted-tree check could not run for the spec-gatekeeper role/);
+});
+test('#573: the spec-gatekeeper role\'s APPROVED on a tree with uncommitted code is sent back once, then recorded as REJECTED', () => {
+  const r = cleanFeature();
+  const { dir } = r;
+  skillAgentsTeam(dir);
+  pass(dir);
+  r.write('src/a.mjs', 'export const a = 2;\n');
+  const t = transcriptIn(dir, [userRow('typed')]);
+  assert.ok(!decided(skillCall(dir, 'speckit-role-spec-gatekeeper', { transcript_path: t })));
+  say(t, 'Every task is ticked.\n\nAPPROVED');
+  const first = stopRole(dir);
+  assert.equal(first?.decision, 'block', JSON.stringify(first));
+  assert.match(first.reason, /uncommitted changes when it started[^]*src\/a\.mjs/);
+  const second = stopRole(dir, { stop_hook_active: true });
+  assert.ok(!decided(second));
+  assert.match(msg(second), /recorded as REJECTED/);
+  const e = endsRec(dir);
+  assert.equal(e.word, 'REJECTED');
+  assert.deepEqual(e.uncommitted, ['src/a.mjs']);
 });
 
 // ---- 011 T005, FR-008: a write call that names several files -----------------------------------------
@@ -3021,7 +3270,7 @@ test('project start: with a record, SubagentStart gives the block as additionalC
     const out = startAs(dir, role, { agent_id: `a-${role}` });
     assert.deepEqual(out, { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: blockOf(dir, 'billing') } }, role);
   }
-  assert.deepEqual(fs.readdirSync(path.join(stateDir(dir), 'agents')).sort(), ['a-architect.json', 'a-implementer.launch.json', 'a-product-owner.json', 'a-spec-auditor.audit-start.json', 'a-spec-auditor.json', 'a-spec-gatekeeper.json'], 'lane start records for the roles no gate starts: the two planning roles and the read-only ones (#412), spec-auditor\'s audit start (#445) and the launch implementer claimed (#463)');
+  assert.deepEqual(fs.readdirSync(path.join(stateDir(dir), 'agents')).sort(), ['a-architect.json', 'a-implementer.launch.json', 'a-product-owner.json', 'a-spec-auditor.audit-start.json', 'a-spec-auditor.json', 'a-spec-gatekeeper.gate-start.json', 'a-spec-gatekeeper.json'], 'lane start records for the roles no gate starts: the two planning roles and the read-only ones (#412), a second for spec-gatekeeper (#573), spec-auditor\'s audit start (#445) and the launch implementer claimed (#463)');
   assert.equal(startAs(dir, 'implementer', { session_id: 's2' }), null, "another session's record is not used");
 });
 

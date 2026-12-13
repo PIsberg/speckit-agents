@@ -403,7 +403,9 @@ roles' tasks, is one more round: launch
 implementer for it, never `last round` (spec-gatekeeper runs the suite again), and verify after its GREEN. Hand to the user only a task no
 agent can do. On REJECTED, route each reason to test-writer or implementer, whichever is chosen (a reason for a
 role not chosen goes to the user) (an implementer then
-without `last round`), then re-run spec-gatekeeper.
+without `last round`), then re-run spec-gatekeeper. A reason owned by the main session, gates run on
+uncommitted files, is yours: ask the user whether those files belong to the change, commit them if
+they do, stash them if not, then re-run spec-gatekeeper.
 A reason that asks for a test of behaviour the code already has goes to test-writer, which shows it
 passing, names the production line to break and ends `FIXED`. Never ask test-writer to change
 production code: its scope denies it. Show the test

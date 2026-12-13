@@ -48,7 +48,12 @@ roles of a partial team) and an `Unbuilt:` line (task IDs no chosen role builds)
    report them as skipped; any other open task still rejects. With no `tasks.md`, skip this check.
    A check whose role is absent from the `Team:` line is reported as skipped, not as a REJECTED
    reason.
-3. Gates: run what CI runs, found in the CI workflow files, then `CLAUDE.md`, then the build file.
+3. Gates: first run `git rev-parse --short HEAD` and `git status --short`, and name that commit in the
+   report. A changed tracked file or a new source file means the gates would run on code no commit
+   holds: report them as not run, owner the main session. Markdown, `specs/`, `.specify/`, `.claude/`,
+   untracked build or test output (`coverage/`, `dist/`), editor files and logs, and a lockfile an
+   earlier gatekeeper run left do not count. The hook refuses APPROVED on the same rule.
+   Then run what CI runs, found in the CI workflow files, then `CLAUDE.md`, then the build file.
    Report each gate as passed, failed, skipped or not run; a skipped gate is not a passed one.
    Before blaming the code for a static-analysis failure, confirm the toolchain version matches CI's.
    Give each run a Bash `timeout` that covers it, up to 600000 ms: past the default 2 minutes
@@ -64,4 +69,4 @@ or any MUST rule is broken. Otherwise APPROVED.
 At most 40 lines, no preamble. A table of requirement, test (file:line, repo-relative) and status,
 one short row each; explain only the rows that fail. Then the gate list, with pasted output only
 for gates that failed, and each rejection reason with its owner: test-writer (a missing or weak
-test) or implementer (behaviour). The last line is exactly `APPROVED` or `REJECTED`, on its own.
+test), implementer (behaviour) or the main session (an uncommitted tree). The last line is exactly `APPROVED` or `REJECTED`, on its own.

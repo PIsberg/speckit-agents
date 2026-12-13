@@ -182,9 +182,10 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - A `FAIL` stops for the user; on accept only `load-test.md` is committed and the load tests are stashed by name, so a tick or a file of the user's stays (#422). pinned, and the stash command is run in a scratch repo; a breach leaves a load test in the PR, unseen.
 
 ### skills/speckit-team/SKILL.md: 6. Verify: spec-gatekeeper
-<!-- fingerprint: c64bb015 -->
+<!-- fingerprint: 31bc6cde -->
 - Start once the last round is GREEN and every task is ticked; the `Unbuilt:` line for an absent role's tasks. pinned.
 - REJECTED reasons to test-writer or implementer, or the user; an implementer here never gets `last round` (#430). pinned.
+- A reason owned by the main session (gates run on uncommitted files): ask the user, commit or stash, re-run. text; hook `ends --record` refuses the next APPROVED while those files stay uncommitted (#573), so a skipped step shows as another REJECTED.
 - A test of behaviour the code already has: test-writer writes it and ends `FIXED`; the main session shows it failing in one Bash call that restores and ends on `git status --short`, and gives spec-gatekeeper the output. pinned (#298); hook `scope` denies test-writer the production write. That the session restored the file is text: the output in the prompt shows a breach, nothing refuses one.
 - security-reviewer on the result, then spec-gatekeeper again after its fix. pinned.
 
@@ -454,21 +455,23 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - `Team:` and `Unbuilt:` lines. pinned.
 
 ### agents/spec-gatekeeper.md: Process
-<!-- fingerprint: d42825c5 -->
+<!-- fingerprint: 28450d26 -->
 - Every FR has a test that would fail if it broke. hook `ends --record`: an FR a ticked test task cites must be in its test files (#228), and every FR of `spec.md` in a test line naming the feature's number unless a task gives it `No test:` (#235). Whether the test would fail if the behaviour broke: text, unseen.
 - A test committed before the code that passes it needs no break; a test added after the code counts only on the output that shows it failing on broken code and the tree clean after, and the gate breaks nothing itself. pinned (#298, #308); hook `scope none` denies the write. Seen 2026-11-11: told it could break the code, the gate was denied and rejected a test-first build.
 - Every task ticked, `Unbuilt:` IDs skipped. pinned.
+- The gates run on a committed tree: name HEAD, and report them as not run on uncommitted code. hook `ends --record`: APPROVED is refused when code outside Markdown, `specs/`, `.specify/` and `.claude/` was uncommitted at the gatekeeper's start (or a resumed one's first tool call) and still is; an untracked file unless it is build or test output, editor or OS state or a log; not a lockfile an earlier gatekeeper run of the feature left, while it is as that run left it (#573); naming the commit is text, and the report shows a breach.
 - Run what CI runs; a skipped gate is not a passed one. text; the report shows a breach.
 - A Bash `timeout` that covers the run. pinned.
 - The constitution's MUST rules against the diff. text, unseen; measured by the scored case `must-broken` (#241, 6 of 6 on 2026-11-01).
 
 ### agents/spec-gatekeeper.md: Verdict
 <!-- fingerprint: 28621ddb -->
-- REJECTED on any missing test, open task, failed gate or broken rule. text; hook `ends --record` for the drift (#228).
+- REJECTED on any missing test, open task, failed gate or broken rule. text; hook `ends --record` for the drift (#228) and an uncommitted tree (#573).
 
 ### agents/spec-gatekeeper.md: Report
-<!-- fingerprint: 656c8c5c -->
+<!-- fingerprint: 343933d5 -->
 - `APPROVED` or `REJECTED` last, recorded. hook `ends --record`.
+- Each rejection reason names its owner: test-writer, implementer or the main session (#573). text; the report shows a breach.
 
 ## agents/security-reviewer.md
 
