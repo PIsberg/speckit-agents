@@ -3,7 +3,8 @@
 //
 //   node tools/drift.mjs [repo]
 //
-// One line per problem, then a count. Exit 0 without drift, 1 with it, 2 when the repo has no specs/.
+// One line per problem and per task it could not check (a spec defining no FR it reads, #371; a missing path a
+// shallow clone cannot place, #572), then the counts. Exit 0 without either, 1 with any, 2 when the repo has no specs/.
 // The check itself is hooks/speckit-drift.mjs, which the installed hook also runs on the active feature
 // when spec-gatekeeper reports APPROVED (#228); what counts as drift is described there.
 import path from 'node:path';
@@ -26,6 +27,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   for (const u of r.unchecked ?? []) console.log(u);
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   const total = r.problems.length + (r.unchecked?.length ?? 0);
-  console.log(`${n(r.tasks, 'test task')} in ${n(r.features, 'feature')} checked, ${total ? n(total, 'problem') : 'no drift'}`);
+  const found = [r.problems.length ? n(r.problems.length, 'problem') : null, r.unchecked?.length ? `${r.unchecked.length} unchecked` : null].filter(Boolean);
+  console.log(`${n(r.tasks, 'test task')} in ${n(r.features, 'feature')} checked, ${total ? found.join(', ') : 'no drift'}`);
   process.exit(total ? 1 : 0);
 }

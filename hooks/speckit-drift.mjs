@@ -8,7 +8,8 @@
 // test-writer puts each ID in a test's name or a comment. Only a task that says it writes tests, before
 // the first file it names, counts; a docs task that names a test file to point at it does not. Success
 // criteria (SC-) are not promised there and are not looked for. In a git repo a path git never tracked is an example input or a path
-// inside a subproject, not a file the task built, and is skipped. An ID is matched as text, line by line: a line
+// inside a subproject, not a file the task built, and is skipped; in a shallow clone, where that cannot be told, the
+// task is reported as unchecked (#572). An ID is matched as text, line by line: a line
 // that names a feature by its number (`009 T010 FR-008 ...`, `specs/009-x`) holds the ID for that
 // feature only, and a line naming no feature holds it for any (#212). So in tests that name no feature,
 // the same ID of another feature in the same file still hides drift: a pass is not proof. The drift report of
@@ -85,7 +86,10 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
     .filter((rel) => isTest(rel) && !fs.existsSync(path.join(repo, rel))))];
   const everTracked = trackedOf(repo, missing);
   // Outside a git repo every missing path counts, since nothing tells a built file from an example.
-  const tracked = (rel) => !everTracked || everTracked.has(rel);
+  const tracked = (rel) => !everTracked || everTracked.seen.has(rel);
+  // #572: a shallow clone lacks the history before its boundary, so a test file deleted before it looks never
+  // committed. Nothing there tells it from an example input, so such a path leaves its task unchecked, not passed.
+  const shallow = everTracked?.shallow === true;
   const problems = []; const unchecked = []; let features = 0; let tasks = 0;
   // A feature's number is its folder's leading digits. A line names one when that number stands alone,
   // once requirement and story IDs (FR-001, SC-006, US3-1) are taken out: FR-001 does not name 001.
@@ -113,9 +117,15 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
     const all = tasksOf(text);
     const excused = new Set(all.flatMap((t) => [...excusedBy(t.text)]));
     for (const t of all.filter((x) => x.done && writesTests(x.text))) {
-      const tests = [...new Set(t.text.match(PATHS) ?? [])]
-        .filter((rel) => isTest(rel) && (fs.existsSync(path.join(repo, rel)) || tracked(rel)));
+      const named = [...new Set(t.text.match(PATHS) ?? [])].filter(isTest);
+      const tests = named.filter((rel) => fs.existsSync(path.join(repo, rel)) || tracked(rel));
       const ids = [...new Set(t.text.match(IDS) ?? [])].filter((id) => !excused.has(id));
+      // Only a task the check would read: one with IDs left to hold, as below.
+      if (shallow && ids.length) {
+        for (const rel of named.filter((x) => !tests.includes(x))) {
+          unchecked.push(`${file} ${t.id}: can't tell whether ${rel} was ever committed: shallow clone, whose history stops at its boundary; run git fetch --unshallow to check it`);
+        }
+      }
       if (!tests.length || !ids.length) continue;
       tasks++;
       const present = tests.filter((rel) => fs.existsSync(path.join(repo, rel)));
@@ -140,36 +150,77 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
       if (s.unchecked) unchecked.push(s.unchecked);
     }
   }
-  if (testFirst) problems.push(...commitOrder(repo, dirs[0] ?? 'specs', isTest));
+  // One feature's commits: the check needs a feature to know where its history starts (#580).
+  if (testFirst && only) {
+    const order = commitOrder(repo, dirs[0], isTest);
+    if (order.unchecked) unchecked.push(order.unchecked); else problems.push(...order.problems);
+  }
   return { features, tasks, problems, unchecked };
 }
 
-// #486: Constitutional Principle I (Test-First) in git history: when commits after the base commit modify production
-// files, a test-only commit must precede the first non-stub production commit.
+// #486: Constitutional Principle I (Test-First) in git history: when the feature's commits (#580: from the commit that
+// added its spec.md) modify production files, a test-only commit must precede the first non-stub production commit.
 const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|adoc|asciidoc)$|^docs\/.*\.txt$|(?:^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|LICENSE|NOTICE|AUTHORS|CONTRIBUTING|COPYING)\.txt$|^\.(gitattributes|gitignore|pre-commit-config\.yaml|gitlab-ci\.yml)$/i;
+// A stub: commit is no production code when every code line it adds is a not-implemented signal, an opening or closing
+// brace, or, in a TypeScript file, a declaration with no runtime body (#581): a type or interface, a declare line, or a
+// property or method signature. A stub pass that only declares types cannot carry the signal, as feature 013's
+// `stub: T001` (types/index.d.ts only) showed. Runtime code, in any file, still counts.
+const TS_FILE = /\.[cm]?tsx?$/;
+const DECLARATION = [
+  /^(export\s+)?(default\s+)?(declare\s+)?(type|interface)\s+[\w$]/,
+  /^(export\s+)?declare\s/,
+  /^(readonly\s+)?['"\w$]+\??\s*:\s*[^=()]+[;,]?$/,
+  /^['"\w$]+\??\s*\([^)]*\)\s*:\s*[^={}]+;?$/,
+];
 function stubCommit(repo, hash, prodFiles) {
   const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
   if (r.status !== 0) return false;
-  const added = (r.stdout ?? '').split(/\r?\n/).filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1).trim());
-  const code = added.map((l) => l.replace(/\s(\/\/|#).*$/, '').trim()).filter((l) => l && !/^(\/\/|\/\*|\*|#)/.test(l));
-  const signal = (l) => /not implemented/i.test(l);
-  return code.some(signal) && code.every((l) => signal(l) || /\{$/.test(l) || /^[{}()[\];,]+$/.test(l));
+  const lines = []; let ts = false;
+  for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
+    if (raw.startsWith('+++ ')) { ts = TS_FILE.test(raw); continue; }
+    if (!raw.startsWith('+')) continue;
+    const l = raw.slice(1).trim().replace(/\s(\/\/|#).*$/, '').trim();
+    if (l && !/^(\/\/|\/\*|\*|#)/.test(l)) lines.push({ l, ts });
+  }
+  const signal = ({ l }) => /not implemented/i.test(l);
+  const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l);
+  const declaration = ({ l, ts: t }) => t && DECLARATION.some((re) => re.test(l));
+  return lines.some((x) => signal(x) || declaration(x)) && lines.every((x) => signal(x) || structure(x) || declaration(x));
 }
+// { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578), where the answer
+// would follow the depth (a false finding at depth 2, nothing read at 1), or when no commit adds the feature's spec.md
+// (#580). A repo made shallow by an unrelated fetch, whose HEAD history is whole, is checked. A branch merged into the
+// feature after its spec brings its commits into the range (--no-merges drops only the merge commit itself).
 function commitOrder(repo, label, isTest) {
-  if (spawnSync('git', ['rev-parse', '--git-dir'], { cwd: repo }).status !== 0) return [];
-  const r = spawnSync('git', ['log', '--reverse', '--name-only', '--format=@@%H%n%s'], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) return [];
+  const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository', '--git-path', 'shallow'], { cwd: repo, encoding: 'utf8' });
+  if (rp.status !== 0) return { problems: [] };
+  const [, isShallow, shallowFile] = (rp.stdout ?? '').split(/\r?\n/).map((l) => l.trim());
+  const boundary = new Set(isShallow === 'true' ? readOr(path.resolve(repo, shallowFile ?? ''), '').split(/\s+/).filter(Boolean) : []);
+  const atBoundary = { unchecked: `${label}: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary; run git fetch --unshallow to check it` };
+  // #580: the feature's own commits, from the one that added its spec.md (the oldest such, should it have been deleted
+  // and added again; --follow finds it through a renamed feature folder), not the whole history: code committed before
+  // the team is no finding. The spec's own commit is read too, so tests committed with the spec count, and code
+  // committed with it is a finding; a spec added in the root commit leaves that commit out, as the check always did.
+  const spec = `${label}/spec.md`;
+  const adds = spawnSync('git', ['log', '--follow', '--diff-filter=A', '--format=%H', '--', spec], { cwd: repo, encoding: 'utf8' });
+  const start = (adds.stdout ?? '').trim().split(/\s+/).filter(Boolean).at(-1);
+  if (start && boundary.has(start)) return atBoundary;
+  if (!start) return { unchecked: `${label}: Test-first check: can't tell: no commit adds ${spec}, so nothing says where the feature starts; commit the spec to check it` };
+  const hasParent = spawnSync('git', ['rev-parse', '--verify', '-q', `${start}^`], { cwd: repo, encoding: 'utf8' }).status === 0;
+  const r = spawnSync('git', ['log', '--reverse', '--no-merges', '--name-only', '--format=@@%H%n%s', `${start}${hasParent ? '^' : ''}..HEAD`], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) return { problems: [] };
+  if (boundary.size && [...(r.stdout ?? '').matchAll(/^@@([0-9a-f]+)$/gm)].some((m) => boundary.has(m[1]))) return atBoundary;
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
-  const commits = (r.stdout ?? '').split('@@').filter(Boolean).slice(1).map((c) => {
+  const commits = (r.stdout ?? '').split('@@').filter(Boolean).map((c) => {
     const [hash, subject, ...files] = c.split(/\r?\n/).filter(Boolean);
     const stub = /^stub:/i.test(subject ?? '') && files.some(isProd) && stubCommit(repo, hash, files.filter(isProd));
     return stub ? files.filter((f) => !isProd(f)) : files;
   });
   const prod = commits.findIndex((fs_) => fs_.some(isProd));
-  if (prod < 0) return [];
+  if (prod < 0) return { problems: [] };
   const test = commits.findIndex((fs_) => fs_.some(isTest) && !fs_.some(isProd));
-  if (test >= 0 && test < prod) return [];
-  return [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code)`];
+  if (test >= 0 && test < prod) return { problems: [] };
+  return { problems: [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code)`] };
 }
 
 // #465: the requirements a feature's spec.md defines that no test task of its tasks.md cites (a task that writes tests and
@@ -187,20 +238,24 @@ export function planned(repo, dir) {
   return defined.filter((id) => !excused.has(id) && !cited.has(id)).sort();
 }
 
-// The paths of rels that some commit on any ref ever touched, or null outside a git repo. One `git log` for
+// The paths of rels that some commit on any ref ever touched, and whether the clone is shallow (#572), or null outside a
+// git repo; with no rels, no git call and an empty set. One `git log` for
 // all of them (#342; a call per path cost 150 to 190 ms each on Windows). --no-renames lists a renamed-away
 // path under its old name too; --relative keeps names relative to repo when it is a subdirectory.
 function trackedOf(repo, rels) {
   const seen = new Set();
-  if (!rels.length) return seen;
-  if (spawnSync('git', ['rev-parse', '--git-dir'], { cwd: repo }).status !== 0) return null;
+  if (!rels.length) return { seen, shallow: false };
+  // One call answers both: the git dir on line 1, then true or false.
+  const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository'], { cwd: repo, encoding: 'utf8' });
+  if (rp.status !== 0) return null;
+  const shallow = (rp.stdout ?? '').split(/\r?\n/)[1]?.trim() === 'true';
   // Chunked, so that a long list stays under Windows' command line limit.
   for (let i = 0; i < rels.length; i += 200) {
     const r = spawnSync('git', ['log', '--all', '--no-renames', '--relative', '--format=', '--name-only', '-z', '--', ...rels.slice(i, i + 200)],
       { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     for (const name of (r.stdout ?? '').split(/[\0\n]/)) if (name) seen.add(name);
   }
-  return seen;
+  return { seen, shallow };
 }
 
 // The IDs a task's `No test: <reason>` excuses: the last one before it, in its own clause or the one before

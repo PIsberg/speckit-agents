@@ -505,6 +505,70 @@ const driftRefusal = (name, problems) => `${name}'s APPROVED is refused: require
   + `as test-writer writes "001 FR-002" in a test's name or a comment):\n${problems.join('\n')}\n`
   + 'A requirement no test holds cannot be approved, whatever argument covers it. Report each as a rejection reason '
   + '(owner: test-writer, who adds the test, or the ID to the test that already covers it) and end with REJECTED.';
+// #573: the code spec-gatekeeper's gates ran on but no commit holds: files changed in the tree it started on (its
+// start record) and still uncommitted now. Not Markdown, specs/, .specify/ or .claude/, which no gate runs as code. An
+// untracked file counts unless it is build or test output (coverage/, dist/, junit*.xml), editor or OS state (.vscode/,
+// .idea/, .DS_Store) or a log: a missed `git add` counts. A lockfile an earlier gatekeeper run of the feature wrote is
+// kept with its hash in gate-output/ and does not count while it is as that run left it, hashed at this start; nor does
+// one the gates write after the start, which is not in the start record. spec-gatekeeper's record is its own, written at
+// SubagentStart and again at a resumed agent's first tool call: `lane none`, a Stop hook of the same agent, removes the
+// shared one.
+const gateStartFile = (key) => path.join(stateDir, 'agents', `${key}.gate-start.json`);
+const gateOutputFile = (feat) => path.join(stateDir, 'gate-output', `${path.basename(feat)}.json`);
+const NOT_GATED = (rel) => /\.(md|markdown)$/i.test(rel) || /^(specs|\.specify|\.claude)\//.test(rel);
+const OUTPUT_PATH = /(^|\/)(coverage|\.nyc_output|htmlcov|test-results|\.pytest_cache|__pycache__|\.tox|\.gradle|\.cache|dist|build|target)\/|(^|\/)(junit[^/]*|TEST-[^/]*)\.xml$|\.(tsbuildinfo|lcov)$|(^|\/)\.coverage$/;
+const NOT_CODE_UNTRACKED = (rel) => OUTPUT_PATH.test(rel) || /(^|\/)(\.vscode|\.idea|\.vs|\.fleet|\.history|\.venv|venv|node_modules)\//.test(rel)
+  || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(rel) || /\.(log|tmp|swp|swo|bak|orig|rej)$/i.test(rel);
+const LOCKFILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum|gradle\.lockfile|packages\.lock\.json)$/;
+const validStart = (base) => base && typeof base === 'object' && Array.isArray(base.dirty) && base.dirty.every((r) => typeof r === 'string');
+// spec-gatekeeper's start: the shared record plus the hash of each lockfile already changed.
+function gateStartRecord() {
+  const start = startRecord();
+  if (start) start.locks = Object.fromEntries(start.dirty.filter((rel) => LOCKFILE.test(rel)).map((rel) => [rel, stateOf(rel)]));
+  return start;
+}
+const gateOutput = (feat) => {
+  const m = readState(gateOutputFile(feat));
+  return m && m.files && typeof m.files === 'object' && !Array.isArray(m.files) ? m.files : {};
+};
+const startLock = (base, rel) => (base.locks && typeof base.locks === 'object' ? base.locks[rel] : undefined);
+// A lockfile as an earlier run left it, when this run started.
+const leftByGates = (base, wrote, rel) => typeof wrote[rel] === 'string' && wrote[rel] === startLock(base, rel);
+// { files }; { unreadable } when a start record exists but cannot be read; { missing } without one.
+function uncommittedAtStart(base, feat) {
+  if (base === undefined) return { missing: true };
+  if (!validStart(base)) return { unreadable: true };
+  const wrote = gateOutput(feat);
+  const before = base.dirty.filter((rel) => !NOT_GATED(rel) && !leftByGates(base, wrote, rel));
+  if (!before.length) return { files: [] };
+  const now = new Set(changedSince('HEAD'));
+  const untracked = new Set(lines(git(root, 'ls-files', '--others', '--exclude-standard')));
+  return { files: before.filter((rel) => now.has(rel) && !(untracked.has(rel) && NOT_CODE_UNTRACKED(rel))).sort() };
+}
+// The lockfiles this run's gates wrote, with their hash now, for the feature's next run: one changed since this start,
+// or one an earlier run left that this run started from (its gates may write it again).
+function keepGateOutput(base, feat) {
+  if (!validStart(base)) return;
+  const wrote = gateOutput(feat);
+  const files = {};
+  for (const rel of changedSince('HEAD')) {
+    if (!LOCKFILE.test(rel) || (base.dirty.includes(rel) && !leftByGates(base, wrote, rel))) continue;
+    const h = stateOf(rel);
+    if (h) files[rel] = h;
+  }
+  const f = gateOutputFile(feat);
+  try {
+    if (Object.keys(files).length) writeJson(f, { feature: feat, files, at: new Date().toISOString() });
+    else fs.rmSync(f, { force: true });
+  } catch { /* the next run is refused for them, and says so */ }
+}
+const listed = (files) => (files.length > 10 ? `${files.slice(0, 10).join(', ')} and ${files.length - 10} more` : files.join(', '));
+const uncommittedRefusal = (name, files) => `${name}'s APPROVED is refused: the working tree held uncommitted changes when it started, so its `
+  + `gates ran on code no commit holds: ${listed(files)}. A gate run on files the change does not contain says nothing about the `
+  + 'change. Report the gates as not run (owner: the main session, which asks the user whether those files belong to the change, '
+  + 'commits them if they do and stashes them if not, then runs spec-gatekeeper again) and end with REJECTED.';
+const uncommittedUnread = (name, why = 'its start record is unreadable') => `speckit-team: the uncommitted-tree check could not run for ${name}: ${why}, `
+  + 'so APPROVED is recorded without knowing whether its gates ran on uncommitted code (#573).';
 // #315, #316: test-writer's RED or FIXED while a ticked test task cites an ID none of its test files holds.
 const citedRefusal = (word, problems) => `Your ${word} leaves requirements a ticked test task cites in none of its test files:\n${problems.join('\n')}\n`
   + 'Put each ID in the name or a comment of the test that holds it, after the feature\'s number ("001 FR-002"); '
@@ -512,8 +576,11 @@ const citedRefusal = (word, problems) => `Your ${word} leaves requirements a tic
 const citedStands = (name, word, problems) => `speckit-team: ${name} reported ${word} with cited requirements no test names: ${problems.join('; ')}. `
   + 'spec-gatekeeper\'s APPROVED is refused while they stand.';
 const citedUnchecked = (name, word, failed) => `speckit-team: the cited-ID check could not run (${failed}), so ${name}'s ${word} goes on without it.`;
-// #371: a spec whose FR IDs the check cannot read as requirements is recorded, and the user told so.
-const specUnread = (name, unchecked) => `speckit-team: ${name}'s APPROVED is recorded without the spec-level drift check: ${unchecked.join('; ')}`;
+// #371: a spec whose FR IDs the check cannot read as requirements, #572: a missing test path a shallow clone cannot
+// place, #578: a test-first check whose history stops at a shallow boundary, and #580: one with no commit adding the
+// feature's spec.md, are recorded, and the user told so.
+const driftPartly = (name, unchecked) => `speckit-team: ${name}'s APPROVED is recorded without part of the drift check: ${unchecked.join('; ')}`;
+const citedPartly = (name, word, unchecked) => `speckit-team: ${name}'s ${word} goes on without part of the cited-ID check: ${unchecked.join('; ')}`;
 const driftUnchecked = (name, failed) => `speckit-team: the drift check could not run (${failed}), so ${name}'s APPROVED is `
   + 'recorded without it. Reinstall the team (node install.mjs) to put speckit-drift.mjs beside the hook.';
 
@@ -745,12 +812,16 @@ const stateDir = path.join(commonDir, 'speckit-team');
 // ends the old report: every marker goes, so its next report is checked and counted afresh. A refusal's own marker
 // stays while no report was accepted, so a report is still sent back once, never twice. spec-auditor's verdict mode
 // keeps its own reset. A report with no tool call before it is told apart by markedReport() (#394).
+let gateRestart = false;
 if (event === 'PreToolUse' && agentKey && str(input.tool_name) && input.tool_name !== 'SubagentHandback') {
   const marker = (m) => path.join(stateDir, 'agents', `${agentKey}.${m}`);
   try { if (input.tool_name === 'Bash') fs.rmSync(marker('untested.json'), { force: true }); } catch { /* non-blocking */ }
   if (fs.existsSync(marker('result')) || fs.existsSync(marker('ends-ok'))) {
     try {
       for (const m of ['result', 'result-asked', 'ends-ok', 'ends-asked', 'red-asked', 'cited-asked', 'untested.json', 'untested-asked', 'eol-asked']) fs.rmSync(marker(m), { force: true });
+      // #573: a resumed spec-gatekeeper runs its gates again on the tree as it is now; its start is written below, once
+      // the helpers it needs are defined.
+      gateRestart = input.agent_type === 'spec-gatekeeper';
     } catch (e) {
       addNote(`speckit-team: ${who}'s last report could not be closed (${e.message}); its next report may go unchecked.`);
     }
@@ -900,6 +971,8 @@ function locked(f, fn) {
   if (!held) addNote(`speckit-team: ${lock} was not freed within ${LOCK_WAIT_MS} ms, so the retry count was changed without it; a RED reported at the same moment may be lost.`);
   try { return fn(); } finally { if (held) fs.rmSync(lock, { force: true }); }
 }
+// A record another process may read while it is rewritten (the team record, read by a background agent's gate while
+// the main session launches the next agent): written whole by a rename, so a reader finds the old or the new one.
 function writeJsonAtomic(f, obj) {
   const tmp = `${f}.${process.pid}.tmp`;
   writeJson(tmp, obj);
@@ -1288,14 +1361,20 @@ function recordReport(rec, last = null, where = 'stop') {
   // #228, as for the agent: sent back once at Stop, or denied once at the next role call (#351), the role
   // staying the acting one; then recorded as REJECTED.
   const drifted = word === 'APPROVED' ? driftOf(feat) : null;
-  if (drifted?.problems?.length) {
-    refuseOnce(rec, where, 'drift', driftRefusal('the spec-gatekeeper role', drifted.problems));
-    writeJson(endsFile(feat), { word: 'REJECTED', claimed: 'APPROVED', drift: drifted.problems, feature: feat, at, agent_id: null, role: rec.role });
-    addNote(`speckit-team: the spec-gatekeeper role's APPROVED was recorded as REJECTED: ${drifted.problems.join('; ')}`);
+  const atStart = word === 'APPROVED' ? uncommittedAtStart(rec, feat) : { files: [] };
+  keepGateOutput(rec, feat);
+  const unclean = atStart.files ?? [];
+  if (atStart.unreadable) addNote(uncommittedUnread('the spec-gatekeeper role'));
+  if (drifted?.problems?.length || unclean.length) {
+    const name = 'the spec-gatekeeper role';
+    const why = [drifted?.problems?.length ? driftRefusal(name, drifted.problems) : null, unclean.length ? uncommittedRefusal(name, unclean) : null];
+    refuseOnce(rec, where, 'drift', why.filter(Boolean).join('\n\n'));
+    writeJson(endsFile(feat), { word: 'REJECTED', claimed: 'APPROVED', drift: drifted?.problems ?? [], ...(unclean.length ? { uncommitted: unclean } : {}), feature: feat, at, agent_id: null, role: rec.role });
+    addNote(`speckit-team: the spec-gatekeeper role's APPROVED was recorded as REJECTED: ${[...(drifted?.problems ?? []), ...(unclean.length ? [`uncommitted when it started: ${listed(unclean)}`] : [])].join('; ')}`);
     return;
   }
   if (drifted?.failed) addNote(driftUnchecked('the spec-gatekeeper role', drifted.failed));
-  if (drifted?.unchecked?.length) addNote(specUnread('the spec-gatekeeper role', drifted.unchecked));
+  if (drifted?.unchecked?.length) addNote(driftPartly('the spec-gatekeeper role', drifted.unchecked));
   writeJson(endsFile(feat), { word, feature: feat, at, agent_id: null, role: rec.role });
 }
 
@@ -1479,6 +1558,7 @@ function closeRole(rec, at, gate = null) {
     }
     const cited = feat && (word === 'RED' || word === 'FIXED') ? driftOf(feat, false) : null;
     if (cited?.failed) addNote(citedUnchecked('the test-writer role', word, cited.failed));
+    if (cited?.unchecked?.length) addNote(citedPartly('the test-writer role', word, cited.unchecked));
     if (cited?.problems?.length) {
       refuseOnce(readState(roleFile(id)) ?? rec, at, 'cited', citedRefusal(word, cited.problems));
       addNote(citedStands('the test-writer role', word, cited.problems));
@@ -1993,6 +2073,11 @@ function scopeCheck(sargs) {
     process.exit(0);
   }
 }
+if (gateRestart) {
+  try { const start = gateStartRecord(); if (start) writeJson(gateStartFile(agentKey), start); } catch (e) {
+    addNote(`speckit-team: ${who}'s new start record could not be written (${e.message}); its next APPROVED is checked against its first start.`);
+  }
+}
 if (mode === 'scope') scopeCheck(args);
 
 if (mode === 'gate') {
@@ -2036,11 +2121,11 @@ if (mode === 'gate') {
       if (hostEdge && !hostEdge.HOSTS[HOST].skillHooks) block(`speckit-team: --team ${typedMode} is not available on ${HOST}: its rules are declared in a skill's hooks, which ${HOST} does not have. Type the request without it; the roles then run as agents, each held by the team's hooks.`);
       const missing = missingRoleSkills(hybrid ? HYBRID_WRITERS : TEAM_ROLES);
       if (missing.length) block(`speckit-team: --team ${typedMode} needs the role skills ${missing.map((r) => `speckit-role-${r}`).join(', ')}, which are not installed. Run node install.mjs and type the request again.`);
-      writeJson(teamFile(id), { session_id: id, roles: TEAM_ROLES, skillAgents: true, ...(hybrid ? { hybrid: true } : {}), ...(afterTeam.includes('--security') ? { security: true } : {}), at: new Date().toISOString() });
+      writeJsonAtomic(teamFile(id), { session_id: id, roles: TEAM_ROLES, skillAgents: true, ...(hybrid ? { hybrid: true } : {}), ...(afterTeam.includes('--security') ? { security: true } : {}), at: new Date().toISOString() });
       emit({ systemMessage: (hybrid ? HYBRID_START : SKILL_AGENTS_START)(afterTeam.includes('--load-test')) });
     }
     if (roles?.length !== 1 || roles[0] !== 'noagents') process.exit(0);
-    writeJson(teamFile(id), { session_id: id, roles: [], noagents: true, at: new Date().toISOString() });
+    writeJsonAtomic(teamFile(id), { session_id: id, roles: [], noagents: true, at: new Date().toISOString() });
     emit({ systemMessage: 'speckit-team: no agents for this request: /speckit-implement in this session skips the audit gate until the next /speckit-team or team agent launch' });
   }
   if (typed && !/(^|:)speckit[-.]implement$/.test(input.command_name || '')) process.exit(0);
@@ -2126,7 +2211,7 @@ if (mode === 'gate') {
       roles = TEAM_ROLES.filter((r) => r === 'spec-auditor' || roles.includes(r));
       addNote("speckit-team: the Team line drops spec-auditor, which this request's team has; the audit gate stays on. A new /speckit-team request chooses a new team.");
     }
-    writeJson(teamFile(id), { session_id: id, roles, ...(choice !== undefined || was?.request === true ? { request: true } : {}), at: new Date().toISOString() });
+    writeJsonAtomic(teamFile(id), { session_id: id, roles, ...(choice !== undefined || was?.request === true ? { request: true } : {}), at: new Date().toISOString() });
     if (team && 'bad' in team) addNote(`speckit-team: the Team line names ${team.bad}, not a team role; the full team's gates apply`);
     else if (team) addNote(`speckit-team: team for this session: ${roles.join(', ')}; audit gate ${roles.includes('spec-auditor') ? 'on' : 'off, spec-auditor is not in the team'}`);
     if (was?.noagents) addNote("speckit-team: a team agent was launched in a no-agents request; the full team's gates apply from here");
@@ -2167,7 +2252,7 @@ if (mode === 'gate') {
       if (roleSkill === 'architect' || roleSkill === 'spec-auditor') holdQuestions(feature());
       if (roleSkill === 'architect') holdSecuritySpec(feature());
       if (roleSkill === 'spec-auditor') holdAudit(feature(), str(input.tool_use_id));
-      const start = startRecord();
+      const start = roleSkill === 'spec-gatekeeper' ? gateStartRecord() : startRecord();
       if (start) {
         const transcript = str(input.transcript_path);
         // #180: an unreadable transcript leaves the role's start unknown (null), never 0, which would read
@@ -2935,6 +3020,7 @@ if (mode === 'ends') {
     const feat = feature();
     const cited = feat ? driftOf(feat, false) : null;
     if (cited?.failed) citedNote = citedUnchecked(who, word, cited.failed);
+    else if (cited?.unchecked?.length) citedNote = citedPartly(who, word, cited.unchecked);
     if (cited?.problems?.length) {
       const asked2 = agentKey && path.join(stateDir, 'agents', `${agentKey}.cited-asked`);
       if (asked2 && !fs.existsSync(asked2)) {
@@ -2958,13 +3044,20 @@ if (mode === 'ends') {
     const drifted = feat && feature() && word === 'APPROVED' ? driftOf(feat) : null;
     // --record is spec-gatekeeper's, whatever agent_type says.
     const gk = str(input.agent_type) ?? 'spec-gatekeeper';
-    if (drifted?.problems?.length) {
-      const why = driftRefusal(gk, drifted.problems);
+    const gateStart = feat && agentKey ? readState(gateStartFile(agentKey)) : undefined;
+    // Judged before this run's lockfiles replace the earlier run's in gate-output/.
+    const atStart = feat && word === 'APPROVED' ? uncommittedAtStart(gateStart, feat) : { files: [] };
+    if (feat) keepGateOutput(gateStart, feat);
+    const unclean = atStart.files ?? [];
+    if (drifted?.problems?.length || unclean.length) {
+      const why = [drifted?.problems?.length ? driftRefusal(gk, drifted.problems) : null, unclean.length ? uncommittedRefusal(gk, unclean) : null]
+        .filter(Boolean).join('\n\n');
       if (viaHandback) deny(why);
       if (!input.stop_hook_active) block(why);
       markReport(ok, viaHandback);
-      writeJson(endsFile(feat), { word: 'REJECTED', claimed: 'APPROVED', drift: drifted.problems, feature: feat, at, agent_id: agentId });
-      emit({ systemMessage: `speckit-team: ${gk}'s APPROVED was recorded as REJECTED: ${drifted.problems.join('; ')}` });
+      writeJson(endsFile(feat), { word: 'REJECTED', claimed: 'APPROVED', drift: drifted?.problems ?? [], ...(unclean.length ? { uncommitted: unclean } : {}), feature: feat, at, agent_id: agentId });
+      const said = [...(drifted?.problems ?? []), ...(unclean.length ? [`uncommitted when it started: ${listed(unclean)}`] : [])];
+      emit({ systemMessage: `speckit-team: ${gk}'s APPROVED was recorded as REJECTED: ${said.join('; ')}` });
     }
     markReport(ok, viaHandback);
     if (feat) writeJson(endsFile(feat), { word, feature: feat, at, agent_id: agentId });
@@ -2979,7 +3072,8 @@ if (mode === 'ends') {
       writeJson(loadFile(activeFeat), { word, feature: activeFeat, head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
     }
     const notes = [drifted?.failed ? driftUnchecked(gk, drifted.failed) : null,
-      drifted?.unchecked?.length ? specUnread(gk, drifted.unchecked) : null, faultNote, citedNote].filter(Boolean);
+      drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, atStart.unreadable ? uncommittedUnread(gk) : atStart.missing ? uncommittedUnread(gk, 'no start record (its SubagentStart was not seen)') : null,
+      faultNote, citedNote].filter(Boolean);
     if (notes.length) emit({ systemMessage: notes.join('\n') });
     if (recordActivity) recordActivity('record');
     process.exit(0);
@@ -3205,10 +3299,11 @@ if (mode === 'start') {
     const feat = feature();
     if (feat) writeJson(auditStartFile(agentKey), { feature: feat, fingerprint: fingerprint(feat), at: new Date().toISOString() });
   }
-  if ((type === 'product-owner' || type === 'architect' || READ_ONLY_ROLES.includes(type)) && agentId && AGENT_ID.test(agentId) && !fs.existsSync(baseFile(agentKey))) {
-    const start = startRecord();
-    if (start) writeJson(baseFile(agentKey), start);
-  }
+  const needBase = (type === 'product-owner' || type === 'architect' || READ_ONLY_ROLES.includes(type)) && agentId && AGENT_ID.test(agentId) && !fs.existsSync(baseFile(agentKey));
+  const needGate = type === 'spec-gatekeeper' && agentId && AGENT_ID.test(agentId) && !fs.existsSync(gateStartFile(agentKey));
+  const start = needBase || needGate ? (needGate ? gateStartRecord() : startRecord()) : null;
+  if (start && needBase) writeJson(baseFile(agentKey), start);
+  if (start && needGate) writeJson(gateStartFile(agentKey), start);
   const id = str(input.session_id);
   if (!type || !id || !SESSION_ID.test(id)) process.exit(0);
   const meta = META_AGENTS.includes(type) ? repoMeta() : '';
