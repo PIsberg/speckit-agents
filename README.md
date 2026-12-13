@@ -1435,8 +1435,8 @@ RED). The limit is `MAX_RED` in `hooks/speckit-team.mjs`
 
 The write hooks see `Write`, `Edit` and the writes a Bash command names
 ([What a scope rule reads in a Bash command](#what-a-scope-rule-reads-in-a-bash-command)), but a
-script or an interpreter run through Bash can change files no command names. So on the first tool call, the gate records the agent's starting commit and the files
-already dirty. When the agent stops, `lane` diffs everything since then, committed or not, and
+script or an interpreter run through Bash can change files no command names. So as the agent starts, the `start` entry
+records its starting commit and the files already dirty. When the agent stops, `lane` diffs everything since then, committed or not, and
 blocks the stop if any changed file is outside the lane. The agent is told which files to restore.
 Files that were dirty before the agent started are ignored. If the agent stops a second time with
 the problem still there, the hook lets it finish with a WARNING rather than loop. The count is the
@@ -1445,9 +1445,12 @@ for the rest of a turn another Stop hook continued: a test-writer sent back by `
 implementer by `result`, that then wrote outside its lane was only warned
 ([#375](https://github.com/PIsberg/speckit-agents/issues/375)).
 
-For test-writer and implementer the gate records the start on their first tool call. product-owner
-and architect work before the audit and have no gate, so the `start` entry in `settings.json` records
-theirs as each starts, and `lane only` at their Stop holds them to the prefixes of their `scope only`
+Every agent with a lane check gets its record from the `start` entry in `settings.json` as it starts.
+For test-writer, implementer and load-tester the gate used to take it at their first tool call, and a first call whose
+hook did not finish (past its timeout the host lets the call through) left none, so the lane check at Stop said
+nothing ([#587](https://github.com/PIsberg/speckit-agents/issues/587)); the gate still takes it for a worktree launch, in
+the agent's own tree, and a lane check with no record now says it could not run. product-owner
+and architect work before the audit and have no gate, and `lane only` at their Stop holds them to the prefixes of their `scope only`
 rule (`specs/` and `.specify/feature.json`; `specs/` and `CLAUDE.md`), whatever wrote the file
 ([#88](https://github.com/PIsberg/speckit-agents/issues/88)). It costs one hook process per launch
 of either, not one per tool call.
@@ -1480,7 +1483,7 @@ Plus every regex line in the repo's `.specify/test-paths`, less every path a `!`
 Verdicts, retry counts, the gatekeeper's last word and per-agent start points live in
 `$(git rev-parse --git-common-dir)/speckit-team/` (`verdicts/`, `retries/`, `ends/` per feature, where
 an `APPROVED` the drift check or the uncommitted-tree check turned down is a `REJECTED` with `claimed`, `drift` and, for the second, `uncommitted` fields, `gate-output/` per feature: the lockfiles a spec-gatekeeper run's gates wrote, with their hashes, exempt from that check in the feature's next run while it starts from them unchanged (#573),
-`agents/` (spec-gatekeeper's own start record among them, `<id>.gate-start.json`), `team/`: one small record per session that launched a team role or typed
+`agents/` (spec-gatekeeper's own start record among them, `<id>.gate-start.json`; an agent's lane start record names the tree it was taken in, and `<id>.lane-done` marks a lane check that ran, #587), `team/`: one small record per session that launched a team role or typed
 `--team noagents`, rewritten whole by a rename at each launch, as `role/` and `verdicts/` are, so a background agent's gate never reads it half-written; on Windows a state file another process holds for a moment is read again for up to 250 ms instead of being taken as missing ([#583](https://github.com/PIsberg/speckit-agents/issues/583)), `launches/`: the task IDs and stub/worktree flags of the main session's implementer launches, never the prompt's text, until an implementer's SubagentStart claims one (#463), `notices/`: what a subagent's hooks said, per session, until the `relay` entry hands it to the main session, and `role/`: the role acting in a `--team skill-agents` or `--team hybrid` session (for implementer, the task IDs and stub/worktree flags of its call's `args`, never their text, #479), with the claims that keep each of its Stops to one send-back however many role skills the turn loaded, [#284](https://github.com/PIsberg/speckit-agents/issues/284)). The fast track adds `patch/`, one start record per run (and, after a hand-back, a `<key>.handback.json` that says only whether its report had a `No test:` line, [#354](https://github.com/PIsberg/speckit-agents/issues/354)), and `patch-accepted.json`, one
 per worktree under `$(git rev-parse --git-dir)/speckit-team/`, which exists only while the last
 check accepted the run. Both are safe to delete. The fast track never writes `verdicts/`,
@@ -1911,14 +1914,14 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
-| [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 14 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), and that untrusted hooks run nothing. Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; 13 of the 14 fail with `SPECKIT_E2E_NO_HOOK=1`, the fourteenth pins what Codex does without the hooks |
+| [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 15 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; 14 of the 15 fail with `SPECKIT_E2E_NO_HOOK=1`, the fifteenth pins what Codex does without the hooks |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 272 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 12 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566) |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 83 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 84 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 5 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 29 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), a missing path a shallow clone cannot place, and the test-first check in one, reported as unchecked (#572, #578), the test-first check bounded to the feature's commits (#580) and a stub commit's type declarations (#581), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
@@ -2034,7 +2037,7 @@ need no login and cost nothing.
   "1 model requests".
 - **A scripted model.** The fake API answers as a model would: the main session asks for an `Agent`
   call, the agent for a `Write`, a `Bash` command or a report. The test then reads the hook's
-  decision in the agent's next request, and the state files under `.git/speckit-team/`. The 64
+  decision in the agent's next request, and the state files under `.git/speckit-team/`. The 65
   tests fire every hook entry the installer writes: each agent's scope rule (on a write tool and
   on Bash), both gates, every lane check (product-owner's and architect's `lane only` from the `start` entry's record
   among them, and the read-only agents' `lane none`, #412), `verdict`, `result` and `ends` on both report paths (`Stop`, and the
@@ -2097,7 +2100,7 @@ need no login and cost nothing.
   fails on `e2e green made 8 requests for 7 steps` and the other two on the denied gatekeeper call. Tasks are ticked
   with Read and Edit, not `sed -i`, which BSD sed on macOS reads differently.
   They run with `--permission-mode bypassPermissions` unless a case says otherwise, so a hook that
-  does not fire lets the action through. With the installed hook replaced by one that only exits, all 64
+  does not fire lets the action through. With the installed hook replaced by one that only exits, all 65
   fail, as do the two blocking cases above (measured again 2026-10-17, Claude Code 2.1.302: 36
   failures, none of the 34 passed). Setting
   `SPECKIT_E2E_NO_HOOK=1` does that replacement: the installer's hook becomes `process.exit(0);`, and
@@ -2696,6 +2699,13 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   against a fake API ([`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs)). 9 of the 32 guardrails are weaker there
   and 2 are not available, each with its reason in [docs/hosts.md](docs/hosts.md#guardrails-by-host); the costs in
   [docs/measurements.md](docs/measurements.md) are Claude Code's alone.
+- **A hook past its timeout.** On Claude Code and on Codex a hook that does not answer within its timeout lets the
+  tool call through, and the agent sees the tool's own result, not a refusal (measured 2026-12-13, [docs/hosts.md](docs/hosts.md#measured-behaviour)).
+  The installer gives every hook entry 120 s, far above the hook's own waits of a few seconds, and an agent's
+  frontmatter hooks keep Claude Code's default; a hook stalled past that still lets one call through
+  ([#571](https://github.com/PIsberg/speckit-agents/issues/571)); the lane check at the agent's Stop still sees what it
+  changed ([#587](https://github.com/PIsberg/speckit-agents/issues/587)). Claude Code's
+  `onFailure: block` would refuse the call instead ([#586](https://github.com/PIsberg/speckit-agents/issues/586)).
 - **Gates on Markdown.** The uncommitted-tree check at `APPROVED` leaves out Markdown, so in a repo whose gates read
   Markdown (a docs linter, or this repo's prompt tests) an uncommitted `.md` file is not caught by the hook, only by the
   gatekeeper's own `git status --short`. A gatekeeper resumed after a report with no word keeps its first start, so an

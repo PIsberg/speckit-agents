@@ -65,7 +65,9 @@ test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, 
   assert.deepEqual(Object.keys(hooks).sort(), ['PostToolUse', 'PreToolUse', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);
   for (const [event, groups] of Object.entries(hooks)) {
     assert.equal(groups.length, 1, event);
-    assert.deepEqual(groups[0].hooks, [{ type: 'command', command: `node "${hook}" --host codex role`, timeout: 15 }], event);
+    // #571: a hook that outlives its timeout lets the call through, on Codex as on Claude Code, so the timeout sits
+    // far above anything the hook does, a stalled CI runner included.
+    assert.deepEqual(groups[0].hooks, [{ type: 'command', command: `node "${hook}" --host codex role`, timeout: 120 }], event);
   }
   assert.equal(hooks.PreToolUse[0].matcher, '.*', 'every tool call (plan D1)');
   assert.equal(JSON.parse(read(dir, 'hooks/speckit-agents.install.json')).host, 'codex');
@@ -106,6 +108,22 @@ test('011 T016: the installed Codex hook holds a role to its lane through the in
     tool_input: { input: `*** Begin Patch\n*** Add File: ${rel}\n+x\n*** End Patch\n` } });
   assert.match(call('test/app.test.js')?.hookSpecificOutput?.permissionDecisionReason ?? '', /may not change tests/);
   assert.equal(call('src/main/New.java'), null);
+});
+
+// #571: an upgrade rewrites the installer's own entries (a hook timeout of 15 s became 120 s). A hooks.json the
+// installer created is not the user's, so it takes no backup of it, and uninstall still leaves nothing behind.
+test('#571: --host codex, an upgrade that rewrites the hook entries, then uninstall, leaves an empty Codex home empty', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  fs.mkdirSync(dir, { recursive: true });
+  assert.equal(codex(dir).status, 0);
+  const f = path.join(dir, 'hooks.json');
+  fs.writeFileSync(f, read(dir, 'hooks.json').replaceAll('"timeout": 120', '"timeout": 15'));
+  const up = codex(dir);
+  assert.equal(up.status, 0, up.out);
+  assert.doesNotMatch(read(dir, 'hooks.json'), /"timeout": 15\b/, 'the upgrade raises the timeout');
+  const u = codex(dir, '--uninstall');
+  assert.equal(u.status, 0, u.out);
+  assert.deepEqual(Object.keys(tree(dir)), []);
 });
 
 test('011 T016 FR-003 FR-004 US6-2 SC-006: the user\'s hooks keep their bytes and order, a rerun changes nothing, and uninstall leaves the folder as it was', () => {

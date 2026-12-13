@@ -150,10 +150,14 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Spec Kit 1.2.5 | `specify init --integration codex` lays the phase skills in `.agents/skills/<name>/SKILL.md`, the text of Claude Code's but for the `$` prefix and three frontmatter lines | measured 2026-11-29 | test/hook-phase.test.mjs: 011 FR-025: with --host codex, phase reads the skills Spec Kit laid for Codex, then Claude Code's, and names the Codex integration when neither is there |
 | Antigravity CLI 1.4.12 | An empty answer refuses a tool call | measured 2026-11-03, 3 prompts | test/hosts.test.mjs: 011 T003 FR-013: through the hook, --host antigravity answers allow explicitly and refuses in its own form |
 | Antigravity CLI 1.5.19 | A tool call is refused with `decision: "deny"`, a stop with `decision: "continue"`, and context is injected with `injectSteps` | read 2026-11-29, bundled docs | test/hosts.test.mjs: 011 T003 FR-006: toHost gives Claude Code and Codex the hook's JSON, and Antigravity its own decisions |
+| Claude Code 2.1.346 | A hook that outlives its timeout lets the tool call through, and the agent sees the tool's own result | measured 2026-12-13, fake API | test/e2e.test.mjs: #571: on Claude Code a hook past its timeout lets the write through, and on time the same hook refuses it |
+| Codex CLI 0.166.0 | A hook that outlives its timeout lets the tool call through, and the agent sees Codex's own result | measured 2026-12-13, fake API | test/e2e-codex.test.mjs: #571: on Codex a hook past its timeout lets the patch through, and on time the same hook refuses it |
 
-Rechecked 2026-12-08 on Codex CLI 0.174.0, the version `config.codex` now names: the 14 tests of
-`test/e2e-codex.test.mjs` pass against the fake API on Windows 11 with `SPECKIT_REQUIRE_CODEX=1`, so every row above
+Rechecked 2026-12-08 on Codex CLI 0.174.0, the version `config.codex` now names: the 14 tests
+`test/e2e-codex.test.mjs` had then pass against the fake API on Windows 11 with `SPECKIT_REQUIRE_CODEX=1`, so every row above
 that an e2e test holds held there too. The rows `test/hosts.test.mjs` holds rest on payloads recorded on 0.166.0.
+The two rows of 2026-12-13 (#571) were measured on the versions they name; CI runs their tests on the versions
+`config` in `package.json` pins.
 
 One fact no test can hold, read in Codex's source at its 0.166.0 tag: Codex sends no hook for `write_stdin`, the
 tool that types into a running command. That is why "text typed into a running command" is in the weaker rows.

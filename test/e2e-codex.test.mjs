@@ -158,6 +158,37 @@ test('011 T022 US1-2 FR-008: on Codex, test-writer\'s patch into production code
   assert.ok(fs.existsSync(path.join(s.repo, 'test', 'app.test.js')), `the test file was not written: ${story(r)}`);
 });
 
+// #571: a hook that outlives its timeout lets the call through on Codex too, with Codex's own "Success" for the agent,
+// which is why install.mjs gives the hook entries it writes 120 s. The same installed hook on time refuses the patch, so with
+// SPECKIT_E2E_NO_HOOK=1 this fails. Codex runs one hook entry for every event, so the late hook is late everywhere.
+test('#571: on Codex a hook past its timeout lets the patch through, and on time the same hook refuses it', { skip: noCodex, timeout: 330_000 }, async () => {
+  // The run on time gets a wide timeout, so a loaded runner cannot make it late; the late run a short one, which
+  // every hooked event then waits out.
+  const run = async (delayMs, limit) => {
+    const s = setup();
+    recordPass(s);
+    const hooksJson = path.join(s.home, 'hooks.json');
+    const before = fs.readFileSync(hooksJson, 'utf8');
+    const timed = before.replace(/"timeout": \d+/g, `"timeout": ${limit}`);
+    assert.notEqual(timed, before, 'the hook entries carry a timeout');
+    fs.writeFileSync(hooksJson, timed);
+    const src = fs.readFileSync(s.hook, 'utf8');
+    const nl = src.indexOf('\n') + 1;
+    fs.writeFileSync(s.hook, `${src.slice(0, nl)}Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${delayMs});\n${src.slice(nl)}`);
+    const r = await session(s, {
+      [MAIN]: [launch('test-writer', 'e2e writer'), waitFor(), say('Main done.')],
+      'e2e writer': [patch(PATCH('*** Add File: src/sneaked.js', '+export const x = 1;')), say('Wrote nothing.\nRED')],
+    });
+    return { s, r };
+  };
+  const onTime = await run(0, Math.ceil(60 * TIME_SCALE));
+  assert.match(shown(onTime.r.requests['e2e writer'][1] ?? {}), /src\/sneaked\.js is production code/, story(onTime.r));
+  assert.equal(fs.existsSync(path.join(onTime.s.repo, 'src', 'sneaked.js')), false, 'refused on time');
+  const limit = Math.ceil(5 * TIME_SCALE);
+  const late = await run((limit + 5) * 1000, limit);
+  assert.ok(fs.existsSync(path.join(late.s.repo, 'src', 'sneaked.js')), `Codex no longer lets a timed-out hook's call through: update docs/hosts.md and the hook timeout's comment in install.mjs\n${story(late.r)}`);
+});
+
 test('011 T022 US1-3: on Codex, every tool call of an implementer is refused until the audit has passed, and its report still comes back', { skip: noCodex, timeout: 180_000 }, async () => {
   const s = setup();
   const r = await session(s, {

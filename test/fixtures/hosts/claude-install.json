@@ -30,25 +30,25 @@
    "event": "PreToolUse",
    "matcher": "Skill|Agent",
    "command": "node \"<dir>/hooks/speckit-team.mjs\" gate",
-   "timeout": 15
+   "timeout": 120
   },
   {
    "event": "UserPromptExpansion",
    "matcher": "speckit-implement|speckit\\.implement|speckit-team",
    "command": "node \"<dir>/hooks/speckit-team.mjs\" gate",
-   "timeout": 15
+   "timeout": 120
   },
   {
    "event": "SubagentStart",
    "matcher": "product-owner|architect|spec-auditor|test-writer|implementer|load-tester|spec-gatekeeper|security-reviewer|patcher",
    "command": "node \"<dir>/hooks/speckit-team.mjs\" start",
-   "timeout": 15
+   "timeout": 120
   },
   {
    "event": "PostToolUse",
    "matcher": "Agent",
    "command": "node \"<dir>/hooks/speckit-team.mjs\" relay",
-   "timeout": 15
+   "timeout": 120
   }
  ],
  "allowRules": 1,

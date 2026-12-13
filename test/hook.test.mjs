@@ -1231,6 +1231,69 @@ test('a corrupt verdict file closes the gate and says why', () => {
   assert.match(out.hookSpecificOutput.permissionDecisionReason, /unreadable/);
 });
 
+// #587: a writer agent's lane start record is written at its SubagentStart, not only by its first tool call's gate.
+// A first call whose hook did not finish (past its timeout, which lets the call through on both hosts, #571) left no
+// record, and the lane check at Stop said nothing.
+test('#587: test-writer, implementer and load-tester are lane-checked at Stop even when no gate call of theirs finished', () => {
+  for (const [agent_type, rule, rel] of [['test-writer', 'tests', 'src/app.js'], ['implementer', 'no-tests', 'test/app.test.js'], ['load-tester', 'load', 'src/app.js']]) {
+    const { dir, write: w } = repo();
+    pass(dir);
+    const id = `w-${agent_type}`;
+    run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type, agent_id: id, session_id: 's1' });
+    w(rel, 'x\n');
+    const out = run(dir, ['lane', rule], { hook_event_name: 'SubagentStop', agent_id: id, agent_type });
+    assert.equal(out?.decision, 'block', `${agent_type}: ${JSON.stringify(out)}`);
+    assert.ok(out.reason.includes(rel), `${agent_type}: ${out.reason}`);
+  }
+  // With no start record the lane check says it could not run, rather than nothing.
+  const { dir } = repo();
+  const none = run(dir, ['lane', 'tests'], { hook_event_name: 'SubagentStop', agent_id: 'tw9', agent_type: 'test-writer' });
+  assert.ok(!decided(none));
+  assert.match(msg(none), /lane check could not run for .*: it has no start record/);
+  // A record that cannot be written is said at the start, which goes on.
+  const { dir: d2 } = repo();
+  fs.mkdirSync(stateDir(d2), { recursive: true });
+  fs.writeFileSync(path.join(stateDir(d2), 'agents'), 'not a folder');
+  const st = run(d2, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'test-writer', agent_id: 'tw1', session_id: 's1' });
+  assert.ok(!decided(st));
+  assert.match(msg(st), /test-writer's lane start record could not be written/);
+  assert.equal(st?.hookSpecificOutput, undefined, 'no empty context for the note');
+});
+
+// #587, review: a later Stop with no new start (a resumed agent, a report sent back) is not taken for a start that never
+// ran; a record start took in the main tree is taken again by the gate in the agent's worktree; no commit is said.
+test('#587: a second Stop is not "no start record", a worktree agent is judged in its own tree, and a repo with no commit is said', () => {
+  {
+    const { dir } = repo();
+    run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'product-owner', agent_id: 'po1', session_id: 's1' });
+    const stop = () => run(dir, ['lane', 'only', 'specs/'], { hook_event_name: 'SubagentStop', agent_id: 'po1', agent_type: 'product-owner' });
+    assert.doesNotMatch(msg(stop()), /could not run/);
+    const again = stop();
+    assert.ok(!decided(again));
+    assert.doesNotMatch(msg(again), /no start record/, 'the lane check already ran for it');
+  }
+  {
+    const { dir, write: w, g } = repo();
+    pass(dir);
+    w('test/app.test.js', '// dirty in the main tree\n');
+    run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'implementer', agent_id: 'im1', session_id: 's1' });
+    const wt = `${dir}-wt`;
+    g('worktree', 'add', '-q', wt);
+    run(wt, ['gate', 'retries', 'scope', 'no-tests'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'im1', agent_type: 'implementer' });
+    fs.mkdirSync(path.join(wt, 'test'), { recursive: true });
+    fs.writeFileSync(path.join(wt, 'test', 'app.test.js'), '// changed in the worktree\n');
+    const out = run(wt, ['lane', 'no-tests'], { hook_event_name: 'SubagentStop', agent_id: 'im1', agent_type: 'implementer' });
+    assert.equal(out?.decision, 'block', `the main tree's dirty file hid the worktree's change: ${JSON.stringify(out)}`);
+    assert.ok(out.reason.includes('test/app.test.js'), out.reason);
+  }
+  {
+    const { dir, g } = repo();
+    g('update-ref', '-d', 'HEAD');
+    const out = run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'product-owner', agent_id: 'po2', session_id: 's1' });
+    assert.match(msg(out), /product-owner's lane check cannot run: the repo has no commit yet/);
+  }
+});
+
 test('a corrupt agent start record makes the lane check say it could not run', () => {
   const { dir } = repo();
   fs.mkdirSync(path.join(stateDir(dir), 'agents'), { recursive: true });
@@ -3359,7 +3422,7 @@ test('project start: with a record, SubagentStart gives the block as additionalC
     const out = startAs(dir, role, { agent_id: `a-${role}` });
     assert.deepEqual(out, { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: blockOf(dir, 'billing') } }, role);
   }
-  assert.deepEqual(fs.readdirSync(path.join(stateDir(dir), 'agents')).sort(), ['a-architect.json', 'a-implementer.launch.json', 'a-product-owner.json', 'a-spec-auditor.audit-start.json', 'a-spec-auditor.json', 'a-spec-gatekeeper.gate-start.json', 'a-spec-gatekeeper.json'], 'lane start records for the roles no gate starts: the two planning roles and the read-only ones (#412), a second for spec-gatekeeper (#573), spec-auditor\'s audit start (#445) and the launch implementer claimed (#463)');
+  assert.deepEqual(fs.readdirSync(path.join(stateDir(dir), 'agents')).sort(), ['a-architect.json', 'a-implementer.json', 'a-implementer.launch.json', 'a-product-owner.json', 'a-spec-auditor.audit-start.json', 'a-spec-auditor.json', 'a-spec-gatekeeper.gate-start.json', 'a-spec-gatekeeper.json', 'a-test-writer.json', 'ag1.json'], 'lane start records for every role a lane check closes (#412, #587; ag1 is the first implementer start), a second for spec-gatekeeper (#573), spec-auditor\'s audit start (#445) and the launch implementer claimed (#463)');
   assert.equal(startAs(dir, 'implementer', { session_id: 's2' }), null, "another session's record is not used");
 });
 
