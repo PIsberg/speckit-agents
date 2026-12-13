@@ -696,7 +696,8 @@ on `--model haiku`, $0.045 in all.
   band, pane and memory variants all passed, with a stray "Claude Code" inside the prompt row on 15 of the band's
   screens (21 of the pane's, 16 of the memory variant's) that no check reads. Seventeen probes of erase, scroll, insert and delete sequences and 24 symbols' widths
   drew alike on both releases on Windows, so the cause is not one of those; vhs 2 runs its own pty, 0.12.1 ttyd's.
-  The tool now refuses vhs 2 on Windows.
+  The tool now refuses vhs 2 on Windows ([#592](https://github.com/PIsberg/speckit-agents/issues/592)), and CI's
+  live-board job runs vhs 2.0.0 on Linux and macOS, without ttyd.
 
 - **The work folder guard and a slow pwsh ([#566](https://github.com/PIsberg/speckit-agents/issues/566)).**
   On 2026-12-08 (Windows 11, Claude Code 2.1.339, vhs 0.12.1), at $0: `node tools/live-board.mjs band <dir>` stopped

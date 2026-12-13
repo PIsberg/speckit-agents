@@ -2025,7 +2025,7 @@ is installed. It calls the file rather than `npx --no-install eslint` because, w
 
 A second job, `live-board`, runs the board's interactive checks on Linux and macOS
 ([#116](https://github.com/PIsberg/speckit-agents/issues/116)): it installs vhs from its
-release at the version and checksum the job's `env:` pins, and ttyd and ffmpeg from apt or Homebrew, then runs
+release at the version and checksum the job's `env:` pins, and ffmpeg from apt or Homebrew (vhs 2 needs no ttyd), then runs
 `node tools/live-board.mjs`, `node tools/live-board.mjs pane` and `node tools/live-board.mjs memory`, a real interactive Claude Code
 session against the fake API ([Board mod](#board-mod-experimental)). A failed check fails the job and
 keeps the screens vhs wrote as an artifact.
