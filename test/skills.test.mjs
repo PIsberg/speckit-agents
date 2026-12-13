@@ -80,11 +80,24 @@ test('skills: the collision check fails on two descriptions that say the same th
 const MAX_SKILL_LINES = 500; // agent-skills' docs/skill-anatomy.md; speckit-team is 375 at 2026-10-27
 const MAX_ROLE_LINES = 150; // a role skill is its agent's body plus a preamble; architect's is 145 at 2026-12-13
 const MAX_DESCRIPTION = 1024;
+// #576: Antigravity reads a skill it activates on demand (on its own or through /<skill-name>) at most 800 lines
+// or 46,080 bytes a read; past that takes another read and risks being missed. A body it inlines (a preloaded
+// skill) is cut after 24,000 bytes, keeping the top, which speckit-team's (about 38,600) would not survive: feature
+// 011's plan, D5. Read 2026-12-13 in antigravity.google/docs/skills (unversioned; Antigravity CLI 1.5.30 installed).
+// This measures the Claude Code rendering; pull request C of 011 runs it on Antigravity's.
+const ANTIGRAVITY_READ_BYTES = 46_080;
+const ANTIGRAVITY_READ_LINES = 800;
 const MODEL_NAME = /\b(opus|sonnet|haiku|fable)\b|claude-[a-z]+-\d/i;
 export const problems = {
   description: (s) => (s.description.length > MAX_DESCRIPTION ? [`${s.name}: description is ${s.description.length} characters, over ${MAX_DESCRIPTION}`] : []),
   lines: (s) => (s.lines > MAX_SKILL_LINES ? [`${s.name}: ${s.lines} lines, over ${MAX_SKILL_LINES}`] : []),
   roleLines: (s) => (s.name.startsWith('speckit-role-') && s.lines > MAX_ROLE_LINES ? [`${s.name}: ${s.lines} lines, over the role budget of ${MAX_ROLE_LINES}`] : []),
+  agyRead: (s) => { // the whole file, frontmatter too: the ceiling is per file read
+    const bytes = new TextEncoder().encode(s.text).length;
+    const lines = s.text.split('\n').length - (s.text.endsWith('\n') ? 1 : 0);
+    return bytes > ANTIGRAVITY_READ_BYTES || lines > ANTIGRAVITY_READ_LINES
+      ? [`${s.name}: ${bytes} bytes and ${lines} lines, over one Antigravity read (${ANTIGRAVITY_READ_BYTES} bytes, ${ANTIGRAVITY_READ_LINES} lines)`] : [];
+  },
   modelName: (s) => {
     const body = s.text.replace(/^---\n[\s\S]*?\n---\n/, ''); // frontmatter excluded: `model:` lives there
     const m = MODEL_NAME.exec(body);
@@ -93,7 +106,7 @@ export const problems = {
 };
 const fixture = (over) => ({ name: 'speckit-role-x', description: 'd', lines: 10, text: '---\nname: x\n---\nbody\n', ...over });
 
-test('skills: every installed skill is within the description, line and model-name rules (#189)', () => {
+test('skills: every installed skill is within the description, line, model-name and Antigravity read rules (#189, #576)', () => {
   const skills = installed();
   const found = skills.flatMap((s) => Object.values(problems).flatMap((check) => check(s)));
   assert.deepEqual(found, []);
@@ -114,4 +127,8 @@ test('skills: each authoring check fails on a skill that breaks its rule (#189)'
   assert.equal(problems.roleLines(fixture({ name: 'speckit-team', lines: 151 })).length, 0, 'the role budget is for role skills');
   assert.equal(problems.modelName(fixture({ text: '---\nname: x\n---\nRun this on Opus.\n' })).length, 1);
   assert.equal(problems.modelName(fixture({ text: '---\nname: x\nmodel: opus\n---\nRun it.\n' })).length, 0, 'the frontmatter is not the body');
+  assert.equal(problems.agyRead(fixture({ text: `---\nname: x\n---\n${'x'.repeat(ANTIGRAVITY_READ_BYTES + 1)}` })).length, 1, 'a body past the bytes of one read');
+  assert.equal(problems.agyRead(fixture({ text: `---\nname: x\n---\n${'x\n'.repeat(ANTIGRAVITY_READ_LINES + 1)}` })).length, 1, 'a body past the lines of one read');
+  assert.equal(problems.agyRead(fixture({ text: `---\nname: x\n---\n${'x'.repeat(ANTIGRAVITY_READ_BYTES - 16)}` })).length, 0, 'a file of exactly one read');
+  assert.equal(problems.agyRead(fixture({ text: `---\nname: x\n---\n${'x'.repeat(ANTIGRAVITY_READ_BYTES - 15)}` })).length, 1, 'the frontmatter counts: the ceiling is per file read');
 });

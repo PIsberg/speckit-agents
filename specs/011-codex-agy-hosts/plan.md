@@ -250,3 +250,24 @@ failed hook blocks there (R13).
 - T028 measures what a failed `PreInvocation` hook does on the installed release. If the turn goes on,
   the entry is installed and FR-012 holds; if the turn stops, no entry, and `GUARDRAILS` lists the typed
   gate as not held on Antigravity. FR-012 and FR-017 were reworded to say so.
+
+### D5: On Antigravity, how does speckit-team's body reach the agent?
+
+Open, for pull request C (#576). Read, not measured.
+
+Antigravity's docs (read 2026-12-13, unversioned; CLI 1.5.30 installed) say it reads a skill it activates on demand
+(on its own or through `/<skill-name>`) at most 800 lines or 46,080 bytes a file read, and cuts a body it inlines,
+"for example, for preloaded skills", after 24,000 bytes, keeping the top. No doc defines preloaded; a custom agent's
+`skills:` field is the nearest. `skills/speckit-team/SKILL.md` installs at about 39,200 bytes and 421 lines whole,
+about 38,600 its body (the hook path's length varies it): one on-demand read takes it whole, a cut at 24,000 bytes
+loses 38% of the body, from inside step 1 (the spec stop) on: plan and tasks, audit, red and green, the load test,
+verify and hand-over.
+
+- **A (recommended): install it as an on-demand skill only, never inlined**
+  - No change to the skill. Never list it in an agent's `skills:`. `test/skills.test.mjs` holds every skill file
+    under one read (46,080 bytes, 800 lines); pull request C runs that check on Antigravity's rendering.
+  - T028's probe session adds a typed `/speckit-team`, in the TUI and with `-p`, with markers past byte 24,000 and
+    byte 46,080 of the body, and records which the agent sees. If the typed skill is inlined, B.
+- **B: split it into a core under 24,000 bytes and `references/` it reads on demand**
+  - Fits an inline too, and cuts what every Claude Code session loads at `/speckit-team`; a larger change to the
+    skill and its tests, and each step read from a reference costs a read.

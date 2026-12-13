@@ -7,7 +7,8 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
 - Every agent file names the installed hook as `{{HOOK}}`, which the installer replaces with the hook's absolute
   path; never write a path or `$HOME` there.
 - Skill and agent authoring limits (line budgets, description length, no model name in a body, no colliding
-  descriptions) are held by `test/skills.test.mjs`; the rest are review criteria in the constitution.
+  descriptions, a skill file within one Antigravity read: 46,080 bytes, 800 lines, #576) are held by
+  `test/skills.test.mjs`; the rest are review criteria in the constitution.
 - Every file the installer writes keeps the `speckit-agents: managed by install.mjs` marker line;
   install and uninstall tell their own files from the user's by it. The installer stamps the build after
   it (#230); `buildOf()` in `install.mjs` and in the hook are twins, held by `test/install.test.mjs`.
