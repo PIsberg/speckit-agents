@@ -50,7 +50,8 @@ Traps already met:
 - A scripted shell command runs on Linux, macOS and Windows. BSD sed reads `sed -i 's/../../' file` as a backup
   suffix and changes nothing; edit files with Read and Edit, or with `node -e`.
 - spec-gatekeeper's test-first check refuses a stub committed with the tests, or without a `stub:` subject: the
-  implementer commits `stub: <task IDs>` itself.
+  implementer commits `stub: <task IDs>` itself. TypeScript declaration lines in that commit (types,
+  interfaces, `declare`, signatures) count as stubs; runtime code does not (#581).
 
 ## Checks with a real session
 

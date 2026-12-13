@@ -548,6 +548,58 @@ test('drift (#578): in a shallow clone the test-first check is unchecked, neithe
   assert.match(s.unchecked.join('\n'), /Test-first check: can't tell: the history it reads stops at a shallow clone's boundary/);
 });
 
+// #581: a stub pass that only declares types (a TypeScript declaration file) has no body to throw from, so it cannot
+// carry the not-implemented signal, and the check counted it as production code before the tests: feature 013's
+// `stub: T001` (types/index.d.ts only) would have had the gatekeeper's APPROVED refused. In a stub: commit, a TypeScript
+// file's declaration lines (types, interfaces, declare, signatures) count as stubs; runtime code still does not.
+test('drift (#581): type declarations in a stub: commit are no production code; runtime code in it still is', () => {
+  const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
+  const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
+  const TYPES = 'export type Sum = { total: number };\ndeclare module "lib" {\n  interface Api {\n    sum: Sum\n  }\n}\n';
+  const mk = (stubFiles) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-dts-'));
+    const commit = (m, files) => {
+      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+      git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
+    };
+    git(dir, 'init', '-q', '-b', 'main');
+    commit('root', { 'README.md': '# app\n' });
+    commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
+    commit('stub: T001', stubFiles);
+    commit('test: failing', { 'test/sum.test.js': TEST_BODY });
+    commit('feat: sum', { 'src/math.js': 'export const sum = (n) => n.reduce((a, b) => a + b, 0);\n' });
+    return drift(dir, opts);
+  };
+  const types = mk({ 'types/index.d.ts': TYPES });
+  assert.deepEqual([types.problems, types.unchecked], [[], []], 'types only');
+  const withSignal = mk({ 'types/index.d.ts': TYPES, 'src/math.js': "export const sum = () => { throw new Error('not implemented'); };\n" });
+  assert.deepEqual(withSignal.problems, [], 'types and a not-implemented body');
+  const logic = mk({ 'types/index.d.ts': TYPES, 'src/math.js': 'export const sum = (n) => n.length;\n' });
+  assert.equal(logic.problems.length, 1, 'real logic in a stub commit is still code before the tests');
+  assert.match(logic.problems[0], /Test-first check: production code was committed before the first test commit/);
+  const one = (files, why) => assert.equal(mk(files).problems.length, 1, why);
+  const none = (files, why) => assert.deepEqual(mk(files).problems, [], why);
+  one({ 'types/index.d.ts': TYPES, 'src/math.ts': 'export const sum = (n: number[]) => n.length;\n' }, 'real logic in a .ts beside the types');
+  none({ 'types/index.d.mts': TYPES }, '.d.mts and .d.cts are declarations too');
+  none({ 'src/types.ts': 'export type Total = number;\nexport interface Sum {\n  total: Total;\n  add(n: number): Total;\n}\n' }, 'types declared in a plain .ts');
+  none({ 'src/math.ts': "export interface Sum { total: number }\nexport function sum(n: number[]): number {\n  throw new Error('not implemented');\n}\n" }, 'an interface beside a not-implemented body');
+  none({ 'types/lib.d.ts': 'export declare function sum(n: number[]): number;\n' }, 'a declared function has no body');
+  one({ 'src/logic.d.ts': 'export function sum(n) {\n  return n.reduce((a, b) => a + b, 0);\n}\n' }, 'runtime code in a .d.ts is code');
+  one({ 'src/config.js': 'export const config = {\n  retries: 3,\n};\n' }, 'a property line in a JavaScript file is no declaration');
+  // Not in a stub: commit, a declaration file is production code like any other.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-dts2-'));
+  const commit = (m, files) => {
+    for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+    git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
+  };
+  git(dir, 'init', '-q', '-b', 'main');
+  commit('root', { 'README.md': '# app\n' });
+  commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
+  commit('types: T001', { 'types/index.d.ts': TYPES });
+  commit('test: failing', { 'test/sum.test.js': TEST_BODY });
+  assert.equal(drift(dir, opts).problems.length, 1, 'a types commit without the stub: subject counts as code');
+});
+
 test('#496: tools/drift.mjs CLI accepts --spec and --feature flags and reports r.unchecked warnings; full-run.yml passes --allow-scripts', () => {
   const dir = repo('- [X] T001 Test FR-001 in `test/sum.test.js`\n', {
     'specs/001-sum/spec.md': '- **FR-001**: adds.\n- **FR-002**: empty.\n',

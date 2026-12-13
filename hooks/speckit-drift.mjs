@@ -161,13 +161,31 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
 // #486: Constitutional Principle I (Test-First) in git history: when the feature's commits (#580: from the commit that
 // added its spec.md) modify production files, a test-only commit must precede the first non-stub production commit.
 const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|adoc|asciidoc)$|^docs\/.*\.txt$|(?:^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|LICENSE|NOTICE|AUTHORS|CONTRIBUTING|COPYING)\.txt$|^\.(gitattributes|gitignore|pre-commit-config\.yaml|gitlab-ci\.yml)$/i;
+// A stub: commit is no production code when every code line it adds is a not-implemented signal, an opening or closing
+// brace, or, in a TypeScript file, a declaration with no runtime body (#581): a type or interface, a declare line, or a
+// property or method signature. A stub pass that only declares types cannot carry the signal, as feature 013's
+// `stub: T001` (types/index.d.ts only) showed. Runtime code, in any file, still counts.
+const TS_FILE = /\.[cm]?tsx?$/;
+const DECLARATION = [
+  /^(export\s+)?(default\s+)?(declare\s+)?(type|interface)\s+[\w$]/,
+  /^(export\s+)?declare\s/,
+  /^(readonly\s+)?['"\w$]+\??\s*:\s*[^=()]+[;,]?$/,
+  /^['"\w$]+\??\s*\([^)]*\)\s*:\s*[^={}]+;?$/,
+];
 function stubCommit(repo, hash, prodFiles) {
   const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
   if (r.status !== 0) return false;
-  const added = (r.stdout ?? '').split(/\r?\n/).filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1).trim());
-  const code = added.map((l) => l.replace(/\s(\/\/|#).*$/, '').trim()).filter((l) => l && !/^(\/\/|\/\*|\*|#)/.test(l));
-  const signal = (l) => /not implemented/i.test(l);
-  return code.some(signal) && code.every((l) => signal(l) || /\{$/.test(l) || /^[{}()[\];,]+$/.test(l));
+  const lines = []; let ts = false;
+  for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
+    if (raw.startsWith('+++ ')) { ts = TS_FILE.test(raw); continue; }
+    if (!raw.startsWith('+')) continue;
+    const l = raw.slice(1).trim().replace(/\s(\/\/|#).*$/, '').trim();
+    if (l && !/^(\/\/|\/\*|\*|#)/.test(l)) lines.push({ l, ts });
+  }
+  const signal = ({ l }) => /not implemented/i.test(l);
+  const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l);
+  const declaration = ({ l, ts: t }) => t && DECLARATION.some((re) => re.test(l));
+  return lines.some((x) => signal(x) || declaration(x)) && lines.every((x) => signal(x) || structure(x) || declaration(x));
 }
 // { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578), where the answer
 // would follow the depth (a false finding at depth 2, nothing read at 1), or when no commit adds the feature's spec.md
