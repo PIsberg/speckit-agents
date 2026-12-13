@@ -2601,14 +2601,16 @@ const subTool = (dir, args = ['gate'], extra = {}) => run(dir, args, {
 // write truncates then writes, so a read in between found no team and applied the full team's gates: CI on Windows
 // denied a forked test-writer's Read with "spec-auditor has not passed" (PR #579, the #100 e2e case). Written whole
 // by a rename, every read finds the old record or the new one.
-test('the team record is never read half-written while a launch rewrites it', async () => {
+test('the team record is never read half-written while a launch rewrites it', { timeout: 180_000 }, async () => {
   const { dir } = repo();
   agentLaunch(dir, 'go\nTeam: test-writer, implementer');
   const once = (payload) => new Promise((resolve) => {
     const c = spawn('node', [HOOK, 'gate'], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     c.stdout.on('data', (d) => { out += d; });
-    c.on('close', () => resolve(out));
+    c.on('error', (e) => resolve(`spawn error: ${e.message}`));
+    c.on('close', (code) => resolve(code === 0 ? out : `exit ${code}: ${out}`));
+    c.stdin.on('error', () => { /* the hook exited before reading: its output still tells */ });
     c.stdin.end(JSON.stringify({ cwd: dir, ...payload }));
   });
   const launch = () => once({ hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', tool_input: { subagent_type: 'implementer', prompt: 'go\nTeam: test-writer, implementer' } });
@@ -2616,17 +2618,72 @@ test('the team record is never read half-written while a launch rewrites it', as
   const f = teamFile(dir);
   const poll = async () => {
     while (busy) {
-      try { JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'EBUSY' && e.code !== 'EPERM') torn++; }
+      // Read as the hook reads (readOr): a busy file is read again for up to 250 ms; any other failure counts, since
+      // the hook takes it as no team.
+      const until = Date.now() + 250;
+      for (;;) {
+        try { JSON.parse(fs.readFileSync(f, 'utf8')); break; } catch (e) {
+          if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || Date.now() >= until) { torn++; break; }
+          await new Promise((r) => setTimeout(r, 3));
+        }
+      }
       reads++;
-      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setTimeout(r, 1));
     }
   };
   const poller = poll();
-  for (let round = 0; round < 6; round++) await Promise.all(Array.from({ length: 8 }, launch));
-  busy = false;
-  await poller;
-  assert.ok(reads > 100, `the poll ran: ${reads} reads`);
+  // What CI saw: a background test-writer's tool call, gated on the team record, during the launches.
+  const gateCall = () => once({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: path.join(dir, 'README.md') }, agent_type: 'test-writer', agent_id: 'bg1', session_id: 's1' });
+  const outs = []; const gated = [];
+  try {
+    for (let round = 0; round < 6; round++) {
+      const [l, g] = await Promise.all([Promise.all(Array.from({ length: 8 }, launch)), Promise.all(Array.from({ length: 4 }, gateCall))]);
+      outs.push(...l); gated.push(...g);
+    }
+  } finally {
+    busy = false;
+    await poller;
+  }
+  const deniedCalls = gated.filter((o) => /Implementation gate/.test(o));
+  assert.deepEqual(deniedCalls, [], `${deniedCalls.length} of ${gated.length} gate calls found no team`);
+  const failed = [...outs, ...gated].filter((o) => /internal error|^exit |^spawn error/.test(o));
+  assert.deepEqual(failed, [], 'every launch wrote its record: a rename that gives up is a launch with no decision');
+  assert.ok(reads > 50, `the poll ran: ${reads} reads`);
   assert.equal(torn, 0, `${torn} of ${reads} reads found the team record half-written`);
+});
+
+// #583: Windows refuses to open a file another process holds without sharing, as a rename in progress or a virus scan
+// does. The hook reads a state file again for a moment instead of taking it as missing, which for the audit verdict
+// means no PASS. Windows only: elsewhere an open file never refuses a reader.
+test('a verdict another process holds open for a moment is read again, not taken as no PASS (#583)', { skip: process.platform !== 'win32' && 'Windows file sharing only', timeout: 120_000 }, async () => {
+  const { dir } = repo();
+  pass(dir);
+  const vdir = path.join(stateDir(dir), 'verdicts');
+  const f = path.join(vdir, fs.readdirSync(vdir).find((n) => n.endsWith('.json'))).replaceAll("'", "''");
+  const holder = spawn('powershell', ['-NoProfile', '-Command',
+    `for ($i = 0; $i -lt 60; $i++) { $h = [IO.File]::Open('${f}', 'Open', 'Read', 'None'); if ($i -eq 0) { Write-Output open }; Start-Sleep -Milliseconds 100; $h.Close(); Start-Sleep -Milliseconds 30 }`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const held = new Promise((resolve) => holder.on('close', resolve));
+  try {
+    // The calls start once the first hold is in place: PowerShell can take seconds to start.
+    await new Promise((resolve) => holder.stdout.on('data', (d) => { if (String(d).includes('open')) resolve(); }));
+    const outs = [];
+    for (let i = 0; i < 12; i++) {
+      outs.push(await new Promise((resolve) => {
+        const c = spawn('node', [HOOK, 'gate'], { stdio: ['pipe', 'pipe', 'pipe'] });
+        let out = '';
+        c.stdout.on('data', (d) => { out += d; });
+        c.on('error', (e) => resolve(`spawn error: ${e.message}`));
+        c.on('close', (code) => resolve(code === 0 ? out : `exit ${code}: ${out}`));
+        c.stdin.on('error', () => { /* the hook exited before reading */ });
+        c.stdin.end(JSON.stringify({ cwd: dir, hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: path.join(dir, 'README.md') }, agent_type: 'test-writer', agent_id: 'bg2', session_id: 's1' }));
+      }));
+    }
+    const refused = outs.filter((o) => /Implementation gate|^exit |spawn error/.test(o));
+    assert.deepEqual(refused, [], `${refused.length} of ${outs.length} gate calls found no PASS`);
+  } finally {
+    holder.kill();
+    await held;
+  }
 });
 
 test('team: an Agent launch with a Team line writes the session record and never decides (FR-009, constitution II)', () => {

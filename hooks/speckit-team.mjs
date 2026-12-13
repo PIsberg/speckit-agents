@@ -665,8 +665,18 @@ if (mode === 'project') {
   projectSay(out.block ?? out.created, 0);
 }
 // State files are ours but can still be corrupt. `undefined` = missing, `null` = unreadable.
+// #583: on Windows a state file another process is renaming over, or holds without sharing, refuses an open for a
+// moment (EPERM, EBUSY); read as missing, an audit verdict would be no PASS. It is read again for up to 250 ms.
+// `pause` is not defined yet at this function's first calls, so it waits inline.
 function readState(f) {
-  const text = readOr(f, undefined);
+  let text;
+  for (const until = Date.now() + 250; ;) {
+    try { text = fs.readFileSync(f, 'utf8'); break; } catch (e) {
+      const busy = process.platform === 'win32' && (e?.code === 'EPERM' || e?.code === 'EBUSY' || e?.code === 'EACCES');
+      if (!busy || Date.now() >= until) { text = undefined; break; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 + Math.floor(Math.random() * 6));
+    }
+  }
   if (text === undefined) return undefined;
   try { return JSON.parse(text); } catch { return null; }
 }
@@ -973,14 +983,25 @@ function locked(f, fn) {
 }
 // A record another process may read while it is rewritten (the team record, read by a background agent's gate while
 // the main session launches the next agent): written whole by a rename, so a reader finds the old or the new one.
-function writeJsonAtomic(f, obj) {
+function writeJsonAtomic(f, obj, waitMs = 3000) {
   const tmp = `${f}.${process.pid}.tmp`;
   writeJson(tmp, obj);
-  for (let i = 0; ; i++) {
+  // Windows refuses a rename over a file another process holds open without delete sharing, as a reader polling it
+  // does: try again, with a jittered pause, for up to waitMs (#583: a fixed 21 tries gave up under 8 parallel
+  // launches). Elsewhere a refused rename is permanent. A write under locked() waits less, so the lock is not held long.
+  const until = Date.now() + waitMs;
+  for (;;) {
     try { fs.renameSync(tmp, f); return; } catch (e) {
-      // Windows refuses a rename over a file another process holds open without delete sharing: try again briefly.
-      if (i >= 20 || (e?.code !== 'EPERM' && e?.code !== 'EACCES' && e?.code !== 'EBUSY')) { fs.rmSync(tmp, { force: true }); throw e; }
-      pause(10);
+      const busy = process.platform === 'win32' && (e?.code === 'EPERM' || e?.code === 'EACCES' || e?.code === 'EBUSY');
+      if (!busy || Date.now() >= until) {
+        fs.rmSync(tmp, { force: true });
+        if (!busy) throw e;
+        // Never a launch with no decision: a record written in place can be read torn, one not written is lost.
+        writeJson(f, obj);
+        addNote(`speckit-team: ${path.basename(path.dirname(f))}/${path.basename(f)} was written in place: another process held it for ${waitMs} ms (#583).`);
+        return;
+      }
+      pause(2 + Math.floor(Math.random() * 15));
     }
   }
 }
@@ -1072,6 +1093,10 @@ const UNRECORDED = 'unrecorded';
 // Removes a session's role record and every claim on it.
 function dropRoleFiles(sessionId) {
   fs.rmSync(roleFile(sessionId), { force: true });
+  dropRoleClaims(sessionId);
+}
+// The claims alone: a role call replaces the record itself in one rename, so a Stop or gate reading it never finds none.
+function dropRoleClaims(sessionId) {
   let names = [];
   try { names = fs.readdirSync(path.join(stateDir, 'role')); } catch { /* no folder, no claims */ }
   for (const n of names) if (n.startsWith(`${sessionId}.`) && n.endsWith('.claim')) fs.rmSync(path.join(stateDir, 'role', n), { force: true });
@@ -1340,7 +1365,7 @@ function recordReport(rec, last = null, where = 'stop') {
         + 'call the Skill speckit-role-spec-auditor again on the current files.');
       return;
     }
-    writeJson(verdictFile(feat), { verdict, feature: feat, fingerprint: fingerprint(feat), at, agent_id: null, role: rec.role });
+    writeJsonAtomic(verdictFile(feat), { verdict, feature: feat, fingerprint: fingerprint(feat), at, agent_id: null, role: rec.role });
     // #332: FAILs in a row, as the agent's (#242), counted once per role record; a PASS clears the count.
     if (claimed(rec, 'count')) {
       if (verdict === 'PASS') fs.rmSync(auditFile(feat), { force: true });
@@ -1411,7 +1436,7 @@ function sendBackOnce(rec, why) {
     if (held !== UNRECORDED) finish();
     return !input.stop_hook_active;
   }
-  try { writeJson(roleFile(id), { ...rec, sentBack: [...sent, why], sentStop: { ...(rec.sentStop && typeof rec.sentStop === 'object' ? rec.sentStop : {}), [why]: stop } }); } catch {
+  try { writeJsonAtomic(roleFile(id), { ...rec, sentBack: [...sent, why], sentStop: { ...(rec.sentStop && typeof rec.sentStop === 'object' ? rec.sentStop : {}), [why]: stop } }); } catch {
     try { fs.writeFileSync(claim, UNRECORDED); } catch { /* the claim stays empty: later Stops say nothing */ }
     return !input.stop_hook_active;
   }
@@ -1615,7 +1640,7 @@ function refuseOnce(rec, at, key, why) {
   if (at === 'stop') { if (sendBackOnce(rec, key)) block(why); return; }
   const sent = Array.isArray(rec.sentBack) ? rec.sentBack : [];
   if (sent.includes(key)) return;
-  try { writeJson(roleFile(str(input.session_id)), { ...rec, sentBack: [...sent, key] }); } catch { return; }
+  try { writeJsonAtomic(roleFile(str(input.session_id)), { ...rec, sentBack: [...sent, key] }); } catch { return; }
   deny(why);
 }
 // The closing test-writer or implementer role's report: the last of its texts (and the closing call's) that
@@ -1637,7 +1662,7 @@ function countResult(rec, word) {
     const prev = readState(f);
     if (prev === null) return null;
     const list = [...(redCount(prev, feat) ? prev.red : []), `role:${rec.at ?? new Date().toISOString()}`];
-    writeJsonAtomic(f, { feature: feat, fingerprint: fingerprint(feat), red: list });
+    writeJsonAtomic(f, { feature: feat, fingerprint: fingerprint(feat), red: list }, 1000);
     return list;
   });
   if (red === null) { addNote(`speckit-team: the implementer role reported RESULT: RED, but the retry record ${f} is unreadable; delete it to reset the count.`); return; }
@@ -1718,7 +1743,7 @@ function recordLaunch(sid, prompt, role = 'implementer') {
     const prev = readState(f);
     const now = Date.now();
     const kept = (Array.isArray(prev) ? prev : []).filter((l) => now - Date.parse(l?.at) < 30 * 60_000);
-    writeJsonAtomic(f, [...kept, { role, ...launchOf(prompt), at: new Date(now).toISOString() }]);
+    writeJsonAtomic(f, [...kept, { role, ...launchOf(prompt), at: new Date(now).toISOString() }], 1000);
   });
 }
 function claimLaunch(sid, key, role = 'implementer') {
@@ -1731,7 +1756,7 @@ function claimLaunch(sid, key, role = 'implementer') {
     if (idx < 0) return;
     claimed = prev[idx];
     writeJson(launchFile(key), claimed);
-    writeJsonAtomic(f, [...prev.slice(0, idx), ...prev.slice(idx + 1)]);
+    writeJsonAtomic(f, [...prev.slice(0, idx), ...prev.slice(idx + 1)], 1000);
   });
   return claimed;
 }
@@ -2260,14 +2285,16 @@ if (mode === 'gate') {
         let offset = null;
         try { if (transcript) offset = fs.statSync(transcript).size; } catch { /* unreadable: start unknown */ }
         const feat = feature();
-        // The last role's Stops are over: its claims (#284) can go with it.
-        dropRoleFiles(id);
-        writeJson(roleFile(id), {
+        // The last role's Stops are over: its claims (#284) go once the new record has replaced the old one whole, so a
+        // late Stop of the last role never finds no record. A record that cannot be written takes the old one with it.
+        const rec = {
           session_id: id, role: roleSkill, ...start, transcript: transcript ?? null, offset, prompt_id: str(input.prompt_id),
           feature: feat, fingerprint: roleSkill === 'spec-auditor' && feat ? fingerprint(feat) : null, at: new Date().toISOString(),
           // #479: what the unticked-task check needs of the call's args, never their text.
           launch: roleSkill === 'implementer' ? launchOf(str(input.tool_input?.args) ?? '') : null,
-        });
+        };
+        try { writeJsonAtomic(roleFile(id), rec); } catch (e) { dropRoleFiles(id); throw e; }
+        dropRoleClaims(id);
       }
       finish();
     }
@@ -2863,7 +2890,7 @@ if (mode === 'verdict') {
     emit({ systemMessage: `spec-auditor's VERDICT: ${verdict} was not recorded: spec, plan, tasks or constitution of ${feat} changed after it started `
       + `reading them${start?.at ? ` (${start.at})` : ''}, so it describes files that are gone. The last recorded verdict stands; run @agent-spec-auditor again on the current files.` });
   }
-  writeJson(verdictFile(feat), {
+  writeJsonAtomic(verdictFile(feat), {
     verdict, feature: feat, fingerprint: fingerprint(feat), at: new Date().toISOString(), agent_id: agentId,
   });
   saveReport('spec-auditor', feat, verdict, text);
@@ -2937,7 +2964,7 @@ if (mode === 'result') {
     if (result === 'STUB') return {};
     if (result === 'GREEN') { fs.rmSync(f, { force: true }); return {}; }
     const list = [...(redCount(prev, feat) ? prev.red : []), agentId ?? new Date().toISOString()];
-    writeJsonAtomic(f, { feature: feat, fingerprint: fingerprint(feat), red: list });
+    writeJsonAtomic(f, { feature: feat, fingerprint: fingerprint(feat), red: list }, 1000);
     return { red: list };
   });
   if (counted.unreadable) {
