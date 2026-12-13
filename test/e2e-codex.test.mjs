@@ -12,6 +12,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initRepo } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TIME_SCALE = Number(process.env.SPECKIT_E2E_TIME_SCALE) || 1;
@@ -30,7 +31,7 @@ function setup() {
   const home = path.join(tmp, 'codex-home');
   const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
   fs.mkdirSync(repo);
-  git(repo, 'init', '-q');
+  initRepo(repo);
   git(repo, 'config', 'core.autocrlf', 'false');
   write('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/001-x' }));
   write('.specify/memory/constitution.md', '# Constitution\n');

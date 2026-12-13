@@ -1906,11 +1906,11 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 953 tests:
+`npm test` runs 987 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 352 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 354 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 11 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
@@ -1946,7 +1946,9 @@ missing or another one, run `/path/to/node tools/test.mjs`, with `node --test` o
 `node --test` runs the files side by side, and each file's own tests one after another. The hook
 tests start a process per call and wait on it, so they share no time unless they are in different
 files: the `patch` mode's half is a file of its own, with the helpers both use in
-[`test/hook-helpers.mjs`](test/hook-helpers.mjs), which the runner does not run. The
+[`test/hook-helpers.mjs`](test/hook-helpers.mjs), which the runner does not run. Every test makes its git
+repos with that file's `initRepo`, which points the repo's `core.hooksPath` at the null device, and clones with
+`-c core.hooksPath`, so a global git hook of yours neither runs nor stops a test (#574). The
 end-to-end tests are independent and spend their time waiting on `claude`, so that file runs up to
 four of them at once (one fewer than the machine's cores; `SPECKIT_E2E_CONCURRENCY=1` runs them one
 by one): 149 s became 43 s on Windows (2026-10-11). Each `claude` session there is killed after 60
@@ -2206,7 +2208,9 @@ ran, since a check that saw nothing proves nothing. The idea is the parent-only 
 ANTHROPIC_API_KEY=... node tools/full-run.mjs --out /tmp/full-run --model sonnet --max-cost 6
 ```
 
-A run starts by removing `--out`, to build the scratch repo in a clean folder. It removes a folder that is not
+A run starts by removing `--out`, to build the scratch repo in a clean folder. The scratch repo runs none of your
+git hooks, since its `core.hooksPath` is the null device (#574): a commit-msg or secret-scan hook of yours cannot fail an
+agent's commit mid-run, and runs compare across machines. It removes a folder that is not
 there yet, an empty one, or one holding only what a run writes (`repo/`, `cfg/`, `run.json`, `full-run.log`,
 `patch-draft.patch`); for any other folder, or a file, it stops with exit 2 before anything is removed and names
 what it found there. Until 2026-12-08 it removed whatever the path named, so `--out .` typed in a checkout was

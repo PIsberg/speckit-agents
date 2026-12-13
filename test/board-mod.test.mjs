@@ -4,11 +4,12 @@
 // two copies of that algorithm together, and run the mod's own gates where Claude Code is on PATH.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initRepo } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(ROOT, 'hooks', 'speckit-team.mjs');
@@ -18,7 +19,7 @@ const PINNED = '2cb0d7cc9eddc2be';
 
 test('the hook records the fingerprint the board mod pins', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skboard-'));
-  execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
+  initRepo(dir);
   const write = (rel, text) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), text);

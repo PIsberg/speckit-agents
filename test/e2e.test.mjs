@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { claudeArgs } from '../tools/factory.mjs';
 import { answer, buildRepo, checkRun, newMarker, turnError } from '../tools/full-run.mjs';
 import { summarise } from '../tools/usage.mjs';
+import { initRepo } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Each test has its own repo, config dir and fake API on a port of its own, and spends nearly all its
@@ -61,7 +62,7 @@ function setup({ models = null } = {}) {
     fs.writeFileSync(path.join(repo, rel), text);
   };
   fs.mkdirSync(repo);
-  git(repo, 'init', '-q');
+  initRepo(repo);
   // The scripted agent runs plain git under the machine's global config; pin the bytes it checks out.
   git(repo, 'config', 'core.autocrlf', 'false');
   write('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/001-x' }));

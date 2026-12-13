@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initRepo } from './hook-helpers.mjs';
 
 const INSTALL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'install.mjs');
 const AGENTS = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer', 'patcher'];
@@ -101,7 +102,7 @@ test('#228: the drift check is installed beside the hook, and the installed hook
   put('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/001-x' }));
   put('specs/001-x/tasks.md', '- [X] T001 Test FR-006 in `test/a.test.js`\n');
   put('test/a.test.js', "test('imports only its own module', () => {});\n");
-  spawnSync('git', ['init', '-q'], { cwd: repo });
+  initRepo(repo);
   const out = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), 'ends', '--record', 'APPROVED', 'REJECTED'], {
     input: JSON.stringify({ cwd: repo, hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback', agent_id: 'gk1', tool_input: { message: 'ok\n\nAPPROVED' } }),
     encoding: 'utf8',
@@ -2365,7 +2366,7 @@ function specRepo() {
   const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'skcheck-')));
   fs.mkdirSync(path.join(repo, '.specify', 'memory'), { recursive: true });
   fs.writeFileSync(path.join(repo, '.specify', 'memory', 'constitution.md'), '# Constitution\n');
-  spawnSync('git', ['init', '-q'], { cwd: repo });
+  initRepo(repo);
   return repo;
 }
 const fwd = (p) => p.split(path.sep).join('/');
@@ -2473,7 +2474,8 @@ test('#230: in a speckit-agents checkout, check notes an install that is not thi
   }
   fs.mkdirSync(path.join(co, '.specify', 'memory'), { recursive: true });
   fs.writeFileSync(path.join(co, '.specify', 'memory', 'constitution.md'), '# Constitution\n');
-  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'co']]) spawnSync('git', a, { cwd: co });
+  initRepo(co);
+  for (const a of [['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'co']]) spawnSync('git', a, { cwd: co });
   const cfg = claudeDir();
   const i = spawnSync(process.execPath, [path.join(co, 'install.mjs'), '--claude-dir', cfg], { encoding: 'utf8' });
   assert.equal(i.status, 0, i.stderr);
@@ -2736,7 +2738,7 @@ test('#422: the accept path stashes the load tests it names and nothing else', (
   assert.ok(cmd, 'step 5b gives the stash command');
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-422-'));
   const git = (...a) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'core.autocrlf=false', ...a], { cwd: repo, encoding: 'utf8' });
-  git('init', '-q');
+  initRepo(repo);
   fs.writeFileSync(path.join(repo, 'tasks.md'), '- [ ] T001\n');
   git('add', 'tasks.md'); git('commit', '-qm', 'tasks');
   fs.writeFileSync(path.join(repo, 'tasks.md'), '- [X] T001\n');

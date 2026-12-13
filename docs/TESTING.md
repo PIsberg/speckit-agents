@@ -45,6 +45,12 @@ fake Anthropic API on localhost, so it needs no login and costs nothing ([End-to
 
 Traps already met:
 
+- A test's git repo runs the user's git hooks unless it says otherwise: a global `core.hooksPath` whose pre-commit
+  refuses failed 626 of 985 tests (2026-12-13). Make every repo with `initRepo` from `test/hook-helpers.mjs`, which
+  sets the repo's `core.hooksPath` to the null device, and clone with `-c core.hooksPath` (a clone does not inherit
+  it); `tools/full-run.mjs`, `tools/live-board.mjs` and `docs/media/record.mjs` set it too. A test in
+  `test/hook.test.mjs` fails on an `init` or `clone` argument, or a `git init` or `git clone` in a string, in
+  `test/`, `tools/` or `docs/media/` that names no `core.hooksPath` on its line or the next (#574).
 - The session inherits the test runner's environment. `fakeEnv` drops `CLAUDE*`, `ANTHROPIC_*`, `AI_AGENT` and
   `NODE_TEST_CONTEXT`; with the last one set, a `node --test` inside the session runs no test file and passes.
 - A scripted shell command runs on Linux, macOS and Windows. BSD sed reads `sed -i 's/../../' file` as a backup

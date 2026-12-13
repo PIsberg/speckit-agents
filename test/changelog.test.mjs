@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commits, render } from '../tools/changelog.mjs';
+import { initRepo } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -20,7 +21,7 @@ function commit(dir, subject, day, extra = []) {
 
 test('changelog: non-merge commits newest first, grouped by day, subjects whole, the same text twice', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skchangelog-'));
-  assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir }).status, 0);
+  initRepo(dir, '-b', 'main');
   commit(dir, 'first', '2026-10-06');
   commit(dir, 'gate matcher Skill|Agent (#12)', '2026-10-06');
   spawnSync('git', ['checkout', '-q', '-b', 'side'], { cwd: dir });

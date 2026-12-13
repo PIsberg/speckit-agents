@@ -105,7 +105,9 @@ export function buildRepo(repo, { twoSlices = false, largeSlices = false, consti
   for (const rel of ['CLAUDE.md', 'package.json', 'src', 'test']) fs.cpSync(path.join(FIXTURE, rel), path.join(repo, rel), { recursive: true });
   // #247: the patch case starts from a sum() whose empty case throws, with a test that does not try it.
   if (CASES[name]?.patch && !CASES[name]?.escalate) for (const rel of ['src', 'test']) fs.cpSync(path.join(FIXTURE, 'patch', rel), path.join(repo, rel), { recursive: true });
+  // #574: the scratch repo runs none of the user's git hooks, in the setup commits or in the agents' own.
   git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'core.hooksPath', process.platform === 'win32' ? 'NUL' : '/dev/null');
   git(repo, 'config', 'core.autocrlf', 'false');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'mathlib, before the feature');

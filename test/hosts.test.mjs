@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HOOK, repo } from './hook-helpers.mjs';
+import { HOOK, repo, initRepo } from './hook-helpers.mjs';
 import { manifestFromAgents } from './hosts-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -755,7 +755,7 @@ test('011 security: a call that names its own working folder is judged from that
   // A repository nested in the session's has no audit record and no Spec Kit folder: a command run from it is refused
   // all the same, since the hook still reads the session's.
   fs.mkdirSync(path.join(dir, 'nested'));
-  spawnSync('git', ['init', '-q', path.join(dir, 'nested')]);
+  initRepo(path.join(dir, 'nested'));
   assert.match(deniedBy(json(raw(dir, ROLE, as('test-writer', { tool_input: { command: 'echo x > ../src/main/New.java', workdir: 'nested' } }), hook))) ?? '', /cannot be checked/);
 });
 // 3. While a role runs, a call with no agent passes only for the tools that launch, wait for and message an agent,
@@ -780,7 +780,7 @@ test('011 security: on Codex a role is judged in the folder it started in, whate
   const from = (cwd, over) => JSON.stringify({ ...fixture('PreToolUse-Bash-sub', dir, { ...who, ...over }), cwd });
   const target = path.join(dir, 'src', 'main', 'New.java').replaceAll('\\', '/');
   fs.mkdirSync(path.join(dir, 'nested'));
-  spawnSync('git', ['init', '-q', path.join(dir, 'nested')]);
+  initRepo(path.join(dir, 'nested'));
   // A team role the hook did not see start has only the payload's folder to go by, which the role chooses: every
   // call of it is refused, from the nested repository, from the session's own folder, with a note that cannot be
   // read. An agent the team does not know is left alone, as everywhere.
