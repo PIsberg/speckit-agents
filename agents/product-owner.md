@@ -12,6 +12,7 @@ hooks:
       hooks:
         - type: command
           command: 'node "{{HOOK}}" scope only specs/ .specify/feature.json'
+          onFailure: block
   Stop:
     - hooks:
         - type: command

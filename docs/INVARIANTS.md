@@ -11,6 +11,8 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
 - Every file the installer writes keeps the `speckit-agents: managed by install.mjs` marker line;
   install and uninstall tell their own files from the user's by it. The installer stamps the build after
   it (#230); `buildOf()` in `install.mjs` and in the hook are twins, held by `test/install.test.mjs`.
+- An agent's gate, scope or patch PreToolUse entry carries `onFailure: block`, and its report entries do not; held by
+  `test/install.test.mjs` (#586).
 - A new hook command goes in an agent's frontmatter or `SETTINGS_GATES` in `install.mjs`, and in the
   README's guardrail table.
 - Hooks fail open when they crash. Any change that can make the script throw needs a test.
