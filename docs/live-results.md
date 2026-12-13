@@ -686,6 +686,18 @@ on `--model haiku`, $0.045 in all.
 
 ## The board
 
+- **vhs 2.0.0 leaves stale cells, and on Windows they cost L4 ([#568](https://github.com/PIsberg/speckit-agents/issues/568)).**
+  On 2026-12-13 (Claude Code 2.1.346), at $0: `node tools/live-board.mjs band <dir>` with vhs 2.0.0 on Windows 11
+  failed L4 with "status line: none", as on 2026-12-08, and passed L3, L5 and L6; with vhs 0.12.1 and ttyd 1.7.7 the
+  same machine passed L3 to L6. On vhs 2.0.0's screens old cells stay drawn, from before `[ clear ]`: the mode line
+  is overwritten on screen 3, `Cl⏸umanual mode on` (the banner's "Claude Code" over the mode line) is on screen 11,
+  the status line is gone from screen 12, and the toast is on screen 23 (39 screens in both vhs 2.0.0 runs; 0.12.1's
+  44 add five blank leading ones). On Linux (Docker, `node:24-bookworm-slim`, vhs 2.0.0 with ffmpeg and no ttyd) the
+  band, pane and memory variants all passed, with a stray "Claude Code" inside the prompt row on 15 of the band's
+  screens (21 of the pane's, 16 of the memory variant's) that no check reads. Seventeen probes of erase, scroll, insert and delete sequences and 24 symbols' widths
+  drew alike on both releases on Windows, so the cause is not one of those; vhs 2 runs its own pty, 0.12.1 ttyd's.
+  The tool now refuses vhs 2 on Windows.
+
 - **The work folder guard and a slow pwsh ([#566](https://github.com/PIsberg/speckit-agents/issues/566)).**
   On 2026-12-08 (Windows 11, Claude Code 2.1.339, vhs 0.12.1), at $0: `node tools/live-board.mjs band <dir>` stopped
   before the session started, all six width probes showing nothing typed: pwsh came up after each probe had typed its

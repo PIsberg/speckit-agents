@@ -20,9 +20,11 @@
 //     lists the typed prompt as an open row; M2: the scroll key moved the list. The newest seeded prompt is open, so
 //     M3 reads the resume row before the typed prompt is sent (its open count, that prompt and the feature's next
 //     step, FR-008) and M4 reads its absence on the pane screens that still draw the band (FR-015, #545).
-// Needs vhs (with ttyd), git and claude on PATH; vhs runs pwsh on Windows. Exits 1 if a check fails.
-// Written against Claude Code 2.1.296 and vhs 0.11.0; CI's live-board job runs it with 2.1.293 on
-// Linux and macOS (.github/workflows/test.yml).
+// Needs vhs, git and claude on PATH, and ffmpeg (vhs 2 refuses to start without it); vhs runs pwsh on Windows. On
+// Windows use a vhs 0.x release with ttyd: vhs 2.0.0 there leaves stale cells on the screen, so L4 fails on a status
+// line the session drew, and the tool refuses vhs 2 there (#568). Exits 1 if a check fails.
+// Last run 2026-12-13 against Claude Code 2.1.346, with vhs 0.12.1 on Windows and 2.0.0 on Linux; CI's live-board job
+// runs it on Linux and macOS with the versions .github/workflows/test.yml pins.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -248,6 +250,15 @@ function vhs(tapeFile, work, env) {
 // than the terminal, so its first row is as wide as the terminal; a few probes find the width in
 // pixels that gives COLUMNS columns. 1692 pixels gave 140 on Windows 11. A probe that shows no typed line is
 // run again; when none gives COLUMNS the run fails with the readings, never with a width it did not probe (#408).
+// #568: vhs 2.0.0 on Windows drew stale cells over the status line (L4 "status line: none") where 0.12.1, and 2.0.0
+// on Linux, passed L3 to L6 on the same Claude Code (2.1.346, 2026-12-13). Any vhs 2 or later is refused on Windows
+// until one is seen to pass there; an unreadable version is let through.
+export function vhsProblem(versionText, platform) {
+  const m = /v(\d+)\.(\d+)\.(\d+)/.exec(versionText ?? '');
+  if (platform !== 'win32' || !m || Number(m[1]) < 2) return null;
+  return `vhs ${m[1]}.${m[2]}.${m[3]} on Windows leaves stale cells on the screen, so L4 cannot see the status line; use a vhs 0.x release with ttyd there (#568)`;
+}
+
 export async function widthFor(work, env, start = 1692, run = vhs) {
   let width = start;
   const seen = [];
@@ -307,10 +318,15 @@ export function tape({ work, repo, variant, width }) {
 async function main() {
   const variant = process.argv[2] ?? 'band';
   if (!['band', 'pane', 'memory'].includes(variant)) { console.error('usage: node tools/live-board.mjs [band|pane|memory] [work dir]'); process.exit(2); }
-  const work = process.argv[3] ? path.resolve(process.argv[3]) : fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-live-board-'));
+  const named = process.argv[3] ? path.resolve(process.argv[3]) : null;
   // #566: the folder is removed whole next, so a mistyped path or `.` is refused first.
-  const problem = workProblem(work, LIVE_BOARD_WRITES, 'live-board');
+  const problem = named && workProblem(named, LIVE_BOARD_WRITES, 'live-board');
   if (problem) { console.error(`live-board: ${problem}`); process.exit(2); }
+  let vhsVersion = '';
+  try { vhsVersion = execFileSync('vhs', ['--version'], { encoding: 'utf8' }); } catch { /* not on PATH: the width probe says so */ }
+  const vhsRefused = vhsProblem(vhsVersion, process.platform);
+  if (vhsRefused) { console.error(`live-board: ${vhsRefused}`); process.exit(2); }
+  const work = named ?? fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-live-board-'));
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
   const { repo, cfg } = setup(work);

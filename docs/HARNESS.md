@@ -36,7 +36,8 @@ many tests it has: README, [Test suite](../README.md#test-suite). How to write a
 
 - README, [Live check](../README.md#live-check): after changing a hook's command, event or matcher.
 - `node tools/live-board.mjs [pane|memory] [<work folder>]`: after changing what the board draws or what its buttons
-  do. Needs vhs, git and `claude` on `PATH`; about 70 s; no model calls.
+  do. Needs vhs, ffmpeg, git and `claude` on `PATH`, and on Windows a vhs 0.x release with ttyd (vhs 2 is refused
+  there, #568); about 70 s; no model calls.
 - `node tools/drift.mjs`: finished features' test tasks against the tests as they are now, no model
   ([Checking old features for drift](../README.md#checking-old-features-for-drift)).
 - `tools/full-run.mjs`, `tools/eval.mjs` and `tools/factory.mjs` call real models: paid, or the owner's plan limit

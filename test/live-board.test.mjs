@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { tape, verdicts, widthFor } from '../tools/live-board.mjs';
+import { tape, verdicts, vhsProblem, widthFor } from '../tools/live-board.mjs';
 import { LIVE_BOARD_WRITES, workProblem } from '../tools/work-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -203,4 +203,38 @@ test('live-board (#566): a work folder holding another file is refused before an
   assert.match(r.stderr, /holds notes\.md, which no run of live-board wrote/);
   assert.deepEqual(fs.readdirSync(work), ['notes.md']);
   assert.equal(fs.readFileSync(path.join(work, 'notes.md'), 'utf8'), 'keep me');
+});
+
+// #568: on Windows vhs 2.0.0 leaves stale cells on the screen (an old band, the banner's "Claude Code" over the
+// status line), so L4 read "status line: none" while the session drew it; 0.12.1 there, and 2.0.0 on Linux, pass.
+// The tool refuses that pairing before it removes or starts anything, rather than reporting a check it cannot see.
+test('vhsProblem (#568): vhs 2 is refused on Windows only, naming the release that works there', () => {
+  const refused = vhsProblem('vhs version v2.0.0 (dda4e9d)', 'win32');
+  assert.match(refused ?? '', /vhs 2\.0\.0 on Windows/);
+  assert.match(refused ?? '', /a vhs 0\.x release with ttyd/, 'says what to use instead');
+  assert.match(refused ?? '', /#568/);
+  assert.match(vhsProblem('vhs version v3.1.0 (abc)', 'win32') ?? '', /vhs 3\.1\.0 on Windows/, 'a later major too, until one is seen to pass');
+  assert.equal(vhsProblem('vhs version v0.12.1 (24fa225)', 'win32'), null);
+  assert.equal(vhsProblem('vhs version v2.0.0 (dda4e9d)', 'linux'), null, 'passes L3 to L6 on Linux');
+  assert.equal(vhsProblem('vhs version v2.0.0 (dda4e9d)', 'darwin'), null, "CI's macOS job runs it");
+  assert.equal(vhsProblem('something else', 'win32'), null, 'an unreadable version is no reason to refuse');
+});
+
+// node prints its own version for --version (v22 and up), so node.exe copied as vhs.exe reads as a vhs 2 or later.
+test('live-board (#568): with vhs 2 on PATH on Windows the run is refused before any folder is made', { skip: process.platform !== 'win32' && 'the refusal is for Windows only' }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'live-board-568-'));
+  try {
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    fs.copyFileSync(process.execPath, path.join(bin, 'vhs.exe'));
+    const work = path.join(tmp, 'work');
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'live-board.mjs'), 'band', work], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /on Windows leaves stale cells.*#568/);
+    assert.equal(fs.existsSync(work), false, 'no work folder made');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
