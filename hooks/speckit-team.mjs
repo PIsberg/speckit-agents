@@ -971,6 +971,8 @@ function locked(f, fn) {
   if (!held) addNote(`speckit-team: ${lock} was not freed within ${LOCK_WAIT_MS} ms, so the retry count was changed without it; a RED reported at the same moment may be lost.`);
   try { return fn(); } finally { if (held) fs.rmSync(lock, { force: true }); }
 }
+// A record another process may read while it is rewritten (the team record, read by a background agent's gate while
+// the main session launches the next agent): written whole by a rename, so a reader finds the old or the new one.
 function writeJsonAtomic(f, obj) {
   const tmp = `${f}.${process.pid}.tmp`;
   writeJson(tmp, obj);
@@ -2119,11 +2121,11 @@ if (mode === 'gate') {
       if (hostEdge && !hostEdge.HOSTS[HOST].skillHooks) block(`speckit-team: --team ${typedMode} is not available on ${HOST}: its rules are declared in a skill's hooks, which ${HOST} does not have. Type the request without it; the roles then run as agents, each held by the team's hooks.`);
       const missing = missingRoleSkills(hybrid ? HYBRID_WRITERS : TEAM_ROLES);
       if (missing.length) block(`speckit-team: --team ${typedMode} needs the role skills ${missing.map((r) => `speckit-role-${r}`).join(', ')}, which are not installed. Run node install.mjs and type the request again.`);
-      writeJson(teamFile(id), { session_id: id, roles: TEAM_ROLES, skillAgents: true, ...(hybrid ? { hybrid: true } : {}), ...(afterTeam.includes('--security') ? { security: true } : {}), at: new Date().toISOString() });
+      writeJsonAtomic(teamFile(id), { session_id: id, roles: TEAM_ROLES, skillAgents: true, ...(hybrid ? { hybrid: true } : {}), ...(afterTeam.includes('--security') ? { security: true } : {}), at: new Date().toISOString() });
       emit({ systemMessage: (hybrid ? HYBRID_START : SKILL_AGENTS_START)(afterTeam.includes('--load-test')) });
     }
     if (roles?.length !== 1 || roles[0] !== 'noagents') process.exit(0);
-    writeJson(teamFile(id), { session_id: id, roles: [], noagents: true, at: new Date().toISOString() });
+    writeJsonAtomic(teamFile(id), { session_id: id, roles: [], noagents: true, at: new Date().toISOString() });
     emit({ systemMessage: 'speckit-team: no agents for this request: /speckit-implement in this session skips the audit gate until the next /speckit-team or team agent launch' });
   }
   if (typed && !/(^|:)speckit[-.]implement$/.test(input.command_name || '')) process.exit(0);
@@ -2209,7 +2211,7 @@ if (mode === 'gate') {
       roles = TEAM_ROLES.filter((r) => r === 'spec-auditor' || roles.includes(r));
       addNote("speckit-team: the Team line drops spec-auditor, which this request's team has; the audit gate stays on. A new /speckit-team request chooses a new team.");
     }
-    writeJson(teamFile(id), { session_id: id, roles, ...(choice !== undefined || was?.request === true ? { request: true } : {}), at: new Date().toISOString() });
+    writeJsonAtomic(teamFile(id), { session_id: id, roles, ...(choice !== undefined || was?.request === true ? { request: true } : {}), at: new Date().toISOString() });
     if (team && 'bad' in team) addNote(`speckit-team: the Team line names ${team.bad}, not a team role; the full team's gates apply`);
     else if (team) addNote(`speckit-team: team for this session: ${roles.join(', ')}; audit gate ${roles.includes('spec-auditor') ? 'on' : 'off, spec-auditor is not in the team'}`);
     if (was?.noagents) addNote("speckit-team: a team agent was launched in a no-agents request; the full team's gates apply from here");

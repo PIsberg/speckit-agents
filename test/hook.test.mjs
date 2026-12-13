@@ -2597,6 +2597,38 @@ const subTool = (dir, args = ['gate'], extra = {}) => run(dir, args, {
   hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, agent_id: 'sub1', session_id: 's1', ...extra,
 });
 
+// The team record is read by a background agent's gate while the main session's next launch rewrites it. A plain
+// write truncates then writes, so a read in between found no team and applied the full team's gates: CI on Windows
+// denied a forked test-writer's Read with "spec-auditor has not passed" (PR #579, the #100 e2e case). Written whole
+// by a rename, every read finds the old record or the new one.
+test('the team record is never read half-written while a launch rewrites it', async () => {
+  const { dir } = repo();
+  agentLaunch(dir, 'go\nTeam: test-writer, implementer');
+  const once = (payload) => new Promise((resolve) => {
+    const c = spawn('node', [HOOK, 'gate'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; });
+    c.on('close', () => resolve(out));
+    c.stdin.end(JSON.stringify({ cwd: dir, ...payload }));
+  });
+  const launch = () => once({ hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', tool_input: { subagent_type: 'implementer', prompt: 'go\nTeam: test-writer, implementer' } });
+  let torn = 0; let reads = 0; let busy = true;
+  const f = teamFile(dir);
+  const poll = async () => {
+    while (busy) {
+      try { JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'EBUSY' && e.code !== 'EPERM') torn++; }
+      reads++;
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  const poller = poll();
+  for (let round = 0; round < 6; round++) await Promise.all(Array.from({ length: 8 }, launch));
+  busy = false;
+  await poller;
+  assert.ok(reads > 100, `the poll ran: ${reads} reads`);
+  assert.equal(torn, 0, `${torn} of ${reads} reads found the team record half-written`);
+});
+
 test('team: an Agent launch with a Team line writes the session record and never decides (FR-009, constitution II)', () => {
   const { dir } = repo();
   const out = agentLaunch(dir, 'go\nTeam: test-writer, implementer');
