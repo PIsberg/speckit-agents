@@ -8,10 +8,11 @@ model: sonnet
 color: green
 hooks:
   PreToolUse:
-    - matcher: ".*"
+    - matcher: "^(?!SubagentHandback$).*"
       hooks:
         - type: command
           command: 'node "{{HOOK}}" gate retries scope no-tests'
+          onFailure: block
     - matcher: "SubagentHandback"
       hooks:
         - type: command

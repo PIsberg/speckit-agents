@@ -121,8 +121,10 @@ failing test or a live run exposed.
 
 ### II. Guardrails Never Fail Silently
 
-- A hook that crashes fails differently by host. On Claude Code and Codex it is a non-blocking error:
-  the action proceeds and nobody is told. On Antigravity it blocks the action, as an empty answer does.
+- A hook that crashes fails differently by host. On Codex, and on Claude Code for an entry without
+  `onFailure: block`, it is a non-blocking error: the action proceeds and nobody is told. On Claude Code an
+  entry with `onFailure: block` refuses the action and says why (#586), and on Antigravity it blocks the action,
+  as an empty answer does.
   Every hook entry point MUST therefore handle all input, including empty, malformed and unknown
   events, without throwing, and MUST answer in the form its host reads as no objection when it has
   none. Any code path that can throw MUST have a test.

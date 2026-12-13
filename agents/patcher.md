@@ -8,14 +8,17 @@ model: sonnet
 color: cyan
 hooks:
   PreToolUse:
-    - matcher: ".*"
+    - matcher: "^(?!SubagentHandback$).*"
       hooks:
         - type: command
           command: 'node "{{HOOK}}" patch'
+          onFailure: block
     - matcher: "SubagentHandback"
       hooks:
         - type: command
           command: 'node "{{HOOK}}" ends DONE FAILED ESCALATE'
+        - type: command
+          command: 'node "{{HOOK}}" patch'
   Stop:
     - hooks:
         - type: command

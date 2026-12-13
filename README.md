@@ -1910,13 +1910,13 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 350 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 352 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
-| [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 10 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
+| [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 11 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 15 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; 14 of the 15 fail with `SPECKIT_E2E_NO_HOOK=1`, the fifteenth pins what Codex does without the hooks |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
-| [`test/install.test.mjs`](test/install.test.mjs) | 181 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
+| [`test/install.test.mjs`](test/install.test.mjs) | 183 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 272 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
@@ -2443,7 +2443,7 @@ The record for each day: [Live results](docs/live-results.md).
 ### The gates do nothing
 
 A hook that crashes counts as a non-blocking error, so the action goes through and nothing tells
-you. Check that `node` is on the PATH Claude Code sees, then run `claude --debug hooks` and look
+you, on Codex and on Claude Code for an entry without `onFailure: block` (#586). Check that `node` is on the PATH Claude Code sees, then run `claude --debug hooks` and look
 for `speckit-team.mjs` errors. This happened once already: hook commands written with `$HOME`
 expanded to `/c/Users/...`, which `node` on Windows resolves to `C:\c\Users\...`. The installer
 therefore writes a quoted absolute path. Do not hand-edit it into `$HOME` or `~`. A path with an
@@ -2502,6 +2502,15 @@ folder with a `.git` beside its `.specify/` that git still cannot read gives
 `speckit-team: <mode> could not read the git repository here (...); no decision made.` instead of
 silence ([#215](https://github.com/PIsberg/speckit-agents/issues/215)). An unreadable global ignore
 file only warns, on stderr, which the hooks never parse.
+
+### Every tool call, or every Skill and Agent call, is refused with "blocking because onFailure is "block""
+
+On Claude Code the entries that stop writes and launches carry `onFailure: block` (#586): when the hook cannot run, or
+runs past its 120 s, the call is refused rather than let through. In an agent that refuses every tool call but its
+report; in the main session, the `Skill|Agent` gate in `settings.json` refuses every Skill and Agent call, in every
+repo. Check that `node` is on the PATH Claude Code sees (the installer's smoke check uses its own PATH), and that the
+hook file the entries name exists: a `--uninstall` run from another session removes it while this one still holds the
+entries, so restart the session. Then run `claude --debug hooks` for the hook's own error.
 
 ### "the team's hooks are not in force" (Codex)
 
@@ -2699,18 +2708,25 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   against a fake API ([`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs)). 9 of the 32 guardrails are weaker there
   and 2 are not available, each with its reason in [docs/hosts.md](docs/hosts.md#guardrails-by-host); the costs in
   [docs/measurements.md](docs/measurements.md) are Claude Code's alone.
-- **A hook past its timeout.** On Claude Code and on Codex a hook that does not answer within its timeout lets the
-  tool call through, and the agent sees the tool's own result, not a refusal (measured 2026-12-13, [docs/hosts.md](docs/hosts.md#measured-behaviour)).
-  The installer gives every hook entry 120 s, far above the hook's own waits of a few seconds, and an agent's
-  frontmatter hooks keep Claude Code's default; a hook stalled past that still lets one call through
-  ([#571](https://github.com/PIsberg/speckit-agents/issues/571)); the lane check at the agent's Stop still sees what it
-  changed ([#587](https://github.com/PIsberg/speckit-agents/issues/587)). Claude Code's
-  `onFailure: block` would refuse the call instead ([#586](https://github.com/PIsberg/speckit-agents/issues/586)).
+- **A hook past its timeout.** On Codex, and on Claude Code without `onFailure: block` on the entry, a hook that does
+  not answer within its timeout lets the tool call through, and the agent sees the tool's own result, not a refusal
+  (measured 2026-12-13, [docs/hosts.md](docs/hosts.md#measured-behaviour)); on Claude Code a hook that exits 1 does the
+  same. The installer gives every hook entry 120 s, far above the hook's own waits of a few seconds, and an agent's
+  frontmatter hooks keep Claude Code's default ([#571](https://github.com/PIsberg/speckit-agents/issues/571)). The
+  entries that stop writes and launches (each agent's gate, scope or patch entry, the role skills' scope entry, the
+  `Skill|Agent` gate) carry `onFailure: block`, so a Claude Code that knows the key (measured on 2.1.346) refuses the
+  call when that hook times out or fails; 2.1.293, the version CI pins, ignores it
+  ([#586](https://github.com/PIsberg/speckit-agents/issues/586)). None of them matches `SubagentHandback` (the `.*`
+  entries are `^(?!SubagentHandback$).*`, which both versions read), and a report's own entry has no key, so a failed
+  hook never leaves an agent unable to report. Where a call goes through, the lane check at the agent's Stop still sees what it
+  changed ([#587](https://github.com/PIsberg/speckit-agents/issues/587)).
 - **Gates on Markdown.** The uncommitted-tree check at `APPROVED` leaves out Markdown, so in a repo whose gates read
   Markdown (a docs linter, or this repo's prompt tests) an uncommitted `.md` file is not caught by the hook, only by the
   gatekeeper's own `git status --short`. A gatekeeper resumed after a report with no word keeps its first start, so an
   edit made before the resume is not checked ([#573](https://github.com/PIsberg/speckit-agents/issues/573)).
-- **Hooks fail open.** If Node is missing or the script cannot start, the action is allowed. The
+- **Hooks fail open.** If Node is missing or the script cannot start, the action is allowed on Codex, on a Claude Code
+  that does not know `onFailure` (2.1.293 does not), and for the entries without it; on 2.1.346 the gate, scope and
+  patch entries and the `Skill|Agent` gate refuse it instead ([#586](https://github.com/PIsberg/speckit-agents/issues/586)). The
   installer's smoke check, the [end-to-end tests](#end-to-end-tests) and the
   [live check](#live-check) above are the defences. Input the hook
   cannot use (not JSON, not an object, an event the mode is not wired for) also lets the action

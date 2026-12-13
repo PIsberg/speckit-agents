@@ -17,6 +17,7 @@ hooks:
       hooks:
         - type: command
           command: 'node "{{HOOK}}" scope none'
+          onFailure: block
   Stop:
     - hooks:
         - type: command

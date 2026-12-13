@@ -723,10 +723,10 @@ test('test-writer may not write production code, and its report must end in RED,
   assert.equal(fs.existsSync(path.join(s.repo, 'src')), false, 'the Write went through');
 });
 
-// #571: a hook that outlives its timeout lets the call through on Claude Code, with no word to the agent, which is why
-// install.mjs gives the hook entries it writes 120 s, far above what the hook does. The same installed hook on time refuses the write,
+// #571: a hook that outlives its timeout lets the call through on Claude Code, with no word to the agent, unless the
+// entry says onFailure: block (#586), which is why install.mjs gives the hook entries it writes 120 s. The same installed hook on time refuses the write,
 // so with SPECKIT_E2E_NO_HOOK=1 this fails. What is left after a timeout: the lane check at the agent's Stop (#587).
-test('#571: on Claude Code a hook past its timeout lets the write through, and on time the same hook refuses it', { skip: noClaude, timeout: 240_000 }, async () => {
+test('#571 #586: on Claude Code a hook past its timeout is refused by onFailure: block where the host knows it, and on time the same hook refuses it', { skip: noClaude, timeout: 240_000 }, async () => {
   // The run on time gets a wide timeout, so a loaded runner cannot make it late; the late run a short one.
   const run = async (delayMs, limit) => {
     const s = setup();
@@ -749,9 +749,20 @@ test('#571: on Claude Code a hook past its timeout lets the write through, and o
   assert.match(lastResult(onTime.r.requests['e2e test-writer'][1]), /src\/greet\.js is production code/, story(onTime.r));
   assert.equal(fs.existsSync(path.join(onTime.s.repo, 'src', 'greet.js')), false, 'refused on time');
   const late = await run(scaled(8_000), Math.ceil(3 * TIME_SCALE));
-  assert.ok(fs.existsSync(path.join(late.s.repo, 'src', 'greet.js')), `Claude Code no longer lets a timed-out hook's call through: update docs/hosts.md and the hook timeout's comment in install.mjs\n${story(late.r)}`);
-  // #587: what is left after a timeout: the lane check at test-writer's Stop, from the record its start wrote.
-  assert.match(shown(late.r.requests['e2e test-writer'][2] ?? {}), /Lane check: test-writer changed files outside its lane: src\/greet\.js/, story(late.r));
+  // #586: the installer gives the scope entry onFailure: block. Measured: Claude Code 2.1.346 then refuses the late call,
+  // and 2.1.293 ignores the key and lets it through; a version between them was not measured, so either passes there.
+  const v = (/(\d+)\.(\d+)\.(\d+)/.exec(spawnSync('claude', ['--version'], { encoding: 'utf8' }).stdout ?? '') ?? []).slice(1).map(Number);
+  assert.equal(v.length, 3, 'claude --version gave a version');
+  const at = (x) => v[0] - x[0] || v[1] - x[1] || v[2] - x[2];
+  const honours = at([2, 1, 346]) >= 0 ? true : at([2, 1, 293]) <= 0 ? false : null;
+  const written = fs.existsSync(path.join(late.s.repo, 'src', 'greet.js'));
+  if (honours !== false && !written) {
+    assert.match(lastResult(late.r.requests['e2e test-writer'][1]), /timed out; blocking because onFailure is "block"/, story(late.r));
+  } else {
+    assert.ok(honours !== true && written, `Claude Code ${v.join('.')} ${written ? 'let the timed-out call through though the entry says onFailure: block' : 'refused it'}: update docs/hosts.md\n${story(late.r)}`);
+    // #587: what is left after a timeout: the lane check at test-writer's Stop, from the record its start wrote.
+    assert.match(shown(late.r.requests['e2e test-writer'][2] ?? {}), /Lane check: test-writer changed files outside its lane: src\/greet\.js/, story(late.r));
+  }
 });
 
 test('implementer may not change tests, and its lane check catches a test written through Bash', { skip: noClaude, timeout: 120_000 }, async () => {

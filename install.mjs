@@ -237,6 +237,7 @@ function roleSkill(role, agentText) {
     '      hooks:',
     '        - type: command',
     `          command: '${hookCommand('scope role')}'`,
+    '          onFailure: block',
     '  Stop:',
     '    - hooks:',
     '        - type: command',
@@ -340,6 +341,9 @@ function serialize(obj, { indent, eol, trailing }) {
 const isGate = (g) => (g.hooks ?? []).some((h) => String(h.command ?? '').includes(HOOK_FILE));
 // Gate entries are updated where they stand: re-appending them would make every rerun after another
 // tool re-sorts settings.json a change.
+// #586: a PreToolUse entry that times out or crashes lets the call through on Claude Code; onFailure: block refuses it
+// instead (measured on 2.1.346; 2.1.293 ignores the key). Not on other events, where a block has other effects.
+const gateHook = (event, mode = 'gate') => ({ type: 'command', command: hookCommand(mode), timeout: HOOK_TIMEOUT_S, ...(event === 'PreToolUse' ? { onFailure: 'block' } : {}) });
 function withGates(current, addGates) {
   const next = JSON.parse(JSON.stringify(current));
   const hooks = next.hooks ?? {};
@@ -350,14 +354,14 @@ function withGates(current, addGates) {
       if (!isGate(g)) return [g];
       if (!wanted || placed) return [];
       placed = true;
-      return [{ ...g, matcher: wanted.matcher, hooks: [{ ...g.hooks.find((h) => String(h.command ?? '').includes(HOOK_FILE)), type: 'command', command: hookCommand(wanted.mode ?? 'gate'), timeout: HOOK_TIMEOUT_S }] }];
+      return [{ ...g, matcher: wanted.matcher, hooks: [{ ...g.hooks.find((h) => String(h.command ?? '').includes(HOOK_FILE)), ...gateHook(event, wanted.mode) }] }];
     });
     if (!hooks[event].length) delete hooks[event];
   }
   if (addGates) {
     for (const { event, matcher, mode = 'gate' } of SETTINGS_GATES) {
       if (!(hooks[event] ?? []).some(isGate)) {
-        (hooks[event] ??= []).push({ matcher, hooks: [{ type: 'command', command: hookCommand(mode), timeout: HOOK_TIMEOUT_S }] });
+        (hooks[event] ??= []).push({ matcher, hooks: [gateHook(event, mode)] });
       }
     }
   }
@@ -688,7 +692,7 @@ if (!dryRun) {
     : spawnSync('/bin/sh', ['-c', hookCommand('gate')], { input: '{}', encoding: 'utf8', cwd: os.tmpdir() });
   if (smoke.status !== 0) {
     console.error(`\nERROR: the installed hook does not run: ${smoke.error?.message ?? smoke.stderr}`);
-    console.error('Every guardrail fails open until this is fixed. Is `node` on the PATH Claude Code sees?');
+    console.error('Until this is fixed every guardrail fails open, or on a Claude Code that knows onFailure (#586) refuses every call it guards. Is `node` on the PATH Claude Code sees?');
     process.exit(1);
   }
   log('verified', 'installed hook runs');

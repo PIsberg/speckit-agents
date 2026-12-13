@@ -1509,7 +1509,9 @@ test('011: patch denies a write under .agents/ and .codex/, as under .claude/', 
 test('#444: the installed patcher starts one hook process per write: no scope protected entry beside patch', () => {
   const fm = fs.readFileSync(path.join(path.dirname(HOOK), '..', 'agents', 'patcher.md'), 'utf8').split(/^---$/m)[1];
   assert.doesNotMatch(fm, /scope protected/);
-  assert.match(fm, /matcher: "\.\*"\n\s+hooks:\n\s+- type: command\n\s+command: 'node "\{\{HOOK\}\}" patch'/);
+  // #586: every tool but the report, which the handback entry's own patch command checks, without onFailure: block.
+  assert.match(fm, /matcher: "\^\(\?!SubagentHandback\$\)\.\*"\n\s+hooks:\n\s+- type: command\n\s+command: 'node "\{\{HOOK\}\}" patch'/);
+  assert.match(fm, /matcher: "SubagentHandback"\n\s+hooks:\n(?:\s+- type: command\n\s+command: '[^']*'\n)*\s+- type: command\n\s+command: 'node "\{\{HOOK\}\}" patch'/);
 });
 
 // A read-only tool after a read-only tool that passed skips the measuring (about 60 ms of git); any other call

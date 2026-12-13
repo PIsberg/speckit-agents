@@ -8,10 +8,11 @@ model: sonnet
 color: pink
 hooks:
   PreToolUse:
-    - matcher: ".*"
+    - matcher: "^(?!SubagentHandback$).*"
       hooks:
         - type: command
           command: 'node "{{HOOK}}" gate scope load'
+          onFailure: block
     - matcher: "SubagentHandback"
       hooks:
         - type: command

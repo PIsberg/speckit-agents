@@ -675,15 +675,15 @@ test('#209 #210: every team agent with Bash runs its scope hook on Bash, and the
     const entry = new RegExp(`- matcher: "([^"]+)"\\n\\s+hooks:\\n\\s+- type: command\\n\\s+command: 'node "${hookPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" ${gated[a] ?? 'scope'} ${rule}'`).exec(fm);
     assert.ok(entry, `${a}: a ${gated[a] ?? 'scope'} ${rule} entry`);
     if (gated[a]) {
-      assert.equal(entry[1], '.*', `${a}: the gate's matcher, every tool`);
+      assert.equal(entry[1], '^(?!SubagentHandback$).*', `${a}: the gate's matcher, every tool but the report (#586)`);
       assert.equal(fm.match(/\.mjs" (?:scope|gate)\b/g)?.length, 1, `${a}: no second gate or scope entry, so one process per tool call`);
     } else assert.ok(entry[1].split('|').includes('Bash'), `${a}: its scope matcher "${entry[1]}" covers Bash`);
     assert.ok(fm.indexOf(entry[0]) > fm.indexOf('PreToolUse:') && (fm.indexOf('  Stop:') < 0 || fm.indexOf(entry[0]) < fm.indexOf('  Stop:')), `${a}: at PreToolUse`);
     if (rule === 'none') assert.match(fm, /^disallowedTools:.*\bWrite\b/m, `${a}: scope none only for an agent that cannot write`);
   }
   const patcher = fs.readFileSync(path.join(dir, 'agents', 'patcher.md'), 'utf8');
-  assert.match(patcher, /- matcher: "\.\*"\r?\n\s+hooks:\r?\n\s+- type: command\r?\n\s+command: '.*" patch'/, 'patcher\'s writes and Bash are patch mode\'s, one process a call (#444)');
-  assert.equal(patcher.split(/^---$/m)[1].match(/\.mjs" (?:scope|gate|patch)\b/g)?.length, 2, 'patch at PreToolUse and at Stop, nothing beside it');
+  assert.match(patcher, /- matcher: "\^\(\?!SubagentHandback\$\)\.\*"\r?\n\s+hooks:\r?\n\s+- type: command\r?\n\s+command: '.*" patch'/, 'patcher\'s writes and Bash are patch mode\'s, one process a call (#444), every tool but the report (#586)');
+  assert.equal(patcher.split(/^---$/m)[1].match(/\.mjs" (?:scope|gate|patch)\b/g)?.length, 3, 'patch at PreToolUse (every tool but the report, and the report, #586) and at Stop, nothing beside it');
   for (const role of Object.keys(expected)) {
     const skill = fs.readFileSync(path.join(dir, 'skills', `speckit-role-${role}`, 'SKILL.md'), 'utf8');
     assert.match(skill, /- matcher: "Write\|Edit\|MultiEdit\|NotebookEdit\|Bash"\r?\n\s+hooks:\r?\n\s+- type: command\r?\n\s+command: '.*" scope role'/, `speckit-role-${role}`);
@@ -1065,6 +1065,49 @@ test('#379: uninstall keeps a file somebody put in an installed skill folder, an
   assert.equal(fs.existsSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md')), false, 'the installed SKILL.md goes');
   assert.match(r.stdout, /keep\s+.*speckit-team \(not empty\)/);
   assert.equal(fs.existsSync(path.join(dir, 'skills', 'speckit-triage')), false, 'an installed skill folder with nothing else in it goes');
+});
+
+// #586: a PreToolUse hook that times out or crashes lets the call through on Claude Code (measured 2026-12-13 on 2.1.346:
+// a timeout past its limit, and an exit 1, each let a Write through). `onFailure: block` refuses the call instead, so
+// the entries that stop writes and launches carry it: each agent's gate, scope or patch entry, the role skills' scope
+// entry, and the settings.json Skill|Agent gate. No blocking entry matches SubagentHandback: a handback refused because
+// a hook failed would leave the agent no way to report (the gate lets a handback through for that reason), so the
+// `.*` entries match every tool but that one, and patcher's handback end check sits in its handback entry without the
+// key. Claude Code 2.1.293 ignores the key, and both versions read the lookahead matcher (measured).
+test('#586: the entries that stop writes and launches carry onFailure: block, and none of them blocks a handback', () => {
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  const preGroups = (text) => {
+    const fm = text.split('\n---')[0].replace(/\r\n/g, '\n');
+    const pre = fm.slice(fm.indexOf('\n  PreToolUse:') + 1);
+    const end = pre.slice(1).search(/\n {2}[A-Za-z]+:/);
+    const sec = `${end < 0 ? pre : pre.slice(0, end + 1)}\n`;
+    return sec.split(/\n {4}- matcher: /).slice(1).map((g) => `${g}\n`).map((g) => ({
+      matcher: /^"(.*)"/.exec(g)[1],
+      hooks: [...g.matchAll(/command: '([^']*)'\n((?: {10}\w+: [^\n]*\n)*)/g)].map((m) => ({ cmd: m[1], block: /onFailure: block/.test(m[2]) })),
+    }));
+  };
+  const guards = /" (gate|scope|patch)\b/;
+  let seen = 0;
+  for (const f of fs.readdirSync(path.join(dir, 'agents')).filter((n) => n.endsWith('.md'))) {
+    for (const { matcher, hooks } of preGroups(fs.readFileSync(path.join(dir, 'agents', f), 'utf8'))) {
+      const handback = new RegExp(`^(?:${matcher})$`).test('SubagentHandback');
+      for (const { cmd, block } of hooks) {
+        assert.equal(block, guards.test(cmd) && !handback, `${f} ${matcher}: ${cmd}`);
+        seen += 1;
+      }
+      if (matcher.includes('(?!')) assert.ok(new RegExp(`^(?:${matcher})$`).test('Write'), `${f}: ${matcher} still sees a Write`);
+    }
+  }
+  assert.ok(seen >= 15, `every agent's PreToolUse entries were read (${seen})`);
+  const role = fs.readFileSync(path.join(dir, 'skills', 'speckit-role-test-writer', 'SKILL.md'), 'utf8');
+  assert.deepEqual(preGroups(role).flatMap((g) => g.hooks.map((h) => h.block)), [true], 'the role skill\'s scope entry');
+  const settings = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
+  for (const [event, groups] of Object.entries(settings.hooks)) {
+    for (const g of groups.filter((x) => x.hooks.some((h) => h.command.includes('speckit-team.mjs')))) {
+      assert.equal(g.hooks[0].onFailure, event === 'PreToolUse' ? 'block' : undefined, `settings.json ${event}`);
+    }
+  }
 });
 
 test('install then uninstall into an empty config dir leaves it empty', () => {
