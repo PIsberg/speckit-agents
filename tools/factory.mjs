@@ -14,7 +14,8 @@
 // its ceiling, so an issue can pass it by one response a call. Run it from a clean checkout on the branch the work should start from: before each issue the batch
 // switches back to that branch, and it stops when the working tree is not as it was at the start.
 // <dir>/factory.json has one entry per issue: track, session, cost, the turn's error if it had one, and what the
-// checks said (green, red, pending, no-checks, or skipped when the turn failed).
+// checks said (green, red, pending, no-checks, unread with ciError when gh failed otherwise, or skipped when the turn
+// failed), with healError for a heal round that failed or pushed nothing.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -46,17 +47,19 @@ export function triageIssue(issue, { project = null } = {}) {
 const FAILED = /^(fail|failure|error|timed_out|cancel|cancelled|action_required|startup_failure)$/i;
 const RUNNING = /^(pending|queued|in_progress|waiting|requested|expected)$/i;
 const saysOf = (c, re) => [c?.bucket, c?.state, c?.conclusion].some((v) => re.test(String(v ?? '')));
-export function ciHealPrompt(checks = [], failedLogs = '', { round = 1, maxRounds = 2 } = {}) {
+// On the patch track the prompt is the fix round /speckit-patch does not start on its own (its step 4 reports red and
+// stops): a patch session has no feature, so implementer and test-writer would be refused by the gate (#564, 2026-12-14).
+export function ciHealPrompt(checks = [], failedLogs = '', { round = 1, maxRounds = 2, track = null } = {}) {
   const failed = checks.filter((c) => saysOf(c, FAILED));
   if (!failed.length) return { status: checks.some((c) => saysOf(c, RUNNING)) ? 'pending' : 'green', prompt: null, failed: [] };
   const names = failed.map((c) => c.name || 'CI').join(', ');
   if (round > maxRounds) return { status: 'exhausted', prompt: null, failed: names };
   const trimmed = String(failedLogs ?? '').trim().slice(-4000);
-  return {
-    status: 'heal',
-    failed: names,
-    prompt: 'CI check(s) failed (' + names + ', heal round ' + round + ' of ' + maxRounds + '). Route the failure below to implementer or test-writer (and re-verify with spec-gatekeeper when in the team), commit, and push the fix:\n\n' + trimmed,
-  };
+  const head = 'CI check(s) failed (' + names + ', heal round ' + round + ' of ' + maxRounds + '). ';
+  const ask = track === 'patch'
+    ? 'This is your go for one fix round of this /speckit-patch run, on the branch already checked out: take step 2\'s notes again (the start is the commit checked out now) and create no branch; launch patcher once, in the foreground, as step 3 does, with the failure below as the change, a test that fails for this reason first and then the fix; then make step 4\'s checks against the new notes, commit, and push to the same branch. The pull request exists: open none. On ESCALATE or FAILED, push nothing and say why:\n\n'
+    : 'Route the failure below to implementer or test-writer (and re-verify with spec-gatekeeper when in the team), commit, and push the fix:\n\n';
+  return { status: 'heal', failed: names, prompt: head + ask + trimmed };
 }
 
 const USAGE = 'usage: node tools/factory.mjs --out <dir> (--issues n,n | --label l) [--project p] [--model m] [--max-cost usd] [--max-ci-heal n] [--login]';
@@ -117,20 +120,48 @@ export const claudeArgs = (prompt, { model, maxCost, resume = null }) => ['-p', 
   '--output-format', 'json', '--max-budget-usd', String(maxCost), ...(resume ? ['--resume', resume] : [])];
 
 // The checks of the pull request of the branch checked out, once they have finished, with the failed log of each
-// run that has a failed job; null when the branch has no pull request or the pull request no checks.
-export function prChecks(gh) {
-  gh(['pr', 'checks', '--watch', '--interval', '30']);
-  const r = gh(['pr', 'checks', '--json', 'name,state,bucket,link']);
-  let checks = null;
-  try { checks = JSON.parse(r.stdout); } catch { /* no pull request, or no checks: gh says so on stderr */ }
-  if (!Array.isArray(checks) || !checks.length) return null;
+// run that has a failed job and the pull request's head; null when the branch has no pull request or the pull request
+// no checks, and { error } when gh failed for another reason (a rate limit, a lost login). Right after a push GitHub
+// has not registered the new run yet and gh says "no checks reported", or the pull request still shows the head
+// before the push (`expect`, the commit pushed): either is asked about `tries` times in all, `gap` ms apart (#564).
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export function prChecks(gh, { wait = sleepSync, tries = 6, gap = 15_000, expect = null } = {}) {
+  let checks;
+  let head;
+  for (let n = 1; ; n++) {
+    gh(['pr', 'checks', '--watch', '--interval', '30']);
+    // The head first: one that moves between the two reads then makes the checks look behind, never ahead.
+    try { head = JSON.parse(gh(['pr', 'view', '--json', 'headRefOid']).stdout).headRefOid ?? null; } catch { head = null; }
+    const r = gh(['pr', 'checks', '--json', 'name,state,bucket,link']);
+    try { checks = JSON.parse(r.stdout); } catch { checks = null; /* no pull request, or no checks: gh says so on stderr */ }
+    const found = Array.isArray(checks) && checks.length > 0;
+    const behind = Boolean(expect && head && head !== expect);
+    if (found && !behind) break;
+    const said = String(r.stderr ?? '') + String(r.stdout ?? '');
+    if (!found && !/no checks reported|no pull requests? found/i.test(said)) return { error: 'gh pr checks: ' + (said.trim().split('\n').pop() || 'exit ' + r.status) };
+    if (n >= tries || !(behind || /no checks reported/i.test(said))) {
+      if (found) break;
+      return null;
+    }
+    wait(gap);
+  }
   const runs = [...new Set(checks.filter((c) => saysOf(c, FAILED)).map((c) => /\/actions\/runs\/(\d+)/.exec(String(c.link ?? ''))?.[1]).filter(Boolean))];
   const logs = runs.map((id) => String(gh(['run', 'view', id, '--log-failed']).stdout ?? '').trim()).filter(Boolean).join('\n');
-  return { checks, logs };
+  return { checks, logs, head };
+}
+
+// The commit the session pushed, from the remote-tracking ref its push moved, so a pull request still showing the
+// head before the push is waited for; null unless the branch's upstream is the same branch on a remote (one cut from
+// origin/main tracks that, and would never move).
+export function pushedHead(git) {
+  const branch = git('branch', '--show-current').stdout?.trim();
+  const up = git('rev-parse', '--abbrev-ref', '@{u}').stdout?.trim();
+  if (!branch || !up || !up.endsWith('/' + branch)) return null;
+  return git('rev-parse', '--verify', '-q', '@{u}').stdout?.trim() || null;
 }
 
 // `invoke(prompt, session, budget)` runs one turn with `budget` USD as its ceiling and returns a spawnSync result;
-// `checkCi(issue, round)` returns { checks, logs } or null; `prepare(issue)` returns why the issue cannot start, or
+// `checkCi(issue, round)` returns { checks, logs, head }, { error } or null; `prepare(issue)` returns why the issue cannot start, or
 // null. A turn's cost is the session's so far (a resumed session counts the turns before it), so the largest seen is
 // the issue's, and a heal round's budget is the ceiling less that. Under a cent left is no round.
 export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = null, project = null, maxCiHeal = 2, maxCost = Infinity, log = () => {} }) {
@@ -153,13 +184,19 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
     let ciStatus = 'skipped';
     let ciHealRounds = 0;
     let healError = null;
+    let lastHead = null;
+    let ciError = null;
     const left = () => Math.round((maxCost - cost) * 1e4) / 1e4;
     if (checkCi && r0.status === 0 && !error) {
       for (let round = 1; ; round++) {
         const ci = checkCi(issue, round);
+        if (ci?.error) { ciStatus = 'unread'; ciError = ci.error; break; }
         if (!ci?.checks?.length) { ciStatus = 'no-checks'; break; }
-        const heal = ciHealPrompt(ci.checks, ci.logs ?? '', { round, maxRounds: maxCiHeal });
+        const heal = ciHealPrompt(ci.checks, ci.logs ?? '', { round, maxRounds: maxCiHeal, track: tri.track });
         if (heal.status === 'green' || heal.status === 'pending') { ciStatus = heal.status; break; }
+        // Still failing on the same head after a heal round: it pushed nothing, and the next would get the same failure.
+        if (round > 1 && ci.head && ci.head === lastHead) { ciStatus = 'red'; healError = 'pushed nothing'; break; }
+        lastHead = ci.head ?? null;
         if (heal.status === 'exhausted' || left() < 0.01) { ciStatus = 'red'; break; }
         ciHealRounds++;
         const rh = invoke(heal.prompt, session, left());
@@ -172,8 +209,8 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
         if (healError) { ciStatus = 'red'; break; }
       }
     }
-    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, overCost: cost > maxCost, error, ciStatus, ciHealRounds, ...(healError ? { healError } : {}), status: r0.status });
-    log('#' + issue.number + ' (' + tri.track + '): exit ' + r0.status + ', $' + cost.toFixed(2) + (cost > maxCost ? ' (over the ceiling of $' + maxCost + ')' : '') + ', checks ' + ciStatus + (error ? ', ' + error : '') + (healError ? ', heal round ' + ciHealRounds + ': ' + healError : ''));
+    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, overCost: cost > maxCost, error, ciStatus, ciHealRounds, ...(healError ? { healError } : {}), ...(ciError ? { ciError } : {}), status: r0.status });
+    log('#' + issue.number + ' (' + tri.track + '): exit ' + r0.status + ', $' + cost.toFixed(2) + (cost > maxCost ? ' (over the ceiling of $' + maxCost + ')' : '') + ', checks ' + ciStatus + (ciError ? ' (' + ciError + ')' : '') + (error ? ', ' + error : '') + (healError ? ', heal round ' + ciHealRounds + ': ' + healError : ''));
   }
   const summary = { when: new Date().toISOString(), count: results.length, ...(stopped ? { stopped } : {}), results };
   fs.writeFileSync(path.join(out, 'factory.json'), JSON.stringify(summary, null, 2));
@@ -208,10 +245,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         return git('status', '--porcelain').stdout === tree ? null : 'the working tree is not as it was when the batch started (git status --short), so the issue would be built on what is left there';
       },
       invoke: (prompt, resume, budget) => run('claude', claudeArgs(prompt, { model: o.model, maxCost: budget, resume }), { env, timeout: 60 * 60_000 }),
-      checkCi: () => prChecks(gh),
+      checkCi: () => prChecks(gh, { expect: pushedHead(git) }),
     });
     console.log('factory: ' + summary.count + ' of ' + issues.length + ' issues run' + (summary.stopped ? ', stopped at ' + summary.stopped : '') + '; ' + path.join(o.out, 'factory.json'));
-    if (summary.stopped || summary.results.some((r) => r.error || r.status !== 0 || r.overCost || r.ciStatus === 'red')) process.exit(1);
+    if (summary.stopped || summary.results.some((r) => r.error || r.status !== 0 || r.overCost || r.ciStatus === 'red' || r.ciStatus === 'unread')) process.exit(1);
   } catch (e) {
     console.error('factory: ' + e.message);
     process.exit(2);
