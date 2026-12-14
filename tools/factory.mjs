@@ -14,8 +14,8 @@
 // its ceiling, so an issue can pass it by one response a call. Run it from a clean checkout on the branch the work should start from: before each issue the batch
 // switches back to that branch, and it stops when the working tree is not as it was at the start.
 // <dir>/factory.json has one entry per issue: track, session, cost, the turn's error if it had one, and what the
-// checks said (green, red, pending, no-checks, unread with ciError when gh failed otherwise, or skipped when the turn
-// failed), with healError for a heal round that failed or pushed nothing.
+// checks said (green, red, pending, no-pr, no-checks, unread with ciError when gh failed otherwise, or skipped when the
+// turn failed), with healError for a heal round that failed or pushed nothing.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -120,8 +120,8 @@ export const claudeArgs = (prompt, { model, maxCost, resume = null }) => ['-p', 
   '--output-format', 'json', '--max-budget-usd', String(maxCost), ...(resume ? ['--resume', resume] : [])];
 
 // The checks of the pull request of the branch checked out, once they have finished, with the failed log of each
-// run that has a failed job and the pull request's head; null when the branch has no pull request or the pull request
-// no checks, and { error } when gh failed for another reason (a rate limit, a lost login). Right after a push GitHub
+// run that has a failed job and the pull request's head; { noPr: true } when the branch has no pull request, null when
+// the pull request has no checks, and { error } when gh failed for another reason (a rate limit, a lost login). Right after a push GitHub
 // has not registered the new run yet and gh says "no checks reported", or the pull request still shows the head
 // before the push (`expect`, the commit pushed): either is asked about `tries` times in all, `gap` ms apart (#564).
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -141,7 +141,7 @@ export function prChecks(gh, { wait = sleepSync, tries = 6, gap = 15_000, expect
     if (!found && !/no checks reported|no pull requests? found/i.test(said)) return { error: 'gh pr checks: ' + (said.trim().split('\n').pop() || 'exit ' + r.status) };
     if (n >= tries || !(behind || /no checks reported/i.test(said))) {
       if (found) break;
-      return null;
+      return /no pull requests? found/i.test(said) ? { noPr: true } : null;
     }
     wait(gap);
   }
@@ -161,9 +161,14 @@ export function pushedHead(git) {
 }
 
 // `invoke(prompt, session, budget)` runs one turn with `budget` USD as its ceiling and returns a spawnSync result;
-// `checkCi(issue, round)` returns { checks, logs, head }, { error } or null; `prepare(issue)` returns why the issue cannot start, or
+// `checkCi(issue, round)` returns { checks, logs, head }, { error }, { noPr: true } or null; `prepare(issue)` returns why the issue cannot start, or
 // null. A turn's cost is the session's so far (a resumed session counts the turns before it), so the largest seen is
 // the issue's, and a heal round's budget is the ceiling less that. Under a cent left is no round.
+// A batch fails when it stopped early or an issue was not delivered: an error, a failed turn, over its ceiling, red,
+// unread, or no pull request at all (a session that stopped for the user, or one that changed nothing, #594).
+export const batchFailed = (summary) => Boolean(summary.stopped) || summary.results.some((r) => r.error || r.status !== 0 || r.overCost
+  || ['red', 'unread', 'no-pr'].includes(r.ciStatus));
+
 export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = null, project = null, maxCiHeal = 2, maxCost = Infinity, log = () => {} }) {
   fs.mkdirSync(out, { recursive: true });
   const results = [];
@@ -191,6 +196,7 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
       for (let round = 1; ; round++) {
         const ci = checkCi(issue, round);
         if (ci?.error) { ciStatus = 'unread'; ciError = ci.error; break; }
+        if (ci?.noPr) { ciStatus = 'no-pr'; break; }
         if (!ci?.checks?.length) { ciStatus = 'no-checks'; break; }
         const heal = ciHealPrompt(ci.checks, ci.logs ?? '', { round, maxRounds: maxCiHeal, track: tri.track });
         if (heal.status === 'green' || heal.status === 'pending') { ciStatus = heal.status; break; }
@@ -248,7 +254,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       checkCi: () => prChecks(gh, { expect: pushedHead(git) }),
     });
     console.log('factory: ' + summary.count + ' of ' + issues.length + ' issues run' + (summary.stopped ? ', stopped at ' + summary.stopped : '') + '; ' + path.join(o.out, 'factory.json'));
-    if (summary.stopped || summary.results.some((r) => r.error || r.status !== 0 || r.overCost || r.ciStatus === 'red' || r.ciStatus === 'unread')) process.exit(1);
+    if (batchFailed(summary)) process.exit(1);
   } catch (e) {
     console.error('factory: ' + e.message);
     process.exit(2);

@@ -95,17 +95,19 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 ## The team and the fast track
 
 <details>
-<summary><b>2026-12-14</b>: Claude Code 2.1.346, Windows 11, two factory runs on Haiku on the owner's subscription, a heal round shown (#564)</summary>
+<summary><b>2026-12-14</b>: Claude Code 2.1.346, Windows 11, three factory runs on Haiku on the owner's subscription, a heal round shown (#564), a team track tried (#594)</summary>
 
 Setup: the scratch repository of 2026-12-13, its CI given a third check, `contract`, that runs a consumer's rule held
 in a repository secret, so no session can read it in advance: `mean([])` and `median([])` must return `null`.
-`tools/factory.mjs --login --max-cost 2 --model haiku`, the personal team installed from main (94b62b0). $0.17 in all.
+`tools/factory.mjs --login --max-cost 2 --model haiku`, the personal team installed from main (94b62b0 for the first two
+runs, f590d23 for the third). $0.57 in all.
 
 | Check | Result |
 |---|---|
 | A heal round on the factory of main (#564 point 4), issue "Add mean(numbers)" ($0.09) | A defect. The session chose `NaN` for `mean([])`, pushed, opened the pull request, watched CI, read `contract`'s log and reported red, as `/speckit-patch` step 4 says. Both heal rounds pushed nothing: the prompt said to route the failure to implementer or test-writer, the gate refused test-writer (a patch session has no feature), and the second round was sent the same failure and declined to try again. `ciStatus: red`, `ciHealRounds: 2`. |
 | The same on the fixed factory, issue "Add median(numbers)" ($0.08) | Seen. The heal prompt now gives a patch session its own fix round: it launched `patcher` once on the same branch, the new test failed first (`NaN !== null`), and the fix, with the changelog line the first push lacked, turned all 3 checks green. `ciStatus: green`, `ciHealRounds: 1`. |
-| Checks just after a push | Seen in that session's own watch: `gh pr checks --watch` right after its push said "no checks reported" and exited 1; the factory would have read that as `no-checks`. It now asks up to 6 times in all, 15 seconds apart. |
+| Checks just after a push | Seen in the median session's own watch: `gh pr checks --watch` right after its push said "no checks reported" and exited 1; the factory would have read that as `no-checks`. It now asks up to 6 times in all, 15 seconds apart. |
+| A `--team lite` session under the factory (#594), issue "Add a new capability: mode(numbers)" ($0.40) | No pull request. product-owner, test-writer, implementer and spec-gatekeeper ran, and `npm test` was green, but the main session committed the first tests together with the code, so spec-gatekeeper's test-first check returned REJECTED. That stop waits for the user even under `--yes`, so the session asked whether to rebuild the history and ended with nothing pushed. The factory recorded `no-checks` and exited 0; it now records `no-pr` and exits 1. |
 
 Not seen: a heal round on a team track, and a round stopped by its share of `--max-cost` on the real API (shown against
 the fake API with the real Claude Code, `test/e2e.test.mjs`).

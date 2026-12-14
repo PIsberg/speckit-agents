@@ -869,7 +869,7 @@ test('#488 factory: the command line bounds an issue\'s cost, finds every issue 
   assert.equal(red.checks.length, 3);
   assert.equal(red.logs, 'log of run 11', 'two failed jobs of one run: its failed log is read once');
   assert.ok(calls[0].startsWith('pr checks --watch'), 'the checks are waited for before they are read');
-  assert.equal(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' })), null);
+  assert.deepEqual(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' })), { noPr: true });
 
   // 6. The batch: over the ceiling no heal round starts; no checks is not green; a turn that failed is no result to check.
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
@@ -1036,7 +1036,7 @@ test('#564 factory: checks not registered yet right after a push are waited for,
   assert.equal(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no checks reported' }), { wait: (ms) => none.push(ms) }), null);
   assert.deepEqual(none, [15_000, 15_000, 15_000, 15_000, 15_000], 'a branch with no checks is asked about 6 times, 75 s in all');
   const nopr = [];
-  assert.equal(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' }), { wait: (ms) => nopr.push(ms) }), null);
+  assert.deepEqual(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' }), { wait: (ms) => nopr.push(ms) }), { noPr: true });
   assert.equal(nopr.length, 0, 'no pull request is not waited for');
 
   // A pull request that still shows the head before the push is asked about again until it shows the pushed one.
@@ -1073,6 +1073,29 @@ test('#564 factory: checks not registered yet right after a push are waited for,
   assert.equal(f.pushedHead(gitOf('patch/x', 'origin/patch/x', 'abc')), 'abc');
   assert.equal(f.pushedHead(gitOf('fix/y', 'origin/main', 'abc')), null, 'a branch cut from origin/main tracks it, and that never moves');
   assert.equal(f.pushedHead(gitOf('patch/x', '', '')), null, 'no upstream');
+});
+
+// #594, the paid run of 2026-12-14: a --team lite session stopped on a REJECTED only the user can answer, pushed
+// nothing, and the factory recorded the issue as no-checks and exited 0, as if it had been delivered.
+test('#594 factory: a session that left no pull request is no-pr, and the batch exits 1', async () => {
+  const f = await import('../tools/factory.mjs');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
+  const turn = { status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: 0.4, num_turns: 9, result: 'Stopping here on one decision that is yours.' }), stderr: '' };
+  const r = f.runBatch({ out, issues: [{ number: 9, title: 'Add a new capability: mode(numbers)', body: '' }], invoke: () => turn,
+    checkCi: () => f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "001-mode-function"' }), { wait: () => assert.fail('not waited for') }) });
+  assert.equal(r.results[0].ciStatus, 'no-pr');
+  assert.equal(f.batchFailed(r), true, 'an issue with no pull request is not delivered');
+  // A pull request with no checks is still no-checks, and passes.
+  const quiet = f.runBatch({ out, issues: [{ number: 9, title: 'Fix typo', body: '' }], invoke: () => turn, checkCi: () => null });
+  assert.equal(quiet.results[0].ciStatus, 'no-checks');
+  assert.equal(f.batchFailed(quiet), false);
+  // The rest of the exit rule, one arm at a time.
+  const entry = (o) => ({ results: [{ error: null, status: 0, overCost: false, ciStatus: 'green', ...o }] });
+  for (const [o, failedWant] of [[{}, false], [{ ciStatus: 'pending' }, false], [{ ciStatus: 'red' }, true], [{ ciStatus: 'unread' }, true],
+    [{ error: 'API Error' }, true], [{ status: 1 }, true], [{ status: null }, true], [{ overCost: true }, true]]) {
+    assert.equal(f.batchFailed(entry(o)), failedWant, JSON.stringify(o));
+  }
+  assert.equal(f.batchFailed({ stopped: 'issue #2: the working tree changed', results: [] }), true);
 });
 
 test('#480 full run: --team takes a preset or a role list, types it, and runs only a whole pipeline in agents mode', () => {
