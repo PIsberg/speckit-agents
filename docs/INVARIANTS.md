@@ -66,6 +66,9 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
   one message's calls in order, its side-by-side slices on calls in one message running together and on
   a worktree starting from the last commit; `test/e2e.test.mjs` pins all three. patcher's skip of a read after a
   read (#444) relies on Claude Code running a Bash call that writes alone in its message, pinned there too (#449).
+- `ciHealPrompt` in `tools/factory.mjs` sends a `/speckit-patch` session's fix round through that skill's steps 2, 3
+  and 4 by number, and names `patcher`; renumbering or renaming them in `skills/speckit-patch/SKILL.md` needs the same
+  change there. Held by `test/full-run.test.mjs` (#564).
 - The host edge (011): the hook decides on Claude Code's payloads; `fromHost` and `toHost` in `hooks/speckit-hosts.mjs`
   translate another host's. A guardrail never branches on the host. `GUARDRAILS` there has one entry per row of
   README.md's guardrail table, in its order: a row added, moved or reworded in its first cell needs the same change

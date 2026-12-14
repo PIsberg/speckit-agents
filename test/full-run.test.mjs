@@ -869,7 +869,7 @@ test('#488 factory: the command line bounds an issue\'s cost, finds every issue 
   assert.equal(red.checks.length, 3);
   assert.equal(red.logs, 'log of run 11', 'two failed jobs of one run: its failed log is read once');
   assert.ok(calls[0].startsWith('pr checks --watch'), 'the checks are waited for before they are read');
-  assert.equal(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' })), null);
+  assert.deepEqual(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' })), { noPr: true });
 
   // 6. The batch: over the ceiling no heal round starts; no checks is not green; a turn that failed is no result to check.
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
@@ -939,6 +939,163 @@ test('#564 factory: a call stopped at its cost ceiling says so, and a heal round
   f.runBatch({ out, issues: [issue], maxCiHeal: 1, checkCi: failing, invoke: (p, s, budget) => { free.push(budget); return turn(0.3); } });
   assert.deepEqual(free, [Infinity, Infinity]);
   assert.deepEqual(f.claudeArgs('x', { model: 'haiku', maxCost: 0.6, resume: 's' }).slice(-4), ['--max-budget-usd', '0.6', '--resume', 's']);
+});
+
+// #564, the paid run of 2026-12-14: a /speckit-patch session's CI went red on a check it could not read in advance,
+// and both heal rounds pushed nothing. The heal prompt sent it to implementer and test-writer, which a patch session
+// has no feature for (the gate refused test-writer), and the second round was sent the same failure again.
+test('#564 factory: a patch-track heal round is the session\'s own fix round, and a round that pushes nothing ends the issue', async () => {
+  const f = await import('../tools/factory.mjs');
+  const failed = [{ name: 'contract', state: 'FAILURE', bucket: 'fail' }];
+  const log = 'contract: mean([]) must return null; got NaN';
+  const patch = f.ciHealPrompt(failed, log, { round: 1, maxRounds: 2, track: 'patch' });
+  assert.equal(patch.status, 'heal');
+  assert.doesNotMatch(patch.prompt, /implementer|test-writer|spec-gatekeeper/, 'a patch session has no feature for those roles');
+  assert.match(patch.prompt, /\/speckit-patch/);
+  assert.match(patch.prompt, /fails? .*first/i, 'a test that fails for this reason comes first');
+  assert.ok(patch.prompt.endsWith(log));
+  for (const track of ['build', 'lite', 'full', undefined]) {
+    assert.match(f.ciHealPrompt(failed, log, { track }).prompt, /implementer or test-writer/, 'the team tracks route the failure to their roles');
+  }
+
+  // The batch hands each issue's track to its heal prompt.
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
+  const turn = (cost) => ({ status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: cost, num_turns: 3, result: 'DONE' }), stderr: '' });
+  const heads = (...shas) => { let i = 0; return () => ({ checks: failed, logs: log, head: shas[Math.min(i++, shas.length - 1)] }); };
+  const prompts = [];
+  f.runBatch({ out, issues: [{ number: 5, title: 'Add mean(numbers)', body: '' }], maxCiHeal: 1, checkCi: heads('a', 'b'),
+    invoke: (p) => { prompts.push(p); return turn(0.1); } });
+  assert.doesNotMatch(prompts[1], /test-writer/);
+  assert.match(prompts[1], /launch patcher once/);
+  assert.match(prompts[1], /create no branch/);
+  assert.match(prompts[1], /open none/, 'the pull request is there already');
+  prompts.length = 0;
+  f.runBatch({ out, issues: [{ number: 6, title: 'Add --format flag to output', body: '' }], maxCiHeal: 1, checkCi: heads('a', 'b'),
+    invoke: (p) => { prompts.push(p); return turn(0.1); } });
+  assert.match(prompts[1], /implementer or test-writer/);
+
+  // A heal round after which the pull request's head is where it was pushed nothing: no second round is sent the same failure.
+  let calls = 0;
+  const still = f.runBatch({ out, issues: [{ number: 5, title: 'Add mean(numbers)', body: '' }], maxCiHeal: 2, checkCi: heads('a', 'a', 'a'),
+    invoke: () => { calls++; return turn(0.1 * calls); } });
+  assert.equal(calls, 2, 'the first call and one heal round');
+  assert.deepEqual([still.results[0].ciStatus, still.results[0].ciHealRounds], ['red', 1]);
+  assert.match(still.results[0].healError, /pushed nothing/);
+  // A round that pushed nothing but reran a flaky check to green is green: the head is judged only while checks fail.
+  let reran = 0;
+  const flaky = f.runBatch({ out, issues: [{ number: 5, title: 'Add mean(numbers)', body: '' }], maxCiHeal: 2, invoke: () => turn(0.1),
+    checkCi: () => (++reran === 1 ? { checks: failed, logs: log, head: 'a' } : { checks: [{ name: 'contract', bucket: 'pass' }], logs: '', head: 'a' }) });
+  assert.deepEqual([flaky.results[0].ciStatus, flaky.results[0].healError], ['green', undefined]);
+  // A round that pushed goes on to the next.
+  calls = 0;
+  const moved = f.runBatch({ out, issues: [{ number: 5, title: 'Add mean(numbers)', body: '' }], maxCiHeal: 2, checkCi: heads('a', 'b', 'c'),
+    invoke: () => { calls++; return turn(0.1 * calls); } });
+  assert.equal(calls, 3);
+  assert.deepEqual([moved.results[0].ciStatus, moved.results[0].ciHealRounds, moved.results[0].healError], ['red', 2, undefined]);
+
+  // prChecks reads the head the checks belong to.
+  const gh = (args) => {
+    const a = args.join(' ');
+    if (a.startsWith('pr checks --watch')) return { status: 1, stdout: '', stderr: '' };
+    if (a.startsWith('pr checks --json')) return { status: 1, stdout: JSON.stringify([{ name: 'contract', state: 'FAILURE', bucket: 'fail', link: 'https://github.com/o/r/actions/runs/9/job/1' }]), stderr: '' };
+    if (a.startsWith('pr view --json headRefOid')) return { status: 0, stdout: JSON.stringify({ headRefOid: 'd88c762' }), stderr: '' };
+    if (args[0] === 'run') return { status: 0, stdout: log, stderr: '' };
+    return { status: 1, stdout: '', stderr: 'unexpected ' + a };
+  };
+  assert.equal(f.prChecks(gh).head, 'd88c762');
+  assert.equal(f.prChecks((args) => (args[0] === 'pr' && args[1] === 'view' ? { status: 1, stdout: '', stderr: 'HTTP 502' } : gh(args))).head, null, 'a head gh cannot read is unknown');
+
+  // The prompt names the patch skill's steps by number; those steps are where it says.
+  const skill = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'speckit-patch', 'SKILL.md'), 'utf8');
+  for (const step of ['## 2. Before launching', '## 3. Launch', '## 4. Commit']) assert.ok(skill.includes('\n' + step + '\n'), 'SKILL.md has ' + step);
+  assert.match(skill, /Launch `patcher` once, in the foreground/);
+  for (const n of [2, 3, 4]) assert.match(patch.prompt, new RegExp('step ' + n + '\\b'));
+});
+
+// #564, 2026-12-14: right after a push GitHub has not registered the new run yet, and gh pr checks says
+// "no checks reported" (seen in the heal round's own watch); read as no checks, the issue was recorded as no-checks.
+test('#564 factory: checks not registered yet right after a push are waited for, a branch with none is no-checks', async () => {
+  const f = await import('../tools/factory.mjs');
+  let asked = 0;
+  const waits = [];
+  const late = (args) => {
+    const a = args.join(' ');
+    if (a.startsWith('pr checks')) {
+      if (a.startsWith('pr checks --json')) asked++;
+      return asked < 3 && !a.startsWith('pr checks --watch') ? { status: 1, stdout: '', stderr: "no checks reported on the 'patch/x' branch" }
+        : asked < 3 ? { status: 1, stdout: '', stderr: "no checks reported on the 'patch/x' branch" }
+          : { status: 0, stdout: JSON.stringify([{ name: 'test', state: 'SUCCESS', bucket: 'pass' }]), stderr: '' };
+    }
+    if (a.startsWith('pr view')) return { status: 0, stdout: JSON.stringify({ headRefOid: 'abc' }), stderr: '' };
+    return { status: 1, stdout: '', stderr: 'unexpected ' + a };
+  };
+  const seen = f.prChecks(late, { wait: (ms) => waits.push(ms) });
+  assert.deepEqual(seen?.checks.map((c) => c.bucket), ['pass'], 'read once the run is registered');
+  assert.equal(waits.length, 2);
+  const none = [];
+  assert.equal(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no checks reported' }), { wait: (ms) => none.push(ms) }), null);
+  assert.deepEqual(none, [15_000, 15_000, 15_000, 15_000, 15_000], 'a branch with no checks is asked about 6 times, 75 s in all');
+  const nopr = [];
+  assert.deepEqual(f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "x"' }), { wait: (ms) => nopr.push(ms) }), { noPr: true });
+  assert.equal(nopr.length, 0, 'no pull request is not waited for');
+
+  // A pull request that still shows the head before the push is asked about again until it shows the pushed one.
+  let views = 0;
+  const lagging = (args) => {
+    const a = args.join(' ');
+    if (a.startsWith('pr view')) return { status: 0, stdout: JSON.stringify({ headRefOid: ++views < 3 ? 'old' : 'new' }), stderr: '' };
+    if (a.startsWith('pr checks --json')) return { status: 1, stdout: JSON.stringify([{ name: 'test', bucket: views < 2 ? 'fail' : 'pass' }]), stderr: '' };
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const lagWaits = [];
+  const synced = f.prChecks(lagging, { expect: 'new', wait: (ms) => lagWaits.push(ms) });
+  assert.deepEqual([synced.head, lagWaits.length, synced.checks[0].bucket], ['new', 2, 'pass']);
+
+  // Any other gh failure is no reading, not no checks: the issue is recorded as unread and the batch exits 1.
+  const limited = f.prChecks(() => ({ status: 1, stdout: '', stderr: 'HTTP 403: API rate limit exceeded' }), { wait: () => assert.fail('not waited for') });
+  assert.match(limited.error, /rate limit/);
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
+  const unread = f.runBatch({ out, issues: [{ number: 1, title: 'Fix typo', body: '' }], checkCi: () => limited,
+    invoke: () => ({ status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: 0.1, num_turns: 1, result: 'DONE' }), stderr: '' }) });
+  assert.deepEqual([unread.results[0].ciStatus, unread.results[0].ciError], ['unread', limited.error]);
+  // ... also while the pull request still shows an older head.
+  const behindAndFailing = f.prChecks((args) => (args[1] === 'view' ? { status: 0, stdout: JSON.stringify({ headRefOid: 'old' }), stderr: '' } : { status: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway' }),
+    { expect: 'new', wait: () => assert.fail('not waited for') });
+  assert.match(behindAndFailing.error, /502/);
+
+  // Each ask reads the head before the checks, so a head that moves between them makes the checks look behind, not current.
+  const order = [];
+  f.prChecks((args) => { order.push(args.slice(0, 2).join(' ')); return args[1] === 'view' ? { status: 0, stdout: '{"headRefOid":"h"}', stderr: '' } : { status: 0, stdout: '[{"name":"t","bucket":"pass"}]', stderr: '' }; });
+  assert.ok(order.indexOf('pr view') < order.lastIndexOf('pr checks'), order.join(', '));
+
+  // The pushed head is the upstream's only when the upstream is the same branch on a remote.
+  const gitOf = (branch, up, sha) => (...args) => ({ stdout: args[0] === 'branch' ? branch + '\n' : args.includes('--abbrev-ref') ? up + '\n' : sha + '\n' });
+  assert.equal(f.pushedHead(gitOf('patch/x', 'origin/patch/x', 'abc')), 'abc');
+  assert.equal(f.pushedHead(gitOf('fix/y', 'origin/main', 'abc')), null, 'a branch cut from origin/main tracks it, and that never moves');
+  assert.equal(f.pushedHead(gitOf('patch/x', '', '')), null, 'no upstream');
+});
+
+// #594, the paid run of 2026-12-14: a --team lite session stopped on a REJECTED only the user can answer, pushed
+// nothing, and the factory recorded the issue as no-checks and exited 0, as if it had been delivered.
+test('#594 factory: a session that left no pull request is no-pr, and the batch exits 1', async () => {
+  const f = await import('../tools/factory.mjs');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-'));
+  const turn = { status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: 0.4, num_turns: 9, result: 'Stopping here on one decision that is yours.' }), stderr: '' };
+  const r = f.runBatch({ out, issues: [{ number: 9, title: 'Add a new capability: mode(numbers)', body: '' }], invoke: () => turn,
+    checkCi: () => f.prChecks(() => ({ status: 1, stdout: '', stderr: 'no pull requests found for branch "001-mode-function"' }), { wait: () => assert.fail('not waited for') }) });
+  assert.equal(r.results[0].ciStatus, 'no-pr');
+  assert.equal(f.batchFailed(r), true, 'an issue with no pull request is not delivered');
+  // A pull request with no checks is still no-checks, and passes.
+  const quiet = f.runBatch({ out, issues: [{ number: 9, title: 'Fix typo', body: '' }], invoke: () => turn, checkCi: () => null });
+  assert.equal(quiet.results[0].ciStatus, 'no-checks');
+  assert.equal(f.batchFailed(quiet), false);
+  // The rest of the exit rule, one arm at a time.
+  const entry = (o) => ({ results: [{ error: null, status: 0, overCost: false, ciStatus: 'green', ...o }] });
+  for (const [o, failedWant] of [[{}, false], [{ ciStatus: 'pending' }, false], [{ ciStatus: 'red' }, true], [{ ciStatus: 'unread' }, true],
+    [{ error: 'API Error' }, true], [{ status: 1 }, true], [{ status: null }, true], [{ overCost: true }, true]]) {
+    assert.equal(f.batchFailed(entry(o)), failedWant, JSON.stringify(o));
+  }
+  assert.equal(f.batchFailed({ stopped: 'issue #2: the working tree changed', results: [] }), true);
 });
 
 test('#480 full run: --team takes a preset or a role list, types it, and runs only a whole pipeline in agents mode', () => {

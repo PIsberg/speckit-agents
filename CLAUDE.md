@@ -39,7 +39,8 @@ the whole file; for the README, `grep -n '^#' README.md` first, then that line r
 ## Never
 - Edit `docs/CHANGELOG.md` by hand: regenerate it as a pull request's last commit (a chain's last one).
 - Start `tools/factory.mjs`, `tools/full-run.mjs` or `tools/eval.mjs` without the owner's word: they call real
-  models, and the factory has never run on a real issue (#564).
+  models, and the factory has delivered real issues on
+  the patch track only (#564, #594).
 - Write a tool's version into a workflow, a hook config or a doc: each is pinned in one place, held by
   `test/versions.test.mjs`.
 - Build feature 001 or 002 on `mods/speckit-board/`, or change 001's spec for it: a prototype, retired once 001's
