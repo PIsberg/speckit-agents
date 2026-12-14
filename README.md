@@ -2994,7 +2994,7 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | [`tools/drift.mjs`](tools/drift.mjs) | finished features' test tasks against the tests as they are now, with no model ([Checking old features for drift](#checking-old-features-for-drift)) |
 | [`tools/full-run.mjs`](tools/full-run.mjs) | a whole `/speckit-team` run with real models on [`test/fixtures/full-run/`](test/fixtures/full-run/), checked on its records, for the `full-run` workflow ([Full run with real models](#full-run-with-real-models)) |
 | [`tools/eval.mjs`](tools/eval.mjs) | `full-run.mjs` repeated per arm and case, each run scored against a known right answer, with counts out of N, tokens and cost ([Scored cases](#scored-cases-and-arms)) |
-| [`tools/factory.mjs`](tools/factory.mjs) | a batch of GitHub issues, each run as one headless session on the track its wording picks, with a cost ceiling per issue and a failed check sent back to the session; paid, delivered real issues on the patch track only ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
+| [`tools/factory.mjs`](tools/factory.mjs) | a batch of GitHub issues, each run as one headless session on the track its wording picks, with a cost ceiling per issue and a failed check sent back to the session; paid, delivered real issues on the patch track and `--team lite` ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
 | [`tools/test.mjs`](tools/test.mjs) | `npm test`: every `test/*.test.mjs` under `node --test`, run by the node that starts it ([Test suite](#test-suite)) |
 | [`tools/changelog.mjs`](tools/changelog.mjs) | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) from the git history, every non-merge commit by day; `--check` exits 1 when the file is behind ([Making a change](#making-a-change)) |
 | [`test/`](test/) | the `node:test` suites ([Test suite](#test-suite)) |
@@ -3118,7 +3118,8 @@ node tools/factory.mjs --out /tmp/factory --label P2 --login    # on your own Cl
   remote-tracking ref, when its upstream is the same branch): it asks up to 6 times in all, 15 seconds apart. With a failed or cancelled check, the failed log
   of each run (its last 4,000 characters) goes back to the same session, for `--max-ci-heal` rounds at
   most (2 unless given; 0 only reads the checks). A team-track session is told to route it to
-  implementer or test-writer; a `/speckit-patch` session, which has no feature for those roles, is
+  implementer or test-writer as a REJECTED reason is routed (a needed test first, in its own commit) and
+  to push only on spec-gatekeeper's APPROVED (every preset the factory picks has it); a `/speckit-patch` session, which has no feature for those roles, is
   given the go for one fix round of its own: `patcher` once more on the same branch, a failing test
   first, then step 4's checks and a push to the open pull request. A round after which the checks still
   fail and the pushed head has not moved pushed nothing, so the issue ends there as `red` with
@@ -3141,8 +3142,9 @@ second, not its first, while `total_cost_usd` counts the session (the same on 2.
 2026-12-08). On real issues with real models
 ([#564](https://github.com/PIsberg/speckit-agents/issues/564), [Live results](docs/live-results.md)): four
 `/speckit-patch` sessions each pushed a branch and opened a pull request (2026-12-13 and 2026-12-14), and a
-heal round fixed a check that failed on a rule the repository did not show (2026-12-14, on Haiku). One
-`--team lite` session ran (2026-12-14, on Haiku) and stopped on a REJECTED for the user, with no pull request.
+heal round fixed a check that failed on a rule the repository did not show (2026-12-14, on Haiku). Four
+`--team lite` sessions ran (2026-12-14, on Haiku): three opened a pull request, two of them went green (one
+after a heal round that pushed past spec-gatekeeper's REJECTED, which the prompt now forbids), and one stopped on a REJECTED for the user with no pull request.
 
 ### Measuring token usage
 

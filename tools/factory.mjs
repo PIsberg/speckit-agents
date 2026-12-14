@@ -58,7 +58,7 @@ export function ciHealPrompt(checks = [], failedLogs = '', { round = 1, maxRound
   const head = 'CI check(s) failed (' + names + ', heal round ' + round + ' of ' + maxRounds + '). ';
   const ask = track === 'patch'
     ? 'This is your go for one fix round of this /speckit-patch run, on the branch already checked out: take step 2\'s notes again (the start is the commit checked out now) and create no branch; launch patcher once, in the foreground, as step 3 does, with the failure below as the change, a test that fails for this reason first and then the fix; then make step 4\'s checks against the new notes, commit, and push to the same branch. The pull request exists: open none. On ESCALATE or FAILED, push nothing and say why:\n\n'
-    : 'Route the failure below to implementer or test-writer (and re-verify with spec-gatekeeper when in the team), commit, and push the fix:\n\n';
+    : 'Route the failure below to implementer or test-writer as a REJECTED reason is routed: when it needs a test, test-writer\'s failing test first, committed before implementer starts. Then re-run spec-gatekeeper and handle its REJECTED as the skill says; push only on its APPROVED. If it ends REJECTED, push nothing and say why:\n\n';
   return { status: 'heal', failed: names, prompt: head + ask + trimmed };
 }
 
