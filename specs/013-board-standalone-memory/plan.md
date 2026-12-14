@@ -214,6 +214,9 @@ Answer (2026-11-29): A, as recommended
   once, and a session makes one change at a time. Another session's entries and marks are kept unless
   both sessions change the memory between one's read and its write (about a millisecond), when the
   later write wins and the earlier change is lost. T004 holds the re-read.
+  Later (#546, 2026-12-13): on a Claude Code whose `$.fs.write` takes `ifVersion`, each write lands only at the
+  version the file had before its read, and a miss reads and applies the change again, 5 tries in all; the window
+  stays on engines that drop it (2.1.293).
   Spec: Edge Cases: "- Two sessions in the same repository at once: neither loses the other's entries or statuses." becomes "- Two sessions in the same repository at once: neither loses the other's entries or statuses, unless both change the memory within the same millisecond or so (plan D4), when the later change wins."
   Spec: FR-013: "- **FR-013**: Concurrent sessions in one repository MUST NOT lose each other's entries or status changes." becomes "- **FR-013**: Concurrent sessions in one repository MUST NOT lose each other's entries or status changes: each change re-reads the kept memory and writes it at once, so only two changes within the same millisecond or so can collide, the later one winning (plan D4)."
 - **B: one file per session, merged on read.** Nothing is lost between two writers, since each writes

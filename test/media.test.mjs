@@ -152,3 +152,25 @@ test('record.mjs (#566): a SPECKIT_DEMO_DIR holding another file is refused befo
   assert.match(r.stderr, /^record: .*holds notes\.txt, which no run of record\.mjs wrote/m);
   assert.deepEqual(fs.readdirSync(work), ['notes.txt']);
 });
+
+// #592 step 4: record.mjs drives vhs too, and a GIF recorded on Windows with vhs 2 would carry its stale cells
+// (#568). It refuses that pairing before it makes or removes any folder, as live-board.mjs does. node prints its
+// own version for --version (v22 and up), so node.exe copied as vhs.exe reads as a vhs 2 or later.
+test('record.mjs (#592): with vhs 2 on PATH on Windows a recording is refused before any folder is made', { skip: process.platform !== 'win32' && 'the refusal is for Windows only' }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-media-592-'));
+  try {
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    fs.copyFileSync(process.execPath, path.join(bin, 'vhs.exe'));
+    const work = path.join(tmp, 'demo');
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'docs', 'media', 'record.mjs'), 'board'], {
+      // Without the refusal the run builds a demo (specify init) before the fake vhs fails: bounded, not hung.
+      encoding: 'utf8', timeout: 120_000, env: { ...process.env, SPECKIT_DEMO_DIR: work, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^record: vhs v?\d+\.\d+\.\d+ on Windows leaves stale cells.*#568/m);
+    assert.equal(fs.existsSync(work), false, 'no demo folder made');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

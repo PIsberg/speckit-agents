@@ -16,6 +16,54 @@ export type MemoryNotice = { kind: 'unreadable' } | { kind: 'version'; version: 
 // `toast` is said beside the answer once the change is written (M-7 for a note; a prompt's answer is its toast).
 export type Change = { memory: SpeckitMemory; answer: string; toast?: string }
 
+// #546: how many times in all one change is tried while another session keeps writing the memory in between.
+export const MEMORY_TRIES = 5
+
+// A memory change that could not be kept: refused by the engine, or missed MEMORY_TRIES times in a row.
+export class NotKept extends Error {}
+
+// What `apply` made of the memory just read: text to write and the answer once it lands, an answer with
+// nothing to write, or an answer for a file that read as unreadable (maybe caught mid-write).
+export type Attempt<T> = { write: string; done: T } | { done: T } | { unreadable: T }
+
+type VersionedIo = {
+  // The file's version, 0 when it is absent; undefined when the engine gives none.
+  version: () => Promise<number | undefined>
+  // True when the write landed; false when the file no longer stood at `ifVersion` (a miss). Rejects with
+  // NotKept when refused. With `ifVersion` undefined it writes plainly.
+  write: (text: string, ifVersion: number | undefined) => Promise<boolean>
+}
+
+// #546's write. The version is read before the file, so a write landing between the two is a miss too. On a
+// miss the file is read and the change applied again, at most MEMORY_TRIES times in all, then NotKept. A file
+// that reads as unreadable while its version moved is read again within the same tries, since the types say a
+// reader can find a file part written. Answers the answer, and whether a write landed.
+export async function keepAtVersion<T>(io: VersionedIo, apply: () => Promise<Attempt<T>>): Promise<{ value: T; wrote: boolean }> {
+  for (let attempt = 1; ; attempt++) {
+    const version = await io.version()
+    const made = await apply()
+    if ('unreadable' in made) {
+      if (attempt < MEMORY_TRIES && version !== undefined && (await io.version()) !== version) continue
+      return { value: made.unreadable, wrote: false }
+    }
+    if (!('write' in made)) return { value: made.done, wrote: false }
+    if (await io.write(made.write, version)) return { value: made.done, wrote: true }
+    if (attempt >= MEMORY_TRIES) throw new NotKept(`another session held or changed it ${MEMORY_TRIES} times in a row`)
+  }
+}
+
+// The version a `$.fs.stat` gives, for keepAtVersion: 0 when it rejects for a missing file (its message ends
+// ` failed: ENOENT`), undefined when it gives none, rejects otherwise, or the path is a link (a conditional
+// write refuses a link, a plain one follows it).
+export async function statVersion(stat: () => Promise<{ version?: number; isLink?: boolean }>): Promise<number | undefined> {
+  try {
+    const found = await stat()
+    return found.isLink ? undefined : found.version
+  } catch (err) {
+    return /ENOENT$/.test(err instanceof Error ? err.message : String(err)) ? 0 : undefined
+  }
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 

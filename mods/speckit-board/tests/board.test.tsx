@@ -89,6 +89,13 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
   const hold: { read: Promise<void> | null, write: Promise<void> | null } = { read: null, write: null }
   const writer = { deny: null as string | null, attempts: 0 }
   const writes: { path: string, text: string }[] = []
+  // #546: each file's version, as `$.fs.stat` answers it (0: absent); every write moves it. A write with
+  // `ifVersion` lands only at that version, as the engine's conditional write does; `conditional` logs those.
+  const versions: Record<string, number> = {}
+  const versionOf = (path: string) => (files[path] === undefined ? 0 : versions[path] ?? 1)
+  const conditional: { path: string, ifVersion: number, isSet: boolean }[] = []
+  // Runs before a write's version check, as another session's write landing first would (#546).
+  const race = { beforeWrite: null as null | ((path: string) => void) }
   on('fs.read', async (_$, e) => {
     runs.reads++
     readLog.push(posix(e.path))
@@ -112,9 +119,31 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
     writer.attempts++
     if (hold.write) await hold.write
     if (writer.deny) return { deny: writer.deny }
-    writes.push({ path: posix(e.path), text: e.text })
-    files[posix(e.path)] = e.text
-    return { value: undefined }
+    const path = posix(e.path)
+    // Absent from the pinned 2.1.293's types, which CI type-checks this file against.
+    const ifVersion = (e as { ifVersion?: number }).ifVersion
+    race.beforeWrite?.(path)
+    const at = versionOf(path)
+    if (ifVersion !== undefined && ifVersion !== at) {
+      conditional.push({ path, ifVersion, isSet: false })
+      // A result the pinned 2.1.293's types do not have (void there), hence the casts.
+      return { value: { isSet: false, version: at } as never }
+    }
+    writes.push({ path, text: e.text })
+    files[path] = e.text
+    versions[path] = at + 1
+    if (ifVersion === undefined) return { value: undefined }
+    conditional.push({ path, ifVersion, isSet: true })
+    return { value: { isSet: true, version: at + 1 } as never }
+  })
+  // Cast: `fs.stat` is not a hook key this repo used before, and CI type-checks against the pinned 2.1.293's types.
+  ;(on as unknown as (event: string, hook: (_$: unknown, e: { path: string }) => unknown) => void)('fs.stat', (_$, e) => {
+    const path = posix(e.path)
+    const text = files[path]
+    // The engine's shape: a missing path rejects with ` failed: ENOENT` last.
+    if (text === undefined) return { deny: `fs.stat ${e.path} failed: ENOENT` }
+    // `version` is absent from the pinned 2.1.293's FsStat, hence the cast.
+    return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false, version: versionOf(path) } }
   })
   // The bottom of prompt.submit, as the engine's core answers it; what reached it is kept.
   const submits: unknown[] = []
@@ -138,7 +167,7 @@ async function world(on: On, extra: Record<string, string> = {}, opts: { hasReco
     const names = [...new Set(Object.keys(files).filter(f => f.startsWith(`${dir}/`)).map(f => f.slice(dir.length + 1).split('/')[0]!))]
     return { value: names.map(name => ({ name, isDirectory: !(`${dir}/${name}` in files) })) as never }
   })
-  const built = { toasts, status, commands, opens, files, fp, clock, runs, denied, storeWrites, failures, usage, hold, writer, writes, submits, listed, readLog }
+  const built = { toasts, status, commands, opens, files, fp, clock, runs, denied, storeWrites, failures, usage, hold, writer, writes, submits, listed, readLog, versions, conditional, race }
   lastWorld = built
   return built
 }
@@ -1150,6 +1179,10 @@ test('SubagentStart after a clear toasts a refused isCleared write and goes on',
 const STATUS = ($: Engine) => $.command.run({ command: 'speckit-board', args: 'status' } as never) as Promise<{ text: string }>
 const STANDALONE_1_OF_3 = '001-x · ◐ build (1/3)\n✓ spec ✓ plan ✓ tasks ◐ build\nnext: T002 Test greet\nstats: context n/a 0 in · 0 out cost n/a'
 const NO_RECORDS = { hasRecords: false }
+// #546: whether the engine hands a write's `ifVersion` down to the hooks. The kit names no version and a test
+// hook may not call `$.fs`, so this asks for `$.vcs`, measured with it on 2026-12-13: 2.1.293 (the pinned floor)
+// has neither, 2.1.346 has both. An engine with `vcs` that drops `ifVersion` fails the #546 tests, not passes them.
+const passesIfVersion = ($: Engine) => 'vcs' in $
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
 // FR-001, FR-004, US1-5: no team record, no team installed: four phases, no running line
@@ -2112,11 +2145,75 @@ test("013 FR-013 D4 a file changed by another session between two prompts keeps 
   expect(kept.next).toBe(5)
 })
 
+// #546: another session's change that lands between this session's read and its write was lost (the later
+// write won). With the engine's conditional write the board writes only at the version it read, and on a miss
+// reads again and applies its change to what is there. An engine that drops `ifVersion` (2.1.293, the pinned
+// floor) writes plainly, as before: there the earlier change is still lost, the limit README names for it.
+test("#546 a change another session writes between this session's read and its write keeps both", async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  let other = false
+  seen.race.beforeWrite = path => {
+    if (path !== MEM || other) return
+    other = true
+    const theirs = keptIn(seen)
+    seen.files[MEM] = JSON.stringify({ ...theirs, next: theirs.next + 1, prompts: [...theirs.prompts, { id: `p${theirs.next}`, at: 5, text: 'other session', status: 'done' }] })
+    seen.versions[MEM] = (seen.versions[MEM] ?? 1) + 1
+  }
+  await send($, 'mine')
+  await until(seen.clock, async () => seen.writes.some(w => w.path === MEM))
+  const texts = keptIn(seen).prompts.map(p => p.text)
+  if (!passesIfVersion($)) {
+    expect(texts).toEqual(['mine'])
+  } else {
+    expect(texts).toEqual(['other session', 'mine'])
+    expect(seen.conditional.filter(c => c.path === MEM).map(c => c.isSet)).toEqual([false, true])
+  }
+})
+
+test('#546 a memory another session changes before every write gives up after five tries, with a toast', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  seen.race.beforeWrite = path => { if (path === MEM) seen.versions[MEM] = (seen.versions[MEM] ?? 1) + 1 }
+  await send($, 'mine')
+  await until(seen.clock, async () => seen.writer.attempts >= 5 || seen.writes.some(w => w.path === MEM))
+  if (!passesIfVersion($)) {
+    expect(seen.writes.filter(w => w.path === MEM)).toHaveLength(1)
+  } else {
+    await until(seen.clock, async () => seen.toasts.some(t => t.startsWith('board could not keep the memory')))
+    expect(seen.conditional.filter(c => c.path === MEM).map(c => c.isSet)).toEqual([false, false, false, false, false])
+    expect(seen.writes.filter(w => w.path === MEM)).toEqual([])
+    expect(seen.toasts.filter(t => t.startsWith('board could not keep the memory'))).toEqual(['board could not keep the memory: another session held or changed it 5 times in a row'])
+  }
+})
+
+test('#546 M-7 a prompt that drops the oldest one toasts memory full once, though another session wrote in between', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile({ prompts: some(200), next: 201 }) }, NO_RECORDS)
+  await start($)
+  let other = false
+  seen.race.beforeWrite = path => { if (path === MEM && !other) { other = true; seen.versions[MEM] = (seen.versions[MEM] ?? 1) + 1 } }
+  await send($, 'the 201st')
+  await until(seen.clock, async () => seen.writes.some(w => w.path === MEM) && seen.toasts.some(t => t.startsWith('memory full')))
+  expect(seen.toasts.filter(t => t.startsWith('memory full'))).toEqual(['memory full: dropped open p1 "prompt 1"'])
+  expect(seen.conditional.filter(c => c.path === MEM).map(c => c.isSet)).toEqual(passesIfVersion($) ? [false, true] : [])
+})
+
+test('#546 a write kept waiting by another session (ELOCKED) is tried again, 5 tries in all, then toasted', async ($, on) => {
+  const seen = await world(on, { [MEM]: memFile() }, NO_RECORDS)
+  await start($)
+  seen.writer.deny = `fs.write ${MEM} failed: ELOCKED`
+  await send($, 'mine')
+  await until(seen.clock, async () => seen.toasts.some(t => t.startsWith('board could not keep the memory')))
+  expect(seen.writer.attempts).toBe(5)
+  expect(seen.toasts.filter(t => t.startsWith('board could not keep the memory'))).toEqual(['board could not keep the memory: another session held or changed it 5 times in a row'])
+})
+
 test('013 FR-012 US1-5 M-7 at 200 open prompts one more drops the oldest open one and a toast names it', async ($, on) => {
   const seen = await world(on, { [MEM]: memFile({ prompts: some(200), next: 201 }) }, NO_RECORDS)
   await start($)
   await send($, 'the 201st')
-  await until(seen.clock, async () => seen.writes.length > 0)
+  // The toast comes once the change is done (#546).
+  await until(seen.clock, async () => seen.writes.length > 0 && seen.toasts.some(t => t.startsWith('memory full')))
   const kept = keptIn(seen)
   expect(kept.prompts).toHaveLength(200)
   expect(kept.prompts[0]?.id).toBe('p2')

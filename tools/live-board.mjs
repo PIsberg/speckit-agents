@@ -252,11 +252,12 @@ function vhs(tapeFile, work, env) {
 // run again; when none gives COLUMNS the run fails with the readings, never with a width it did not probe (#408).
 // #568: vhs 2.0.0 on Windows drew stale cells over the status line (L4 "status line: none") where 0.12.1, and 2.0.0
 // on Linux, passed L3 to L6 on the same Claude Code (2.1.346, 2026-12-13). Any vhs 2 or later is refused on Windows
-// until one is seen to pass there; an unreadable version is let through.
+// until one is seen to pass there; an unreadable version is let through. docs/media/record.mjs refuses it too (#592),
+// so the message names no check of this tool's.
 export function vhsProblem(versionText, platform) {
   const m = /v(\d+)\.(\d+)\.(\d+)/.exec(versionText ?? '');
   if (platform !== 'win32' || !m || Number(m[1]) < 2) return null;
-  return `vhs ${m[1]}.${m[2]}.${m[3]} on Windows leaves stale cells on the screen, so L4 cannot see the status line; use a vhs 0.x release with ttyd there (#568)`;
+  return `vhs ${m[1]}.${m[2]}.${m[3]} on Windows leaves stale cells on the screen (drawn over the status line, among others); use a vhs 0.x release with ttyd there (#568)`;
 }
 
 export async function widthFor(work, env, start = 1692, run = vhs) {

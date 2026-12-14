@@ -9,7 +9,7 @@ import {
   ancestors, clearFailedText, clearText, noticeText, roleColor, since, spinnerAt, statusLine, taskSections, taskWindow, teamRole, toneOf,
 } from './model'
 import type { TaskSection } from './model'
-import { TIPS_LINE, addPrompt, configDirOf, forgetAll, forgetGoneFolders, isRecorded, memoryFileFor, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, resumeLine, setHistory, setStatus } from './memory'
+import { NotKept, TIPS_LINE, addPrompt, configDirOf, forgetAll, forgetGoneFolders, isRecorded, keepAtVersion, memoryFileFor, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, resumeLine, setHistory, setStatus, statVersion } from './memory'
 import type { Change } from './memory'
 
 const PANE = 'speckit-board'
@@ -296,6 +296,28 @@ async function readMemory($: EngineInterface): Promise<{ memory: SpeckitMemory }
   return result
 }
 
+// #546: the memory file's io for keepAtVersion. A write kept waiting by another session's (ELOCKED) is a miss.
+// The types of the pinned 2.1.293, which CI type-checks against, have neither `FsStat.version` nor a write's
+// `ifVersion`; that engine answers the first as absent and drops the second, its write answering undefined. The
+// host wants every call spelled $.noun.event(...), so the results are cast rather than the calls.
+function memoryIo($: EngineInterface, file: string) {
+  return {
+    version: () => statVersion(async () => (await $.fs.stat(file)) as { version?: number; isLink?: boolean }),
+    write: async (text: string, ifVersion: number | undefined): Promise<boolean> => {
+      try {
+        if (ifVersion === undefined) { await $.fs.write(file, text); return true }
+        // @ts-ignore: no third argument in the pinned 2.1.293's types (see above); the current ones have it.
+        const answer = (await $.fs.write(file, text, { ifVersion })) as unknown as { isSet: boolean } | undefined
+        return answer?.isSet ?? true
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (ifVersion !== undefined && /ELOCKED$/.test(message)) return false
+        throw new NotKept(message)
+      }
+    },
+  }
+}
+
 // A refused memory write is toasted once, until a write succeeds (FR-014, M-3).
 let isMemoryRefusalToasted = false
 // One change at a time per session, each on the file as it is when its turn comes (FR-013).
@@ -303,39 +325,43 @@ let memoryQueue: Promise<unknown> = Promise.resolve()
 
 // Reads the file, applies `change`, writes the whole file once when it changed, and answers the change's
 // text. Never writes over an unreadable or other-version file, except `onUnreadable` (forget on M-1).
+// #546: the write lands only while the file did not change since the read (5 tries in all); on a Claude Code that gives no
+// version or drops `ifVersion` (2.1.293) it writes plainly, and the later of two writes wins (keepAtVersion).
 function changeMemory($: EngineInterface, change: (m: SpeckitMemory, now: number) => Change, onUnreadable?: (now: number) => Change): Promise<string> {
   const run = async (): Promise<string> => {
     const file = memoryFile
     try {
-      const current = await readMemory($)
-      const now = await $.clock.now()
-      let changed: Change
-      if ('memory' in current) changed = change(current.memory, now)
-      else if (current.isUnreadable && onUnreadable) changed = onUnreadable(now)
-      else return current.notice
-      if (!file) return changed.answer
-      if (!('memory' in current) || changed.memory !== current.memory) {
-        try {
-          await $.fs.write(file, `${JSON.stringify(changed.memory, null, 2)}\n`)
-          isMemoryRefusalToasted = false
-          const side = memorySidecar
-          // Without it the cleanup never removes this memory; written again if another session's cleanup
-          // removed it (the folder was gone and is back). The memory itself is kept either way.
-          if (side && !(await $.fs.exists(side.path).catch(() => false))) {
-            await $.fs.write(side.path, `${side.folder}\n`).catch(() => undefined)
-          }
-        } catch (err) {
-          const text = `board could not keep the memory: ${err instanceof Error ? err.message : String(err)}`
-          if (!isMemoryRefusalToasted) { isMemoryRefusalToasted = true; $.ui.toast(text) }
-          return text
+      const io = file ? memoryIo($, file) : { version: async () => undefined, write: async () => true }
+      const kept = await keepAtVersion<Change | string>(io, async () => {
+        const current = await readMemory($)
+        const now = await $.clock.now()
+        let changed: Change
+        if ('memory' in current) changed = change(current.memory, now)
+        else if (current.isUnreadable && onUnreadable) changed = onUnreadable(now)
+        else return current.isUnreadable ? { unreadable: current.notice } : { done: current.notice }
+        if (!file) return { done: changed.answer }
+        if ('memory' in current && changed.memory === current.memory) return { done: changed }
+        return { write: `${JSON.stringify(changed.memory, null, 2)}\n`, done: changed }
+      })
+      if (typeof kept.value === 'string') return kept.value
+      const changed = kept.value
+      if (kept.wrote) {
+        isMemoryRefusalToasted = false
+        const side = memorySidecar
+        // Without it the cleanup never removes this memory; written again if another session's cleanup
+        // removed it (the folder was gone and is back). The memory itself is kept either way.
+        if (side && !(await $.fs.exists(side.path).catch(() => false))) {
+          await $.fs.write(side.path, `${side.folder}\n`).catch(() => undefined)
         }
         await readMemory($)
       }
       // Only after the write: a refused one dropped nothing.
       if (changed.toast) $.ui.toast(changed.toast)
-      return changed.answer.replace('<file>', file)
+      return changed.answer.replace('<file>', file ?? '')
     } catch (err) {
-      return `board could not keep the memory: ${err instanceof Error ? err.message : String(err)}`
+      const text = `board could not keep the memory: ${err instanceof Error ? err.message : String(err)}`
+      if (err instanceof NotKept && !isMemoryRefusalToasted) { isMemoryRefusalToasted = true; $.ui.toast(text) }
+      return text
     }
   }
   const next = memoryQueue.then(run, run)
@@ -634,13 +660,16 @@ export const register: Register = on => {
     if (memoryFile && isRecorded(e)) {
       void (async () => {
         const feature = repo ? await activeFeature($, repo.root) : ''
-        // The M-7 toast goes before the write, so it is shown whether or not the write lands.
+        // The M-7 toast is shown whether or not the write lands, once, and names what the last try dropped:
+        // the change is applied again after another session's write (#546).
+        let full = ''
         await changeMemory($, (m, now) => {
           if (!m.history) return { memory: m, answer: '' }
           const added = addPrompt(m, e.text, now, feature || undefined)
-          if (added.answer.startsWith('memory full')) $.ui.toast(added.answer)
+          full = added.answer.startsWith('memory full') ? added.answer : ''
           return added
         })
+        if (full) $.ui.toast(full)
       })().catch(() => undefined)
     }
     return next(e)

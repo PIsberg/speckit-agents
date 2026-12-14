@@ -95,6 +95,23 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 ## The team and the fast track
 
 <details>
+<summary><b>2026-12-13</b>: Claude Code 2.1.346, Windows 11, two factory runs on the owner's subscription (#564), and the Codex and quiet-machine runs that could not be made (#540, #559)</summary>
+
+Setup: the personal team installed from a worktree of main (94b62b0); `tools/factory.mjs --login --max-cost 2`
+(default model) in a private scratch repository built from `test/fixtures/full-run/` (case `patch-bug`), with a CI
+workflow running `npm test` and a changelog check. About $0.59.
+
+| Check | Result |
+|---|---|
+| A headless `/speckit-patch` session pushes and opens a pull request (#564 point 1) | 2 of 2: a pushed `patch/<slug>` branch, an open pull request, and `ciStatus: green` read from it; $0.31 and $0.28. |
+| A slow check | The second run's changelog check reported after 11 minutes. The session waited it out with its own `gh pr checks --watch` (re-armed once) and ended 10 s after the check; the factory's own wait found finished checks, so it was not shown. |
+| A heal round (#564 point 4) | Not produced. The first session read the check script before committing, the second the workflow and the script, and both met the check before any check reported, the second even a rule naming the pull request's own number: it opened the pull request, then pushed the line, so its first head's changelog run failed after the fix was already pushed and the new head's passed. Both watched CI themselves. A heal round needs a failure the repository does not show. |
+| A real-model `$speckit-team` on Codex 0.174.0 (#540) | Not run. The permission classifier refused `--dangerously-bypass-approvals-and-sandbox` again, with the owner's go for paid runs; under `--sandbox workspace-write` and the unelevated Windows sandbox the turn failed at once on a stale login (a refresh token already used). |
+| `load-linear` and `load-noisy` on a quiet machine (#559) | Not run: the probe read 14% to 46% busy at 19:43 and 91% to 100% at 20:08, from builds of other sessions. |
+
+</details>
+
+<details>
 <summary><b>2026-11-29</b>: Claude Code 2.1.332, Windows 11, 49 scored runs on the owner's subscription after #532 to #534 (#461, #510, #531, #456)</summary>
 
 Setup: `tools/eval.mjs` and `tools/full-run.mjs` with `--login`, from worktrees of main (3738215) and of the two
