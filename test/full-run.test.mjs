@@ -955,7 +955,13 @@ test('#564 factory: a patch-track heal round is the session\'s own fix round, an
   assert.match(patch.prompt, /fails? .*first/i, 'a test that fails for this reason comes first');
   assert.ok(patch.prompt.endsWith(log));
   for (const track of ['build', 'lite', 'full', undefined]) {
-    assert.match(f.ciHealPrompt(failed, log, { track }).prompt, /implementer or test-writer/, 'the team tracks route the failure to their roles');
+    const team = f.ciHealPrompt(failed, log, { track }).prompt;
+    assert.match(team, /implementer or test-writer/, 'the team tracks route the failure to their roles');
+    // 2026-12-14, #594: a lite session's heal round pushed past spec-gatekeeper's REJECTED, and the issue read green.
+    assert.match(team, /push only on its APPROVED/, 'every team preset has spec-gatekeeper, and its verdict is the last word');
+    assert.match(team, /ends REJECTED, push nothing/);
+    assert.match(team, /committed before implementer starts/, 'a test and its fix in one commit is a REJECTED on commit order (#596)');
+    assert.match(team, /handle its REJECTED as the skill says/, 'a first REJECTED is routed, as the skill does, not the end');
   }
 
   // The batch hands each issue's track to its heal prompt.

@@ -95,12 +95,12 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 ## The team and the fast track
 
 <details>
-<summary><b>2026-12-14</b>: Claude Code 2.1.346, Windows 11, three factory runs on Haiku on the owner's subscription, a heal round shown (#564), a team track tried (#594)</summary>
+<summary><b>2026-12-14</b>: Claude Code 2.1.346, Windows 11, six factory runs on Haiku on the owner's subscription, a heal round shown on the patch track (#564) and on `--team lite` (#594)</summary>
 
 Setup: the scratch repository of 2026-12-13, its CI given a third check, `contract`, that runs a consumer's rule held
 in a repository secret, so no session can read it in advance: `mean([])` and `median([])` must return `null`.
 `tools/factory.mjs --login --max-cost 2 --model haiku`, the personal team installed from main (94b62b0 for the first two
-runs, f590d23 for the third). $0.57 in all.
+runs, f590d23 for the other four). $1.98 in all.
 
 | Check | Result |
 |---|---|
@@ -108,8 +108,11 @@ runs, f590d23 for the third). $0.57 in all.
 | The same on the fixed factory, issue "Add median(numbers)" ($0.08) | Seen. The heal prompt now gives a patch session its own fix round: it launched `patcher` once on the same branch, the new test failed first (`NaN !== null`), and the fix, with the changelog line the first push lacked, turned all 3 checks green. `ciStatus: green`, `ciHealRounds: 1`. |
 | Checks just after a push | Seen in the median session's own watch: `gh pr checks --watch` right after its push said "no checks reported" and exited 1; the factory would have read that as `no-checks`. It now asks up to 6 times in all, 15 seconds apart. |
 | A `--team lite` session under the factory (#594), issue "Add a new capability: mode(numbers)" ($0.40) | No pull request. product-owner, test-writer, implementer and spec-gatekeeper ran, and `npm test` was green, but the main session committed the first tests together with the code, so spec-gatekeeper's test-first check returned REJECTED. That stop waits for the user even under `--yes`, so the session asked whether to rebuild the history and ended with nothing pushed. The factory recorded `no-checks` and exited 0; it now records `no-pr` and exits 1. |
+| A batch of three `--team lite` issues: range, variance, stddev ($1.41) | 3 of 3 opened a pull request. range went green after a team-track heal round: test-writer turned the empty-series test to `null` and showed it red, implementer made it green, and the session revised the spec answer `--yes` had taken. But spec-gatekeeper returned REJECTED on commit order (tests and code in one commit, #596), and the session pushed anyway, citing the heal prompt's "push the fix"; the prompt now says to push only on APPROVED. variance went green with no heal round. stddev stayed red: the session judged that returning `null` would reverse an approved spec answer, pushed nothing, and the factory ended it after 1 round as `pushed nothing` instead of sending the same failure twice. Two sessions handled the same conflict in opposite ways (#597). |
+| Commit order on Haiku (#596) | Tests and code in one commit in 2 of 4 team sessions (mode, range); variance and stddev committed the tests first. |
 
-Not seen: a heal round on a team track, and a round stopped by its share of `--max-cost` on the real API (shown against
+Not seen: a team-track heal round that ends on APPROVED and then pushes (the one that went green pushed past a REJECTED,
+which the prompt now forbids), and a round stopped by its share of `--max-cost` on the real API (shown against
 the fake API with the real Claude Code, `test/e2e.test.mjs`).
 
 </details>

@@ -72,7 +72,7 @@ against the modes the script runs.
 | `tools/work-dir.mjs` | which work folder `live-board.mjs` and `docs/media/record.mjs` may remove before a run (#566) | [Recording the demo media](../README.md#recording-the-demo-media) |
 | `tools/full-run.mjs` | a whole `/speckit-team` run with real models on `test/fixtures/full-run/`, checked on its records; paid | [Full run with real models](../README.md#full-run-with-real-models) |
 | `tools/eval.mjs` | `full-run.mjs` repeated per arm and case, each run scored against a known right answer; paid | [Scored cases and arms](../README.md#scored-cases-and-arms) |
-| `tools/factory.mjs` | a batch of GitHub issues, each as one headless session; paid; delivered real issues on the patch track only, and one `--team lite` session left no pull request (#564, #594) | [Running a batch of issues headless](../README.md#running-a-batch-of-issues-headless) |
+| `tools/factory.mjs` | a batch of GitHub issues, each as one headless session; paid; delivered real issues on the patch track and `--team lite` (#564, #594) | [Running a batch of issues headless](../README.md#running-a-batch-of-issues-headless) |
 
 ## Board mod
 
