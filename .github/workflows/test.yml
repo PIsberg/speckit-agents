@@ -92,13 +92,13 @@ jobs:
 
   # The board's interactive checks, feature 004's L3 to L6: tools/live-board.mjs lets vhs drive a real
   # Claude Code session against a fake API (no login, no model, $0) and fails on a failed check. On
-  # Linux and macOS; vhs comes from its release with the checksum pinned, ffmpeg from apt or Homebrew (#116;
+  # Linux (macOS off for now: no hosted runner picked it up, #605; its install steps stay for its return); vhs comes from its release with the checksum pinned, ffmpeg from apt or Homebrew (#116;
   # vhs 2 needs no ttyd, #568). Windows is not in the matrix; the tool's runs there are in docs/live-results.md.
   live-board:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     # vhs is a release binary, which Dependabot cannot see: its version and checksums move together here.
     env:

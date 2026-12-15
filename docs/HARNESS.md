@@ -54,7 +54,7 @@ many tests it has: README, [Test suite](../README.md#test-suite). How to write a
 - `.github/workflows/test.yml`: `npm test` on Linux, macOS and Windows, from a checkout with the whole history
   (`fetch-depth: 0`, which the drift check's run on this repository needs, #572), with the oldest supported Claude Code
   (`package.json` `config.claudeCode`, moved by hand) and the Codex CLI of `config.codex`, both required; then
-  the lint on Linux; and a `live-board` job on Linux and macOS, with the mod's type-check on Linux.
+  the lint on Linux; and a `live-board` job on Linux (macOS off for now, #605), with the mod's type-check on Linux.
 - `.github/workflows/latest.yml`: the same jobs weekly on the newest Claude Code and Node (#381).
 - `.github/workflows/full-run.yml`: a whole run with real models; manual, weekly, or on the `e2e` label, and
   skipped until `FULL_RUN_ENABLED` and the key are set.

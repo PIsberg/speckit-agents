@@ -943,4 +943,5 @@ tool's refusal of vhs 2 on Windows (#568) taken out, to see the pane before writ
 `✓ Shared work 1/1`, `○ US2 Receive a receipt · P1 0/2` with `▶ T002` under it, then `◐ US1 Pay an invoice by card · P2
 1/2` with T004 and T005, and no phase heading: B1 to B3 passed. B4 failed. The `!cp` tick reached the board, which drew
 the new count, but one row lower than the old frame, over T004's row, the stale-cell fault #568 describes. So B4 rests
-on CI's Linux and macOS runs.
+on CI. In CI (Claude Code 2.1.293, vhs 2.0.0) the Linux leg passed B1 to B4; the macOS leg never got a runner in three
+attempts and is off for now (#605).

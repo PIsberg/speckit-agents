@@ -29,7 +29,7 @@
 // Windows use a vhs 0.x release with ttyd: vhs 2.0.0 there leaves stale cells on the screen, so L4 fails on a status
 // line the session drew, and the tool refuses vhs 2 there (#568). Exits 1 if a check fails.
 // Last run 2026-12-13 against Claude Code 2.1.346, with vhs 0.12.1 on Windows and 2.0.0 on Linux; CI's live-board job
-// runs it on Linux and macOS with the versions .github/workflows/test.yml pins.
+// runs it on Linux with the versions .github/workflows/test.yml pins (macOS off for now, #605).
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
