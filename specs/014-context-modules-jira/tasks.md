@@ -68,7 +68,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
   module makes `check` print that refusal only and exit 1; the installer writes
   `<dir>/speckit-modules/jira.md` with the stamped marker, a second run changes no byte, and `--uninstall` removes it
   and the folder.
-- [ ] T004 [US1] Implement in hooks/speckit-team.mjs and install.mjs, per contracts/module.md C1 to C5. Hook, beside the
+- [X] T004 [US1] Implement in hooks/speckit-team.mjs and install.mjs, per contracts/module.md C1 to C5. Hook, beside the
   project code (`PROJECTS_DIR`, `PROJECT_NAME`, `renderProject`, `projectNames`, `projectRefuse`, `projectSay`,
   `LINE_BREAKS`, `TEAM_ROLES`, `TEAM_DIR`): add `MODULES_DIR = '.specify/modules'`, `SHIPPED_MODULES =
   path.join(TEAM_DIR, 'speckit-modules')`, `MAX_MODULE = 16384`, `moduleNames(): { name, source }[]`,
