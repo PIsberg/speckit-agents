@@ -37,7 +37,7 @@ A user starts a run of the team pipeline and names a module. Every role the modu
 
 **Acceptance Scenarios**:
 
-1. **Given** a module that applies to the product-owner and architect roles, **When** the user starts a run naming it, **Then** the product-owner and the architect each receive the module's full text at the start of their work, and the test-writer, implementer and the gates do not.
+1. **Given** a module that applies to the product-owner and architect roles, **When** the user starts a run naming it, **Then** the product-owner and the architect each receive the module's full text at the start of their work, and the test-writer, implementer and the gates, wherever they are launched as agents, do not; in a mode that runs roles in the main session, the session holds the module and follows it only while acting as the product-owner or the architect.
 2. **Given** no module of that name exists, **When** the user starts a run naming it, **Then** the run stops before any role starts, with a message naming the missing module and listing every available module.
 3. **Given** a module whose name breaks the naming rule, or whose text exceeds the size limit, or that states no roles it applies to, **When** the user starts a run naming it, **Then** the run stops before any role starts, with a message that says which rule the module breaks.
 4. **Given** a run that names no module, **When** it runs, **Then** no role receives module text, and every role's start is the same as before this feature.
@@ -183,7 +183,7 @@ While a feature built with the Jira module is active, the board shows its breakd
 
 ### Measurable Outcomes
 
-- **SC-001**: In a run naming a module, 100% of the roles it applies to receive its text at their start, and 0 of the others do, checked across every run mode.
+- **SC-001**: In a run naming a module, 100% of the roles it applies to receive its text at their start, checked across every run mode, and 0 of the other roles launched as agents do; in the modes that run roles in the main session, the session holds the module and follows it only while acting as a role it names.
 - **SC-002**: 100% of invalid module requests (unknown name, bad name, oversize, no roles) are refused before any role starts.
 - **SC-003**: For a sample epic run with the Jira module, 100% of tasks name exactly one story, 100% of stories have at least 2 acceptance criteria, no story has more than 10 tasks and the epic has at most 8 stories.
 - **SC-004**: For a sample epic description that leaves 3 checklist areas open, the spec stop asks about all 3, and no question about an area the description states.
