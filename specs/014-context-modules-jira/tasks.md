@@ -22,7 +22,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
 
 **Independent Test**: `node --test test/modules.test.mjs` with the content cases.
 
-- [ ] T001 [US4] Content tests for the shipped module in test/modules.test.mjs (new file): read `modules/jira.md` and
+- [X] T001 [US4] Content tests for the shipped module in test/modules.test.mjs (new file): read `modules/jira.md` and
   cover FR-005 (whole file at most 16,384 bytes), FR-014, FR-015, FR-016, FR-017, FR-018, FR-019, FR-020, FR-021, FR-022
   and US4 scenarios 1 to 5. What the plan fixes, for the cases to fail on: the frontmatter `roles:` line names exactly
   `product-owner, architect, spec-auditor` (FR-016, C1); the body has these `## ` headings, in this order:
@@ -55,7 +55,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
 
 **Independent Test**: `node --test test/modules.test.mjs` with the CLI and install cases.
 
-- [ ] T003 [US1] CLI and install tests in test/modules.test.mjs, covering FR-002, FR-003, FR-004, FR-005, FR-006,
+- [X] T003 [US1] CLI and install tests in test/modules.test.mjs, covering FR-002, FR-003, FR-004, FR-005, FR-006,
   FR-011, FR-013, FR-027 and US1 scenarios 2, 3 and 7. Repository modules: a temp repo from `test/hook-helpers.mjs:
   repo`, run with `test/hook-helpers.mjs: HOOK` through `spawnSync` as `test/install.test.mjs: check` does (args
   `module`, `module <name>`). Shipped modules and `check`: install into a temp dir with `install.mjs --claude-dir

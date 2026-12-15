@@ -1,0 +1,299 @@
+// Run: npm test (or node tools/test.mjs test/modules.test.mjs)
+// Feature 014: context modules. The shipped Jira module's text, the hook's module CLI and `check --module`,
+// and the installer's copy of the shipped modules (specs/014-context-modules-jira/contracts/module.md).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { HOOK, initRepo } from './hook-helpers.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const INSTALL = path.join(ROOT, 'install.mjs');
+const JIRA = path.join(ROOT, 'modules', 'jira.md');
+const TEAM_ROLES = 'product-owner, architect, spec-auditor, test-writer, implementer, load-tester, spec-gatekeeper, security-reviewer';
+// An em-dash and the four curly quotes, built from their code points.
+const NOT_PROSE = new RegExp(`[${String.fromCharCode(0x2014, 0x201c, 0x201d, 0x2018, 0x2019)}]`);
+
+// ---------------------------------------------------------------------------------------------------------------
+// T001: the shipped Jira module's text (US4). Read per test, so a missing file fails each case, not the file.
+const jira = () => fs.readFileSync(JIRA, 'utf8').replace(/\r\n/g, '\n');
+const body = () => jira().replace(/^---\n[\s\S]*?\n---\n/, '');
+const frontmatter = () => /^---\n([\s\S]*?)\n---\n/.exec(jira())?.[1] ?? '';
+// The text of one `## ` section, up to the next `## `.
+function section(name) {
+  const lines = body().split('\n');
+  const at = lines.findIndex((l) => l.trim() === `## ${name}`);
+  assert.ok(at >= 0, `modules/jira.md has a "## ${name}" section`);
+  const end = lines.findIndex((l, i) => i > at && /^## /.test(l));
+  return lines.slice(at + 1, end < 0 ? undefined : end).join('\n');
+}
+const numberedSteps = (text) => text.split('\n').filter((l) => /^\d+\.\s/.test(l));
+const HEADINGS = ['Hierarchy', 'When this module acts', 'Clarifying the epic', 'Epic to stories', 'Story to tasks', 'Checks for spec-auditor', 'Worked example'];
+
+test('014 FR-014 FR-005 FR-016: the team ships modules/jira.md, within 16,384 bytes, naming its three roles', () => {
+  assert.ok(fs.statSync(JIRA).size <= 16384, `${fs.statSync(JIRA).size} bytes`);
+  const fm = frontmatter();
+  assert.match(fm, /^roles: product-owner, architect, spec-auditor$/m, 'roles: line');
+  assert.match(fm, /^# speckit-agents: managed by install\.mjs/m, 'the marker the installer stamps, as a frontmatter comment');
+});
+
+test('014 US4: the module body has its seven sections, in order', () => {
+  const found = body().split('\n').filter((l) => /^## /.test(l)).map((l) => l.slice(3).trim());
+  assert.deepEqual(found.filter((h) => HEADINGS.includes(h)), HEADINGS);
+});
+
+test('014 FR-015 US4 scenario 1: Hierarchy defines epic, story and task and bounds them 1 to 8 and 1 to 10', () => {
+  const h = section('Hierarchy');
+  for (const word of [/epic/i, /story/i, /task/i]) assert.match(h, word);
+  assert.match(h, /1 to 8/, 'an epic has 1 to 8 stories');
+  assert.match(h, /1 to 10/, 'a story has 1 to 10 tasks');
+  assert.match(h, /exactly one (epic|story)/i, 'each item belongs to exactly one parent');
+});
+
+test('014 FR-016 US4 scenario 2: When this module acts names each role and its phase', () => {
+  const w = section('When this module acts');
+  for (const role of ['product-owner', 'architect', 'spec-auditor']) assert.ok(w.includes(role), role);
+  assert.match(w, /spec/i);
+  assert.match(w, /task/i);
+  assert.match(w, /audit/i);
+});
+
+test('014 FR-017 US4 scenario 3: the clarification checklist has 7 areas, each with an example question, asked at most 5', () => {
+  const c = section('Clarifying the epic');
+  const items = c.split('\n').filter((l) => /^\s*(-|\*|\d+\.)\s/.test(l) && l.includes('?'));
+  assert.ok(items.length >= 7, `${items.length} checklist items with a question`);
+  for (const area of [/goal|business value/i, /user/i, /scope/i, /success|definition of done/i, /constraint/i, /dependenc|risk/i, /priorit|deadline/i]) {
+    assert.ok(items.some((l) => area.test(l)), `an area matching ${area}`);
+  }
+  assert.match(c, /at most 5/);
+  assert.match(c, /Open Questions/, 'asked at the spec stop, through the spec\'s Open Questions');
+});
+
+test('014 FR-018 US4 scenario 4: Epic to stories is a numbered process covering slicing, testing, priority, goal, criteria and the split', () => {
+  const s = section('Epic to stories');
+  assert.ok(numberedSteps(s).length >= 5, `${numberedSteps(s).length} numbered steps`);
+  assert.match(s, /user[- ]facing|user outcome/i, 'slice by user-facing outcome');
+  assert.match(s, /layer/i, 'not by technical layer');
+  assert.match(s, /independently testable|tested on its own/i);
+  assert.match(s, /priority/i);
+  assert.match(s, /As a .*I want .*so that/i, 'the goal statement');
+  assert.match(s, /Given.*When.*Then/s);
+  assert.match(s, /at least 2/);
+  assert.match(s, /\b8\b/, 'split past 8 stories');
+});
+
+test('014 FR-019 US4 scenario 4: Story to tasks is a numbered process with labels, done criteria, tests first, order, shared work and the split', () => {
+  const s = section('Story to tasks');
+  assert.ok(numberedSteps(s).length >= 5, `${numberedSteps(s).length} numbered steps`);
+  assert.ok(s.includes('[US'), 'each task names its story as [US<n>]');
+  assert.ok(s.includes('[SHARED]'), 'shared work carries [SHARED] (D-P3)');
+  assert.match(s, /done criterion|done criteria/i);
+  assert.match(s, /test/i);
+  assert.match(s, /order/i);
+  assert.match(s, /\b10\b/, 'split past 10 tasks');
+});
+
+test('014 FR-022: the module tells product-owner to write the **Modules**: jira line', () => {
+  assert.ok(body().includes('**Modules**: jira'), 'names the line');
+  assert.match(body(), /product-owner[^\n]*\*\*Modules\*\*: jira|\*\*Modules\*\*: jira[^\n]*product-owner/, 'tells product-owner to write it');
+});
+
+test('014 FR-021 FR-022: Checks for spec-auditor names the four hierarchy findings and a missing Modules line', () => {
+  const c = section('Checks for spec-auditor');
+  assert.match(c, /without a story/i);
+  assert.match(c, /acceptance criteria/i);
+  assert.match(c, /more than 8 stories/i);
+  assert.match(c, /more than 10 tasks/i);
+  assert.ok(c.includes('**Modules**: jira'), 'a missing Modules line is a finding');
+});
+
+test('014 FR-020 US4 scenario 5: Worked example has an epic, at least 2 stories and a story\'s tasks', () => {
+  const e = section('Worked example');
+  assert.match(e, /epic/i);
+  const stories = new Set(e.match(/(?:US|Story )\d+/g) ?? []);
+  assert.ok(stories.size >= 2, `${[...stories].join(', ')}`);
+  assert.match(e, /^\s*- \[ \] T\d+ .*\[US1\]/m, 'a task line labelled [US1]');
+});
+
+test('014 US4: the module prose has no em-dash and no curly quote', () => {
+  assert.doesNotMatch(jira(), NOT_PROSE);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// T003: the module CLI, check --module and the install (US1, contracts/module.md C1 to C5).
+function claudeDir() {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'skmod-')), 'claude dir');
+  fs.mkdirSync(dir);
+  return dir;
+}
+const install = (dir, ...args) => spawnSync(process.execPath, [INSTALL, '--claude-dir', dir, ...args], { encoding: 'utf8' });
+function specRepo() {
+  const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'skmodrepo-')));
+  fs.mkdirSync(path.join(repo, '.specify', 'memory'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.specify', 'memory', 'constitution.md'), '# Constitution\n');
+  initRepo(repo);
+  return repo;
+}
+const commitAll = (repo) => {
+  for (const a of [['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'base']]) {
+    assert.equal(spawnSync('git', a, { cwd: repo }).status, 0, a.join(' '));
+  }
+};
+const addModule = (repo, name, text) => {
+  fs.mkdirSync(path.join(repo, '.specify', 'modules'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.specify', 'modules', `${name}.md`), text);
+};
+// The hook from Bash in the repo, as the skills run its CLI modes.
+const cli = (repo, hook, ...args) => spawnSync(process.execPath, [hook, ...args], { cwd: repo, encoding: 'utf8', input: '' });
+const cliIn = (repo, cfg, ...args) => spawnSync(process.execPath, [path.join(cfg, 'hooks', 'speckit-team.mjs'), ...args], {
+  cwd: repo, encoding: 'utf8', input: '', env: { ...process.env, CLAUDE_CONFIG_DIR: cfg },
+});
+const ALPHA = '---\nroles: architect\n---\nPlan in small steps.\nName every file.\n';
+
+test('014 FR-013 FR-002: module lists the repository\'s modules with their source, or none', () => {
+  const repo = specRepo();
+  const none = cli(repo, HOOK, 'module');
+  assert.equal(none.status, 0, none.stdout + none.stderr);
+  assert.equal(none.stdout.trim(), 'Modules: none.');
+  addModule(repo, 'beta', '---\nroles: architect\n---\nB.\n');
+  addModule(repo, 'alpha', ALPHA);
+  const two = cli(repo, HOOK, 'module');
+  assert.equal(two.status, 0, two.stdout + two.stderr);
+  assert.equal(two.stdout.trim(), 'Modules: alpha (repository), beta (repository).');
+});
+
+test('014 FR-007 FR-009 FR-011 FR-027: module <name> prints the block: header, precedence, the text indented, CRLF read as LF', () => {
+  const repo = specRepo();
+  const text = '---\r\n# a comment\r\nroles: spec-auditor, product-owner\r\n---\r\nPlan in small steps.\r\nName every file.\r\n';
+  addModule(repo, 'alpha', text);
+  const r = cli(repo, HOOK, 'module', 'alpha');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const size = Buffer.byteLength(text);
+  const lines = r.stdout.replace(/\n$/, '').split('\n');
+  assert.equal(lines[0], `Module alpha (repository): applies to product-owner, spec-auditor; ${size} bytes.`, 'roles in team order');
+  assert.ok(r.stdout.includes('from .specify/modules/alpha.md'), r.stdout);
+  const flat = r.stdout.replace(/\s+/g, ' ');
+  assert.match(flat, /The constitution, the guardrails, the request and the project's instructions take precedence over it/);
+  assert.match(flat, /It changes no lane and opens no gate\./);
+  assert.match(flat, /Never change a module file; report what should change instead\./);
+  assert.ok(lines.includes('Module text (each line indented by two spaces):'), r.stdout);
+  assert.ok(lines.includes('  Plan in small steps.') && lines.includes('  Name every file.'), r.stdout);
+  assert.ok(!r.stdout.includes('\r'), 'no CR survives');
+  assert.ok(!r.stdout.includes('a comment') && !r.stdout.includes('roles:'), 'no frontmatter in the block');
+});
+
+test('014 FR-003 FR-004 FR-005 FR-006 US1 scenarios 2 and 3: module refuses a bad module with the rule it breaks and the list', () => {
+  const repo = specRepo();
+  addModule(repo, 'alpha', ALPHA);
+  addModule(repo, 'bare', 'No frontmatter at all.\n');
+  addModule(repo, 'odd', '---\nroles: architect, patcher\n---\nX.\n');
+  addModule(repo, 'big', `---\nroles: architect\n---\n${'x'.repeat(16385)}`);
+  const head = '---\nroles: architect\n---\n';
+  addModule(repo, 'edge', head + 'y'.repeat(16384 - Buffer.byteLength(head)));
+  const list = 'Modules: alpha (repository), bare (repository), big (repository), edge (repository), odd (repository).';
+  const refused = (args, why) => {
+    const r = cli(repo, HOOK, 'module', ...args);
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.stdout}`);
+    assert.equal(r.stdout.trim(), `speckit-team: module: ${why} ${list}`);
+  };
+  refused(['a;b'], 'a;b is not a module name: letters, digits, - and _ only.');
+  refused(['-x'], '-x is not a module name: letters, digits, - and _ only.');
+  refused(['nope'], "no module nope in .specify/modules/ or the team's modules.");
+  refused(['bare'], 'module bare names no roles: give its frontmatter a roles: line.');
+  refused(['odd'], `module odd names patcher, which is not a team role (${TEAM_ROLES}).`);
+  const bigSize = fs.statSync(path.join(repo, '.specify', 'modules', 'big.md')).size;
+  refused(['big'], `module big is ${bigSize} bytes; the limit is 16384.`);
+  refused(['alpha', 'bare'], 'give at most one module name.');
+  const edge = cli(repo, HOOK, 'module', 'edge');
+  assert.equal(edge.status, 0, `16,384 bytes is within the limit: ${edge.stdout}`);
+});
+
+const canSymlink = (() => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sklink-'));
+  try { fs.symlinkSync(path.join(d, 'none'), path.join(d, 'l')); return true; } catch { return false; }
+})();
+test('014 FR-004: a module that is a symlink is refused, never followed', { skip: !canSymlink && 'this OS account cannot make symlinks (Windows without developer mode)' }, () => {
+  const repo = specRepo();
+  const target = path.join(repo, 'elsewhere.md');
+  fs.writeFileSync(target, ALPHA);
+  fs.mkdirSync(path.join(repo, '.specify', 'modules'), { recursive: true });
+  fs.symlinkSync(target, path.join(repo, '.specify', 'modules', 'link.md'));
+  const r = cli(repo, HOOK, 'module', 'link');
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /^speckit-team: module: \.specify\/modules\/link\.md is a symlink; a module must be a file\. Modules: /);
+});
+
+test('014 FR-002 FR-014: the installer writes speckit-modules/jira.md stamped, idempotently, and --uninstall removes it', () => {
+  const cfg = claudeDir();
+  const i = install(cfg);
+  assert.equal(i.status, 0, i.stderr + i.stdout);
+  const file = path.join(cfg, 'speckit-modules', 'jira.md');
+  assert.ok(fs.existsSync(file), `the installer wrote ${file}`);
+  const first = fs.readFileSync(file);
+  assert.match(first.toString('utf8'), /speckit-agents: managed by install\.mjs \(speckit-agents \S+, build [0-9a-f]{12}\)/);
+  assert.equal(install(cfg).status, 0);
+  assert.ok(first.equals(fs.readFileSync(file)), 'a second run changes no byte');
+  const u = install(cfg, '--uninstall');
+  assert.equal(u.status, 0, u.stderr + u.stdout);
+  assert.ok(!fs.existsSync(path.join(cfg, 'speckit-modules')), 'the file and its folder are gone');
+});
+
+test('014 FR-002 FR-011 FR-013: the installed hook lists and renders the shipped module; a repository one of its name wins', () => {
+  const cfg = claudeDir();
+  assert.equal(install(cfg).status, 0);
+  const repo = specRepo();
+  const list = cliIn(repo, cfg, 'module');
+  assert.equal(list.status, 0, list.stdout + list.stderr);
+  assert.equal(list.stdout.trim(), 'Modules: jira (shipped).');
+  const size = fs.statSync(path.join(cfg, 'speckit-modules', 'jira.md')).size;
+  const r = cliIn(repo, cfg, 'module', 'jira');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout.split('\n')[0], `Module jira (shipped): applies to product-owner, architect, spec-auditor; ${size} bytes.`);
+  assert.ok(r.stdout.includes("from the team's modules"), r.stdout);
+  assert.ok(!r.stdout.includes('managed by install.mjs'), 'the marker never reaches an agent');
+  addModule(repo, 'jira', '---\nroles: architect\n---\nOur own Jira rules.\n');
+  const mine = cliIn(repo, cfg, 'module');
+  assert.equal(mine.stdout.trim(), 'Modules: jira (repository).');
+  const block = cliIn(repo, cfg, 'module', 'jira');
+  assert.match(block.stdout, /^Module jira \(repository\): applies to architect; /);
+  assert.ok(block.stdout.includes('  Our own Jira rules.'), block.stdout);
+});
+
+test('014 FR-006 FR-011 US1 scenario 7: check team --module prints the project block, then each module once, in either flag order', () => {
+  const cfg = claudeDir();
+  assert.equal(install(cfg).status, 0);
+  const repo = specRepo();
+  fs.mkdirSync(path.join(repo, '.specify', 'projects', 'billing'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.specify', 'projects', 'billing', 'instructions.md'), 'Amounts are integer cents.\n');
+  commitAll(repo);
+  const project = cliIn(repo, cfg, 'project', 'billing').stdout;
+  const module = cliIn(repo, cfg, 'module', 'jira').stdout;
+  assert.match(module, /^Module jira \(shipped\)/, module);
+  for (const args of [['team', '--module', 'jira,jira', '--project', 'billing'], ['team', '--project', 'billing', '--module', 'jira']]) {
+    const r = cliIn(repo, cfg, 'check', ...args);
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stdout}`);
+    assert.match(r.stdout, /^speckit-team: check: ok, /m);
+    const p = r.stdout.indexOf(project.trim());
+    const m = r.stdout.indexOf(module.trim());
+    assert.ok(p >= 0 && m > p, `project block, then module block: ${args.join(' ')}`);
+    assert.equal(r.stdout.split('Module jira (shipped)').length - 1, 1, 'a name given twice loads once');
+  }
+});
+
+test('014 FR-006 SC-002: check --module exits 1 with the refusal alone, and on a bad argument list', () => {
+  const cfg = claudeDir();
+  assert.equal(install(cfg).status, 0);
+  const repo = specRepo();
+  commitAll(repo);
+  const r = cliIn(repo, cfg, 'check', 'team', '--module', 'jira,nope');
+  assert.equal(r.status, 1, r.stdout);
+  assert.equal(r.stdout.trim(), "speckit-team: check: no module nope in .specify/modules/ or the team's modules. Modules: jira (shipped).");
+  for (const bad of [['--module'], ['--module', 'jira', '--module', 'jira'], ['--module', 'jira', 'extra']]) {
+    const b = cliIn(repo, cfg, 'check', 'team', ...bad);
+    assert.equal(b.status, 1, `${bad.join(' ')}: ${b.stdout}`);
+    assert.doesNotMatch(b.stdout, /^speckit-team: check: ok/m, bad.join(' '));
+  }
+});
