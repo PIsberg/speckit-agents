@@ -797,7 +797,8 @@ test('014 FR-022 C8: parseBreakdown reads the epic and its stories only when the
   })
   expect(parseBreakdown(JIRA_SPEC.replace(/\n/g, '\r\n'), '014-invoice-payments')?.stories).toHaveLength(3)
   expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira', '**Modules**: other, Jira'), 'x')?.epic).toBe('Invoice payments')
-  // Without the line, without jira in it, or with the line after the first ## heading: not shaped by the module.
+  // 014 FR-025: without the line, without jira in it, or with the line after the first ## heading: not shaped by the
+  // module, so the board draws as before.
   expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira\n', ''), 'x')).toBeNull()
   expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira', '**Modules**: jiraish'), 'x')).toBeNull()
   expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira\n', '').replace('## User Scenarios\n', '## User Scenarios\n**Modules**: jira\n'), 'x')).toBeNull()

@@ -343,7 +343,7 @@ const JIRA_TASK_FILE = '## Phase 1: Setup\n- [x] T001 [SHARED] Create the schema
 const US1 = 'US1 Pay an invoice · P1'
 const US2 = 'US2 Refund a payment · P2'
 
-test('014 FR-023 FR-025 US5 scenarios 1 to 3 and 5: the breakdown draws the epic, each story and its tasks, counts a tick, and goes without the line', async ($, on) => {
+test('014 FR-023 FR-025 FR-026 US5 scenarios 1 to 3 and 5: the breakdown draws the epic, each story and its tasks, counts a tick, and goes without the line', async ($, on) => {
   const specPath = `${ROOT}/${FEATURE}/spec.md`
   const tasksPath = `${ROOT}/${FEATURE}/tasks.md`
   const seen = await world(on, { [specPath]: JIRA_SPEC_FILE, [tasksPath]: JIRA_TASK_FILE })
@@ -374,6 +374,13 @@ test('014 FR-023 FR-025 US5 scenarios 1 to 3 and 5: the breakdown draws the epic
   expect(await plain.find({ type: 'Text', text: 'Phase 3: US2' })).toBeDefined()
   expect(await plain.find({ type: 'Text', text: US1 })).toBeUndefined()
   await plain.unmount()
+  // 014 FR-026: a spec the board cannot read leaves no breakdown, and the pane still draws the task list.
+  delete seen.files[specPath]
+  await $.command.run({ command: 'speckit-board', args: 'refresh' } as never)
+  const unread = await $.ui.mount({ plugin: 'speckit-board', surface: 'terminal', ...PANE, ...pane } as never)
+  expect(await unread.find({ type: 'Text', text: /^epic / })).toBeUndefined()
+  expect(await unread.find({ type: 'Text', text: 'Phase 3: US2' })).toBeDefined()
+  await unread.unmount()
 })
 
 test('014 FR-024 US5 scenario 4: a breakdown taller than the pane pages as the task list does, and a finished story folds', async ($, on) => {
