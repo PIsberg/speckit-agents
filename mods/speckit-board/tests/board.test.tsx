@@ -392,8 +392,6 @@ test('014 FR-024 US5 scenario 4: a breakdown taller than the pane pages as the t
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'speckit-board', surface, ...PANE, ...roomy } as never)
     const label = async (key: string) => (await ui.findAll({ type: 'Button' })).find(x => x.key === key)?.props.label
-    expect((await around(ui, US1)).after?.text).toBe('5/5')
-    expect(await ui.find({ type: 'Text', text: /T001 \[US1\]/ })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /^\s*▶ T008 \[US2\] Task 8$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /T045/ })).toBeUndefined()
     expect(await label('tasks-down')).toMatch(/^↓ \d+ more$/)
@@ -403,6 +401,9 @@ test('014 FR-024 US5 scenario 4: a breakdown taller than the pane pages as the t
     for (let i = 0; i < 12 && await label('tasks-up'); i++) await ui.press({ key: 'tasks-up' })
     expect(await label('tasks-up')).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: 'epic Invoice payments' })).toBeDefined()
+    // The finished story folds to its title and count (the next task's window starts below it, as #346 pins).
+    expect((await around(ui, US1)).after?.text).toBe('5/5')
+    expect(await ui.find({ type: 'Text', text: /T001 \[US1\]/ })).toBeUndefined()
     await ui.unmount()
   }
 })
