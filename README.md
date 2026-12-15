@@ -1261,7 +1261,8 @@ and the agent starts without it. In `--team skill-agents`, in `--team hybrid` (t
 
 `jira` (roles: product-owner, architect, spec-auditor) treats a feature as an epic of 1 to 8 stories, each story a
 user story of the spec with 1 to 10 tasks. product-owner checks the epic against a 7-area checklist before writing,
-asks at most 5 questions on what it leaves open, writes each story with a goal statement and at least 2
+asks one question for each area it leaves open before any question of its own, at most 5 in all, and never
+settles an open area as an assumption ([#602](https://github.com/PIsberg/speckit-agents/issues/602)); it writes each story with a goal statement and at least 2
 Given/When/Then criteria, and puts the line `**Modules**: jira` under the spec's `**Status**`. The architect labels
 every task `[US<n>]` or `[SHARED]`. spec-auditor raises a missing line, a task without a story, more than 8 stories
 or more than 10 tasks a story. The board then draws the breakdown ([What it draws](#what-it-draws)).
@@ -1282,8 +1283,9 @@ commit it. A module never changes during a run: no role may edit it, so report w
   the spec and plan stops ([Live results](docs/live-results.md#modules)). The module reached product-owner and
   architect; the story, criteria, label and size rules held; no question asked about what the epic stated. It did not
   hold that the questions come from the checklist: all 4 were about the product's behaviour, and the open areas
-  (success measure, constraints, dependencies, deadlines) were settled as assumptions. The board's breakdown was
-  checked on the run's files through its model, not on a live board.
+  (success measure, constraints, dependencies, deadlines) were settled as assumptions. The module's question rule
+  was reworded after it (#602) and has not been run live since. The board's breakdown was checked on the run's
+  files through its model, not on a live board.
 
 ### Guardrails
 

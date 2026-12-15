@@ -44,10 +44,14 @@ Roles this module does not name work as they always do.
 ## Clarifying the epic
 
 When the user hands over an epic, ask before you break it down. Read the request and mark each area below as
-stated or open. Ask only about the open areas, at most 5 questions, highest impact first (scope and success
-before priority and wording). Ask them the way the spec stop asks every question: under the spec's
-`## Open Questions`, each with 2 to 4 options and your recommended one first, and write the spec as if the
-user took each recommendation. An area the request already states gets no question.
+stated or open. While this module is active its checklist decides what you ask first: one question for each open
+area, highest impact first (scope and success before priority and wording), before any other question. Never
+settle an open area yourself as an assumption or a success criterion of your own: the user's answer is what fills
+it. Questions about the product's own behaviour (a formula, an edge case, an input it refuses) take only what is
+left of the 5, so with 5 or more open areas there are none: ask at most 5 questions in all. Ask them the way the spec
+stop asks every question: under the spec's `## Open Questions`, each with 2 to 4 options and your recommended one
+first, and write the spec as if the user took each recommendation. An area the request already states gets no
+question.
 
 The checklist, with an example question for each area:
 
@@ -60,8 +64,9 @@ The checklist, with an example question for each area:
 7. Priority and deadlines: which part must ship first, and is there a date the epic or one story must meet?
 
 Highest impact first means: a question whose answer changes which stories exist outranks one that changes a
-story's wording. When an answer comes back, write it under `## Clarifications` and into every story it
-affects, before the spec is approved and before any task exists.
+story's wording. Write no answer under `## Clarifications` yourself: the spec stop records the answers there. An
+answer that differs from your recommendation comes back in a relaunch; write it into every story it affects,
+before the spec is approved and before any task exists.
 
 ## Epic to stories
 
