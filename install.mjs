@@ -24,7 +24,7 @@
 //
 // Any other argument is refused before anything is written.
 //
-// What gets installed: nine subagents, three skills, eight role skills (speckit-role-<role>), one hook script with its drift check, and settings.json gates
+// What gets installed: nine subagents, three skills, eight role skills (speckit-role-<role>), one hook script with its drift check, the shipped modules (speckit-modules/), and settings.json gates
 // (PreToolUse, UserPromptExpansion, SubagentStart for the nine roles to record start and inject project context,
 // and PostToolUse on Agent to relay what a subagent's hooks said to the main session).
 //
@@ -33,6 +33,8 @@
 //   /speckit-team --security <request>        opts in the security agent (spec review and result review)
 //   /speckit-team --load-test <request>       opts in the load-tester (measures the load surface after green)
 //   /speckit-team --project <name> <request>  runs with the standing context from .specify/projects/<name>/
+//   /speckit-team --module <names> <request>  hands each module (.specify/modules/<name>.md, or a shipped one
+//                                             such as jira) to the roles it names (feature 014)
 //   /speckit-team --team <roles> <request>    only the roles you name, comma-separated, from product-owner,
 //                                             architect, spec-auditor, test-writer, implementer, load-tester,
 //                                             spec-gatekeeper, security-reviewer
@@ -82,7 +84,11 @@ const HOOK_FILE = 'speckit-team.mjs';
 // A hook that never answers holds the agent this long.
 const HOOK_TIMEOUT_S = 120;
 // The drift check the hook loads from beside itself at spec-gatekeeper's APPROVED (#228).
-const DRIFT_FILE = 'speckit-drift.mjs';
+const DRIFT_FILE = 'speckit-drift.mjs';// 014: the modules the team ships, installed to <dir>/speckit-modules/ for the hook's `module` mode and `check --module`.
+// A checkout without the folder (a partial copy) ships none.
+const MODULES = (() => { try { return fs.readdirSync(path.join(SRC, 'modules')); } catch { return []; } })()
+  .filter((n) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.md$/.test(n)).sort();
+
 const AGENTS = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer', 'patcher'];
 // settings.json gates for the main session. Agent-scoped hooks live in each agent's frontmatter.
 const SETTINGS_GATES = [
@@ -256,6 +262,7 @@ function files() {
     ...ROLE_SKILLS.map((role) => ({ src: `agents/${role}.md`, dst: path.join(claudeDir, 'skills', `speckit-role-${role}`, 'SKILL.md'), role })),
     { src: `hooks/${HOOK_FILE}`, dst: path.join(claudeDir, 'hooks', HOOK_FILE) },
     { src: `hooks/${DRIFT_FILE}`, dst: path.join(claudeDir, 'hooks', DRIFT_FILE) },
+    ...MODULES.map((n) => ({ src: `modules/${n}`, dst: path.join(claudeDir, 'speckit-modules', n) })),
   ];
 }
 
@@ -628,7 +635,7 @@ if (collisions.length && !force) {
 console.log(`Installing the Spec Kit agent team into ${claudeDir}\n`);
 // Recorded before anything is written: which of these directories this install creates.
 const createdDirs = [...new Set([...(manifest?.createdDirs ?? []),
-  ...['agents', 'hooks', 'skills'].filter((d) => !fs.existsSync(abs(d)))])];
+  ...['agents', 'hooks', 'skills', 'speckit-modules'].filter((d) => !fs.existsSync(abs(d)))])];
 const forceBackups = [...(manifest?.forceBackups ?? [])];
 for (const { dst } of files()) {
   if (collisions.includes(dst)) {
@@ -871,6 +878,7 @@ function installHost() {
     ...AGENTS.map((role) => ({ src: `agents/${role}.md`, dst: at('agents', `${role}.toml`), role })),
     ...['speckit-team', 'speckit-triage', 'speckit-patch'].map((n) => ({ src: `skills/${n}/SKILL.md`, dst: at('skills', n, 'SKILL.md') })),
     ...[HOOK_FILE, DRIFT_FILE, 'speckit-hosts.mjs'].map((n) => ({ src: `hooks/${n}`, dst: at('hooks', n) })),
+    ...MODULES.map((n) => ({ src: `modules/${n}`, dst: at('speckit-modules', n) })),
   ];
   const rolesFile = at('hooks', 'speckit-roles.json');
 
@@ -957,7 +965,7 @@ function installHost() {
   const checkedOn = (() => { try { return JSON.parse(fs.readFileSync(path.join(SRC, 'package.json'), 'utf8')).config?.[host] ?? null; } catch { return null; } })();
   console.log(`Installing the Spec Kit agent team for Codex into ${dir}\n`);
   // Recorded before anything is written: which of these folders this install creates, innermost first.
-  const createdDirs = [...new Set([...(record?.createdDirs ?? []), ...['agents', 'hooks', 'skills', '.'].filter((d) => !fs.existsSync(at(d)))])];
+  const createdDirs = [...new Set([...(record?.createdDirs ?? []), ...['agents', 'hooks', 'skills', 'speckit-modules', '.'].filter((d) => !fs.existsSync(at(d)))])];
   const forceBackups = [...(record?.forceBackups ?? [])];
   for (const [dst, text] of rendered) {
     if (collisions.includes(dst)) {

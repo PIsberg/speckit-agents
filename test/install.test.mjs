@@ -1944,6 +1944,37 @@ test('006 T019 #431: README "The pipeline" names product-owner\'s questions and 
   assert.doesNotMatch(alt[1], /which team/i, 'alt text names no team question');
 });
 
+// 014 T008: speckit-team SKILL.md takes --module, checks each module before any launch, writes a Module: line after
+// Project: in every launch prompt and never the block; the in-session modes follow a module only while acting as a role
+// it names (D1 A); speckit-patch refuses the flag (C7).
+test('014 T008 FR-001 FR-007 FR-011 FR-012: speckit-team skill parses --module, checks before launch, writes the Module: line', () => {
+  const skill = teamSkill();
+  assert.match(skill.split('\n').find((l) => l.startsWith('argument-hint:')), /\[--module <name>(\[,<name>\.\.\.\])?\]/);
+  assert.match(sectionHead(skill, '## Team'), /--module/, 'the leading-flags sentence of ## Team names --module');
+
+  const mod = flat(skillSection(skill, '## Module'));
+  assert.match(mod, /check team --module '<names>'/);
+  assert.match(mod, /--project/, 'combined with --project in the one check call');
+  assert.match(mod, /exit 1[^.]*stop[^.]*nothing launched|stop with nothing launched/i);
+  assert.match(mod, /Module <name>|`Module /, "tells the user each block's Module header line");
+
+  const handoffs = flat(skillSection(skill, '## Handoffs'));
+  assert.match(handoffs, /`?Module:`? line[^.]*after[^.]*`?Project:`?/i);
+  assert.match(handoffs, /never paste[^.]*module|module[^.]*never paste/i);
+
+  for (const h of ['## Skill agents', '## No agents']) {
+    assert.match(flat(skillSection(skill, h)), /module[^.]*only while acting as a role it names/i, h);
+  }
+
+  const twin = /^Module: ?([A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:, ?[A-Za-z0-9][A-Za-z0-9_-]{0,63})*)[ \t]*$/m;
+  const sample = skill.match(/^ *Module: [A-Za-z0-9_, -]+$/m)?.[0]?.trim();
+  assert.ok(sample && twin.test(sample), `sample Module line "${sample}" matches the hook's C6 pattern`);
+
+  const patch = fs.readFileSync(path.join(path.dirname(INSTALL), 'skills', 'speckit-patch', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(flat(patch), /--module[^.]*modules apply to \/speckit-team only/);
+  const inv = fs.readFileSync(path.join(path.dirname(INSTALL), 'docs', 'INVARIANTS.md'), 'utf8');
+  assert.match(inv, /Module:/, 'docs/INVARIANTS.md names the Module: twin');
+});
 // 007 T010: speckit-team SKILL.md parses --project, validates with the project CLI mode,
 // writes the Project: line in every launch prompt when the flag was given, and never pastes the block.
 test('007 T010 FR-002 FR-003 FR-005 FR-007 FR-011 FR-015: speckit-team skill parses --project, checks before launch, writes Project: line', () => {

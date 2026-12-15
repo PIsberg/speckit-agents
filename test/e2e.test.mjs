@@ -505,6 +505,25 @@ test("#268: the agents that write get only the project's instructions, whole, fr
   }
 });
 
+// 014 T007 FR-007: a module reaches only the agents it names, through the same SubagentStart hook as the project's
+// instructions. With SPECKIT_E2E_NO_HOOK=1 test-writer gets no module text and this fails.
+test('014 T007 FR-007: a Module line hands a repository module to the role it names and to no other agent', { skip: noClaude, timeout: 180_000 }, async () => {
+  const s = setup();
+  s.write('.specify/modules/tw.md', '---\nroles: test-writer\n---\nE2E MODULE TEXT\n');
+  git(s.repo, 'add', '-A');
+  git(s.repo, 'commit', '-qm', 'module');
+  const launch = (type, marker) => call('Agent', { description: type, subagent_type: type, prompt: `${marker}: go\nModule: tw`, run_in_background: false });
+  const r = await session(s, {
+    [MAIN]: [launch('test-writer', 'e2e writer'), launch('spec-auditor', 'e2e auditor')],
+    'e2e writer': [say('RED')],
+    'e2e auditor': [say('No findings.\nVERDICT: PASS')],
+  });
+  const context = (k) => strings(r.requests[k][0] ?? []).join('\n');
+  assert.ok(context('e2e writer').includes('E2E MODULE TEXT'), `test-writer gets the module: ${story(r)}`);
+  assert.ok(context('e2e writer').includes('Module tw (repository): applies to test-writer'), 'with its header line');
+  assert.ok(r.requests['e2e auditor'][0], `spec-auditor was launched: ${story(r)}`);
+  assert.doesNotMatch(context('e2e auditor'), /E2E MODULE TEXT/, 'a role the module does not name starts without it');
+});
 // Claude Code moves a hook's additionalContext of 10,000 characters or more to a file and shows its first 2 KB
 // (2.1.333: 8,928 characters came whole, 10,158 did not). Project files that big are named for the agent to read.
 test('#268: project instructions too long for the hook are named for the agent to read, never cut by Claude Code', { skip: noClaude, timeout: 180_000 }, async () => {

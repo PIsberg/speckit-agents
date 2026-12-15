@@ -6,7 +6,7 @@ import {
   COLOR, ENDED_UNREPORTED, GLYPH, MAX_RED, MISSING, TONE_COLOR, TONE_GLYPH, wordColor, bandLayout, bar, boardText, current,
   NO_STATS, addUsage, agentStats, costBar, COST_REFERENCE, dollars, readUsage, statsView,
   derivePhases, featureDir, fingerprint, fingerprintFiles, nextStep, nextTask, outcomeOf, parseTasks, redCount,
-  ancestors, clearFailedText, clearText, noticeText, roleColor, since, spinnerAt, statusLine, taskSections, taskWindow, teamRole, toneOf,
+  ancestors, clearFailedText, clearText, noticeText, parseBreakdown, roleColor, since, spinnerAt, statusLine, storySections, taskSections, taskWindow, teamRole, toneOf,
 } from './model'
 import type { TaskSection } from './model'
 import { NotKept, TIPS_LINE, addPrompt, configDirOf, forgetAll, forgetGoneFolders, isRecorded, keepAtVersion, memoryFileFor, memoryNoticeText, memoryRows, memoryText, parseMemory, pinNote, removeNote, resumeLine, setHistory, setStatus, statVersion } from './memory'
@@ -188,6 +188,7 @@ async function snapshot($: EngineInterface, at: Repo, isTeamStart = false): Prom
   const hasRecord = state !== undefined && (await Promise.all(['verdicts', 'retries', 'ends'].map(dir =>
     $.fs.exists(`${state}/${dir}/${name}.json`).catch(() => false)))).some(Boolean)
   const isStandalone = !(hasRecord || gate || (await read($, teamFeatures)).includes(teamKey(at, feature)))
+  const breakdown = parseBreakdown(spec, name)
 
   return {
     notice: '',
@@ -203,6 +204,8 @@ async function snapshot($: EngineInterface, at: Repo, isTeamStart = false): Prom
       isRetryUnreadable,
       fingerprint: fp,
       ...(isStandalone ? { isStandalone } : {}),
+      // 014: the Jira module's breakdown; absent for any other feature, so the board is as before (FR-025).
+      ...(breakdown ? { breakdown } : {}),
     },
   }
 }
@@ -422,7 +425,7 @@ function paneRows(b: SpeckitBoard | null, team: readonly SpeckitAgent[], isAll: 
   if (!b) return 2
   // The cleared pane: its title, its line and the buttons.
   if (isClearedNow) return 5
-  const taskCount = taskSections(b.tasks, isAll).reduce((n, s) => n + 1 + (s.isOpen ? s.tasks.length : 0), 0)
+  const taskCount = taskRows(b, isAll).rows.length
   const stats = fit.isStatsShown ? 2 + fit.gap : 0
   const phases = fit.isPhasesWhole ? b.phases.length : 1
   if (b.isStandalone) return 2 + phases + stats + 1 + taskCount + 3 * fit.gap
@@ -457,10 +460,13 @@ function teamShown(team: readonly SpeckitAgent[], fit: PaneFit): SpeckitAgent[] 
 
 // #346: the task list as the pane draws it, one entry a row: each section's title, then its tasks while
 // it is open. `focus` is the next task's row, or 0.
-type TaskRow = { section: TaskSection } | { section: TaskSection; task: SpeckitTask }
+type TaskRow = { epic: string } | { section: TaskSection } | { section: TaskSection; task: SpeckitTask }
 function taskRows(b: SpeckitBoard, isAll: boolean): { rows: TaskRow[]; focus: number } {
   const next = nextTask(b.tasks)
-  const rows = taskSections(b.tasks, isAll).flatMap((section): TaskRow[] => [{ section }, ...(section.isOpen ? section.tasks.map(task => ({ section, task })) : [])])
+  // 014: a feature the Jira module shaped lists its epic, then its tasks by story (FR-023).
+  const sections = b.breakdown ? storySections(b.breakdown, b.tasks, isAll) : taskSections(b.tasks, isAll)
+  const rows = [...(b.breakdown ? [{ epic: b.breakdown.epic }] : []),
+    ...sections.flatMap((section): TaskRow[] => [{ section }, ...(section.isOpen ? section.tasks.map(task => ({ section, task })) : [])])]
   return { rows, focus: Math.max(0, rows.findIndex(r => 'task' in r && r.task === next)) }
 }
 
@@ -1031,6 +1037,7 @@ export const register: Register = on => {
             </Box>
           )}
           {tasksView.rows.slice(tasksView.start, tasksView.end).map(r => {
+            if ('epic' in r) return <Text key="epic" bold wrap="truncate-end">{`epic ${r.epic}`}</Text>
             const s = r.section
             if (!('task' in r)) {
               const state: SpeckitPhaseState = s.done === s.total ? 'done' : s.done > 0 ? 'active' : 'todo'

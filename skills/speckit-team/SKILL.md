@@ -2,7 +2,7 @@
 # speckit-agents: managed by install.mjs. Edit the source repo and reinstall, not this copy.
 name: speckit-team
 description: Run a feature through the Spec Kit agent team, product-owner to spec-gatekeeper, stopping where a human decides.
-argument-hint: "[--team <role>,<role>...|?|noagents|skill-agents|hybrid] [--security] [--load-test] [--project <name>] [--yes] [--side-by-side] <feature idea>"
+argument-hint: "[--team <role>,<role>...|?|noagents|skill-agents|hybrid] [--security] [--load-test] [--project <name>] [--module <name>[,<name>...]] [--yes] [--side-by-side] <feature idea>"
 disable-model-invocation: true
 ---
 
@@ -83,6 +83,15 @@ project's instructions into any prompt: the hook injects them as `additionalCont
 `SubagentStart`. Commit the approved files (spec, plan, tasks, the constitution) in the message of
 the next launch, whichever role it is.
 
+When modules are active (the `--module` flag was given), every launch prompt of every role and every fix
+round carries one `Module:` line after the `Project:` line (after the `Team:` and `Unbuilt:` lines when no
+project is active), naming the modules as typed, for example:
+
+    Module: jira
+
+Never paste a module's block or text into any prompt: the hook gives each module to the roles its
+frontmatter names, at `SubagentStart`. Without the flag, no prompt carries a `Module:` line.
+
 ## Pace
 Wait for the user only where a step says **Stop:**, or where it says to hand something to the
 user. Everywhere else, launch the next agent as soon as the report you need is in: do not ask
@@ -91,7 +100,8 @@ the background (see Handoffs). AskUserQuestion takes at most 4 questions per cal
 in as many calls as it takes, all before the next launch.
 
 ## 0. Preconditions
-- Run `node "{{HOOK}}" check team` in one Bash call with nothing else in it; with `--project <name>`, after
+- Run `node "{{HOOK}}" check team` in one Bash call with nothing else in it; with `--module <names>`, add `--module '<names>'`
+  to that call (`## Module`); with `--project <name>`, after
   `## Project` step 1, run `node "{{HOOK}}" check team --project '<name>'` instead, which also prints the
   project block. On exit 1, show its lines and
   stop with nothing launched: the team that would run is not this install alone (#230), the repository
@@ -113,7 +123,7 @@ in as many calls as it takes, all before the next launch.
   Then go on.
 
 ## Team
-`--team`, `--security`, `--load-test`, `--project`, `--yes` and `--side-by-side` lead the arguments before the request text, in any order (`--team <roles> --project <name>`, `--security <request>`, etc.), each at most once. One of them after the request text has started is request text.
+`--team`, `--security`, `--load-test`, `--project`, `--yes` and `--side-by-side` lead the arguments before the request text, in any order (`--team <roles> --project <name>`, `--security <request>`, etc.), each at most once. One of them after the request text has started is request text. `--module` leads with them, under the same rules.
 
 `--team` counts only as the first word of the arguments (or the first word after the other leading flags): `--team <role>[,<role>...] <request>`. The
 role list is the words after it up to and including the first word that does not end in a comma
@@ -186,7 +196,7 @@ Only when the arguments start `--team noagents`. You run Spec Kit's own skills i
 Agent call at all, and no `Team:` line. Tell the user in one line that no agent runs, so the audit,
 the verification and every agent hook are skipped, and step 0b with them. Step 0 holds, except its
 Agent tool check. Wait only at the two stops below.
-1. **Spec.** If a project is active, read the block first from the `project` CLI output and follow the block (the project's instructions and knowledge files). The project block applies to this request only: a later request in the same conversation without the flag disregards it. Invoke the `speckit-specify` skill with the request text. Ask each open question (a
+1. **Spec.** If a project is active, read the block first from the `project` CLI output and follow the block (the project's instructions and knowledge files). The project block applies to this request only: a later request in the same conversation without the flag disregards it. With `--module`, follow each module's block from the `check` output, a module only while acting as a role it names (product-owner while you write the spec, architect while you plan). Invoke the `speckit-specify` skill with the request text. Ask each open question (a
    `[NEEDS CLARIFICATION]` marker; at most 5, the most impactful first) with AskUserQuestion,
    recommended answer first, and write each answer into the requirement it settles and under
    `## Clarifications` as `- Q: <question> → A: <answer>`. The work goes on a feature branch, as in
@@ -204,10 +214,10 @@ Agent tool check. Wait only at the two stops below.
    instead of roles.
 
 ## Skill agents
-Only after `--team skill-agents` was typed; the hook's start message says what is and is not enforced, so do not repeat it: add the one-line team notice of `## Team`. Steps 0 to 7 run as written, with no Agent call: each step's launch of a role is one Skill call to `speckit-role-<role>`, with `args` the role's Inputs from `## Handoffs`. Say in one line naming the role what you call, then call it. Run one role at a time, one role per response, never two in one message: the side by side launches of step 4-5 run one after the other, each after the previous role's report, and `--side-by-side` does not apply. The architect revision after product-owner's `Spec:` lines is the same Skill call. A role the user answered a question for, or that goes on in a later turn, is called again: its lane runs from that call. Read the report as the agent's report, the message before your next call; after any role's report, the next Skill call starts its `args` with that report's last line (`VERDICT: PASS`, `RED`, `RESULT: STUB`, `RESULT: GREEN`, `APPROVED`), never an earlier role's; steps 1 to 6 stop where they stop and hold for the user as written. `--project <name>`: the block is already in this session from `## Project` step 2; every role follows it as `## No agents` step 1 does, so never paste it into a Skill call's `args`. With `--security`, security-reviewer runs at both points, the spec and the result. With `--load-test`, load-tester runs as `speckit-role-load-tester` at step 5b. Count RED yourself: 3 rounds ending `RESULT: RED` in a row go to the user. Run the audit and its verdict before test-writer, implementer and spec-gatekeeper; the hook denies a call until VERDICT: PASS. The hook stops writes outside each role's lane and records spec-auditor's verdict and spec-gatekeeper's word. Nothing runs before it writes: a role calls the Skill before it writes.
+Only after `--team skill-agents` was typed; the hook's start message says what is and is not enforced, so do not repeat it: add the one-line team notice of `## Team`. Steps 0 to 7 run as written, with no Agent call: each step's launch of a role is one Skill call to `speckit-role-<role>`, with `args` the role's Inputs from `## Handoffs`. Say in one line naming the role what you call, then call it. Run one role at a time, one role per response, never two in one message: the side by side launches of step 4-5 run one after the other, each after the previous role's report, and `--side-by-side` does not apply. The architect revision after product-owner's `Spec:` lines is the same Skill call. A role the user answered a question for, or that goes on in a later turn, is called again: its lane runs from that call. Read the report as the agent's report, the message before your next call; after any role's report, the next Skill call starts its `args` with that report's last line (`VERDICT: PASS`, `RED`, `RESULT: STUB`, `RESULT: GREEN`, `APPROVED`), never an earlier role's; steps 1 to 6 stop where they stop and hold for the user as written. `--project <name>`: the block is already in this session from `## Project` step 2; every role follows it as `## No agents` step 1 does, so never paste it into a Skill call's `args`. `--module <names>`: each module's block is in this session from `## Module`; follow a module only while acting as a role it names, and never paste it into a Skill call's `args`. With `--security`, security-reviewer runs at both points, the spec and the result. With `--load-test`, load-tester runs as `speckit-role-load-tester` at step 5b. Count RED yourself: 3 rounds ending `RESULT: RED` in a row go to the user. Run the audit and its verdict before test-writer, implementer and spec-gatekeeper; the hook denies a call until VERDICT: PASS. The hook stops writes outside each role's lane and records spec-auditor's verdict and spec-gatekeeper's word. Nothing runs before it writes: a role calls the Skill before it writes.
 
 ## Hybrid
-Only after `--team hybrid` was typed; the hook's start message says what is and is not enforced, so do not repeat it: add the one-line team notice of `## Team`. product-owner, architect, test-writer and implementer run as `## Skill agents` says: each launch of one is one Skill call to `speckit-role-<role>`, one role per response, and you count its RED. Never launch one of them as an agent: that ends the mode. spec-auditor, spec-gatekeeper, security-reviewer (with `--security`) and load-tester (with `--load-test`) are Agent launches in the foreground, as steps 1 to 6 say without `--team`, with no `Team:` line; the hook denies their role skills. Read a gate's report as the agent's report; its launch closes the writer role before it. A gate's launch prompt starts with the writer role's report's last line (`RESULT: GREEN`, `RED`) on a line of its own, as the next Skill call's `args` would: the hook reads the word there and takes the line out, so the gate never sees it. Side-by-side slices are not built: `--side-by-side` does not apply. `--project <name>`: the writer roles follow the block in this session as in `## Skill agents`; every Agent launch carries the `Project:` line.
+Only after `--team hybrid` was typed; the hook's start message says what is and is not enforced, so do not repeat it: add the one-line team notice of `## Team`. product-owner, architect, test-writer and implementer run as `## Skill agents` says: each launch of one is one Skill call to `speckit-role-<role>`, one role per response, and you count its RED. Never launch one of them as an agent: that ends the mode. spec-auditor, spec-gatekeeper, security-reviewer (with `--security`) and load-tester (with `--load-test`) are Agent launches in the foreground, as steps 1 to 6 say without `--team`, with no `Team:` line; the hook denies their role skills. Read a gate's report as the agent's report; its launch closes the writer role before it. A gate's launch prompt starts with the writer role's report's last line (`RESULT: GREEN`, `RED`) on a line of its own, as the next Skill call's `args` would: the hook reads the word there and takes the line out, so the gate never sees it. Side-by-side slices are not built: `--side-by-side` does not apply. `--project <name>`: the writer roles follow the block in this session as in `## Skill agents`; every Agent launch carries the `Project:` line. `--module <names>`: the writer roles follow each module in this session only while acting as a role it names; every Agent launch carries the `Module:` line.
 
 ## Project
 `--project` takes exactly the next word: `--project <name>`. If given without `<name>` (or with a missing name) or twice, refuse before any launch: say why and list available projects by running `node "{{HOOK}}" project`.
@@ -226,6 +236,17 @@ Before anything is launched:
    - Otherwise, show what it printed and stop before any launch.
 4. If it exits 0 with a line that starts `Project <name>:`, tell the user in one line the start notice
    from that header line (for example, `Project billing: 2 knowledge files, instructions 812 bytes.`).
+
+## Module
+`--module` takes exactly the next word: `--module <name>[,<name>...]`, a comma list with no spaces. Given
+twice or with no name, refuse before any launch: say why and list the modules by running `node "{{HOOK}}" module`.
+A module is a way of working, `.specify/modules/<name>.md` or one the team ships (`jira`), that the hook gives
+to the roles its frontmatter names.
+
+Before anything is launched, step 0's call is `check team --module '<names>'` (with `--project '<name>'` in the
+same call when both flags were given), which prints each module's block after the project's. On exit 1, show
+the line it printed and stop with nothing launched. On exit 0, tell the user in one line the header line of
+each module's block (`Module <name> (<source>): applies to <roles>; <n> bytes.`).
 
 ## 0b. Constitution (only while it is the template)
 Run this step only when the team has architect, spec-auditor or spec-gatekeeper, the roles that
@@ -416,6 +437,6 @@ If security-reviewer is in the team: after spec-gatekeeper verification (or afte
 
 ## 7. Hand over
 Open the PR per the git rules in CLAUDE.md (do not merge), and watch CI until it is green.
-Report the active project (when one was active), the roles that ran with each one's verdict (including security-reviewer and load-tester when opted in; load-tester not asked for gets no skipped row), a row for each other absent role as skipped, the stash of an accepted load-test FAIL (the load tests it holds and how to restore them), the
+Report the active project and modules (when one was active), the roles that ran with each one's verdict (including security-reviewer and load-tester when opted in; load-tester not asked for gets no skipped row), a row for each other absent role as skipped, the stash of an accepted load-test FAIL (the load tests it holds and how to restore them), the
 unticked tasks and anything still open. In a run with implementer, no active feature and on main or
 master, say the retry limit was the skill's count, not the hook's.

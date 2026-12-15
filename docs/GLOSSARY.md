@@ -15,6 +15,8 @@ Words this repository uses in a sense of its own. Where a README section explain
   goes; the architect makes only those edits. `--models fast` runs it on haiku.
 - **drift**: a finished feature's ticked test task citing a requirement ID that none of its tests cite any more
   ([Checking old features for drift](../README.md#checking-old-features-for-drift)).
+- **epic**, **story**, **task**: under the Jira module, a feature is an epic of 1 to 8 stories, each a user story of
+  `spec.md` with 1 to 10 tasks labelled `[US<n>]` in `tasks.md` ([Modules](../README.md#modules)).
 - **fast track**: `/speckit-patch`: one `patcher` pass for a small change, at most 30 production lines and 2 files,
   protected paths denied, the working tree only ([The fast track](../README.md#the-fast-track)).
 - **full flow**: an end-to-end case that runs `/speckit-team` from the request to `APPROVED` against the fake API,
@@ -37,6 +39,9 @@ Words this repository uses in a sense of its own. Where a README section explain
   `--team noagents` ([architecture/team-modes.md](architecture/team-modes.md)).
 - **managed marker**: the line `speckit-agents: managed by install.mjs` in every file the installer writes; install
   and uninstall tell their files from the user's by it.
+- **module**: a Markdown file of a way of working, `.specify/modules/<name>.md` or shipped in `speckit-modules/`, named
+  for a run with `--module <name>` and given only to the roles its `roles:` line names (feature 014,
+  [Modules](../README.md#modules)).
 - **NO_HOOK**: `SPECKIT_E2E_NO_HOOK=1`, which installs `process.exit(0)` as the hook, so a case that proves a hook
   fires fails.
 - **Open Questions**, **Open Decisions**: `spec.md`'s questions for the user and `plan.md`'s decisions, each with
@@ -54,6 +59,8 @@ Words this repository uses in a sense of its own. Where a README section explain
 - **send back**: a hook blocking a role's Stop or handback once, with the reason; a second one goes through.
 - **settings gates**: `SETTINGS_GATES` in `install.mjs`, the hook entries installed in `settings.json` rather than in
   an agent's frontmatter.
+- **shared work**: a task that serves more than one story, labelled `[SHARED]` in `tasks.md`; the board draws it
+  first, under `Shared work`.
 - **slice**: the tasks of a round marked `[P]`, which touch disjoint files; built one loop per slice, one at a time
   or side by side in worktrees ([Building in slices](../README.md#building-in-slices), [Parallel slices](../README.md#parallel-slices)).
 - **`Spec:` line**: in an option of an open decision, a line of `spec.md` as it is and its new wording, applied when

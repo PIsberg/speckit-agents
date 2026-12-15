@@ -88,6 +88,7 @@ idea ─► product-owner ─► architect ─► spec-auditor ─► per round:
     - [Writers as skills, gates as agents (`--team hybrid`)](#writers-as-skills-gates-as-agents---team-hybrid)
   - [The fast track](#the-fast-track)
   - [Project knowledge](#project-knowledge)
+  - [Modules](#modules)
   - [Guardrails](#guardrails)
   - [The audit gate](#the-audit-gate)
   - [The retry limit](#the-retry-limit)
@@ -1203,6 +1204,92 @@ This creates `.specify/projects/<name>/instructions.md` with a template. If you 
 - **Verified by unit and end-to-end tests:** CLI output, limits, sorting and formatting in [`test/hook.test.mjs`](test/hook.test.mjs); fast track budget independence in [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs); skill argument parsing, prompt generation and refusal checks in [`test/install.test.mjs`](test/install.test.mjs); live context injection in [`test/e2e.test.mjs`](test/e2e.test.mjs).
 - **Not verified at all:** multi-agent interactions under extreme project instructions that actively try to socially engineer subagents to bypass lane checks.
 
+### Modules
+
+A module is a Markdown file that describes a way of working, such as how to break an epic into stories and
+tasks. Name one or more for a run with `--module <name>[,<name>...]`:
+
+```sh
+/speckit-team --module jira Let customers pay an invoice by card
+/speckit-team --project billing --module jira Add refunds to invoice payments
+```
+
+`--module` leads the arguments with the other flags, at most once, as a comma list with no spaces.
+`/speckit-patch` refuses it: modules apply to /speckit-team only.
+
+#### Where modules come from
+
+- `.specify/modules/<name>.md` in the repository, written by you.
+- `<install dir>/speckit-modules/<name>.md`, shipped with the team. The installer writes [`modules/jira.md`](modules/jira.md)
+  there and removes the folder on `--uninstall`.
+
+A repository module wins over a shipped one of the same name. `node hooks/speckit-team.mjs module` lists them with
+their source (`Modules: jira (shipped).`), and `module <name>` prints the block an agent gets.
+
+#### The file
+
+```markdown
+---
+roles: product-owner, architect, spec-auditor
+---
+# The way of working, as the named roles should follow it
+```
+
+The frontmatter's `roles:` line names the team roles that get the module. The frontmatter never reaches an agent.
+
+#### What an agent gets
+
+Step 0's `check team --module '<names>'` (with `--project '<name>'` in the same call) refuses a bad module before
+anything is launched, and prints each module's block after the project's. Every launch prompt then carries a
+`Module: <names>` line after `Project:`, never the text. At the launch the hook records the names for the session;
+at `SubagentStart` it gives each module's block, after the project block, to the agents whose role the module names,
+and to no other. A module deleted or grown past the limit between the launch and the start is named in a message,
+and the agent starts without it. In `--team skill-agents`, in `--team hybrid` (the writer roles) and in
+`--team noagents` the session holds every module's block and follows a module only while acting as a role it names
+([Known limits](#known-limits)).
+
+#### Limits and precedence
+
+- **Name**: the project name pattern, `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
+- **Size**: at most 16,384 bytes a module. A symlink is refused, never followed.
+- **Precedence**: the constitution, the guardrails, the request and the project's instructions take precedence over
+  a module. A module changes no lane and opens no gate, and its text never decides a guardrail.
+- **Read-only**: no role may write `.specify/modules/` (it is under `.specify/`) or the installed `speckit-modules/`;
+  a write to the installed one is denied for every scope rule.
+
+#### The Jira module
+
+`jira` (roles: product-owner, architect, spec-auditor) treats a feature as an epic of 1 to 8 stories, each story a
+user story of the spec with 1 to 10 tasks. product-owner checks the epic against a 7-area checklist before writing,
+asks one question for each area it leaves open before any question of its own, at most 5 in all, and never
+settles an open area as an assumption ([#602](https://github.com/PIsberg/speckit-agents/issues/602)); it writes each story with a goal statement and at least 2
+Given/When/Then criteria, and puts the line `**Modules**: jira` under the spec's `**Status**`. The architect labels
+every task `[US<n>]` or `[SHARED]`. spec-auditor raises a missing line, a task without a story, more than 8 stories
+or more than 10 tasks a story. The board then draws the breakdown ([What it draws](#what-it-draws)).
+
+#### Writing a module
+
+Add `.specify/modules/<name>.md` with a `roles:` line, check it with `node hooks/speckit-team.mjs module <name>`, and
+commit it. A module never changes during a run: no role may edit it, so report what should change instead.
+
+#### What was verified
+
+- **By unit tests**: the `module` mode, its refusals, the installed module, `check --module`, the session record and
+  the blocks at `SubagentStart` in [`test/modules.test.mjs`](test/modules.test.mjs); the skill text in
+  [`test/install.test.mjs`](test/install.test.mjs); the board's breakdown in [`mods/speckit-board/tests/`](mods/speckit-board/tests/).
+- **By an end-to-end test**: a module reaches test-writer, the role it names, and not spec-auditor, in the real
+  Claude Code against a fake API ([`test/e2e.test.mjs`](test/e2e.test.mjs), `014 T007`).
+- **Live, once (2026-12-15, Claude Code 2.1.347, feature 014 T015)**: a real `/speckit-team --module jira` run through
+  the spec and plan stops ([Live results](docs/live-results.md#modules)). The module reached product-owner and
+  architect; the story, criteria, label and size rules held; no question asked about what the epic stated. It did not
+  hold that the questions come from the checklist: all 4 were about the product's behaviour, and the open areas
+  (success measure, constraints, dependencies, deadlines) were settled as assumptions. The module's question rule
+  was reworded after it (#602) and has not been run live since. The board's breakdown was checked on the run's
+  files through its model, not on a live board.
+- **On a board in a session, at $0**: `node tools/live-board.mjs breakdown` opens `/speckit-board` on a fixture feature
+  with the `**Modules**: jira` line in a real Claude Code session against a fake API, and CI runs it on Linux
+  (#604; macOS off for now, #605). The fixture is written by hand, so it says nothing about how often a model keeps the module's rules.
+
 ### Guardrails
 
 Every guardrail is a mode of [`hooks/speckit-team.mjs`](hooks/speckit-team.mjs). In a repo without
@@ -1215,7 +1302,7 @@ alternating old and new, 2026-10-11). A `start` call takes 48 ms outside a Spec 
 without a project record, and 74 ms with one (mean of 20 runs each, p90 51 ms, 76 ms and 77 ms, 2026-10-15).
 
 Each row holds on Claude Code. Which hold on another assistant is in [docs/hosts.md](docs/hosts.md): on Codex
-21 hold, 9 are weaker and 2 are not available; Antigravity's install is not built. A row added here needs an entry
+22 hold, 9 are weaker and 2 are not available; Antigravity's install is not built. A row added here needs an entry
 in `GUARDRAILS` ([`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs)), or `test/hosts.test.mjs` fails.
 
 | Mode | Wired to | What it stops |
@@ -1238,11 +1325,12 @@ in `GUARDRAILS` ([`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs)), or `test
 | `lane tests` / `lane no-tests` | test-writer, implementer: Stop | finishing with out-of-lane changes, including ones made through Bash or already committed |
 | `lane only <prefixes>` | product-owner, architect: Stop | finishing with changes outside the prefixes of their `scope only` rule, including ones made through Bash or already committed ([#88](https://github.com/PIsberg/speckit-agents/issues/88)); for the architect, also finishing while a requirement `spec.md` defines is cited by no test task that names its test file and excused by none, sent back once naming it, as agent and as role ([#465](https://github.com/PIsberg/speckit-agents/issues/465)); and while its report's `Round <n>:` lines leave an unticked task of `tasks.md` out, sent back once naming the tasks, as agent and as role ([#482](https://github.com/PIsberg/speckit-agents/issues/482)) |
 | `lane none` | spec-auditor, spec-gatekeeper, security-reviewer: Stop | finishing with any changed file, including ones written through an interpreter or a package script that `scope none` cannot read, or through a link made after it checked ([#412](https://github.com/PIsberg/speckit-agents/issues/412), [#404](https://github.com/PIsberg/speckit-agents/issues/404)): spec-auditor and security-reviewer are sent back once, as the writers are; spec-gatekeeper, whose test runs may leave files, only gets a `WARNING` that `relay` hands the main session (009 D7, revised 2026-11-22). The `lane role` Stop of the three role skills does the same |
-| `start` | `settings.json`: `SubagentStart` of the nine agents | records where product-owner, architect and the three read-only agents start for their Stop's `lane only` and `lane none`, where load-tester starts for its Stop's `lane load`, and the files spec-auditor's audit starts from for `verdict` (#445); injects the session's project block as `additionalContext` for all nine when a project is active (007); gives architect, test-writer, implementer, spec-gatekeeper, load-tester and patcher a block of the repo's commands (the `test`, `lint`, `typecheck` and `build` scripts of `package.json` and the `run:` steps of `.github/workflows`, under 800 characters, none when the repo names none), so none spends its first turns reading those files ([#466](https://github.com/PIsberg/speckit-agents/issues/466)); gives product-owner, architect, test-writer, implementer, load-tester and patcher the project's `CLAUDE.md` files, their imports and `.claude/rules/`, which their `omitClaudeMd` leaves out, whole when the whole context stays under 10,000 characters and by name to read otherwise ([#268](https://github.com/PIsberg/speckit-agents/issues/268)); never decides |
+| `start` | `settings.json`: `SubagentStart` of the nine agents | records where product-owner, architect and the three read-only agents start for their Stop's `lane only` and `lane none`, where load-tester starts for its Stop's `lane load`, and the files spec-auditor's audit starts from for `verdict` (#445); injects the session's project block as `additionalContext` for all nine when a project is active (007); after it, the block of each module the session's `Module:` line named, to the roles that module names (014); for a recorded module gone or past its limit since the launch, a message, and the agent starts without it; gives architect, test-writer, implementer, spec-gatekeeper, load-tester and patcher a block of the repo's commands (the `test`, `lint`, `typecheck` and `build` scripts of `package.json` and the `run:` steps of `.github/workflows`, under 800 characters, none when the repo names none), so none spends its first turns reading those files ([#466](https://github.com/PIsberg/speckit-agents/issues/466)); gives product-owner, architect, test-writer, implementer, load-tester and patcher the project's `CLAUDE.md` files, their imports and `.claude/rules/`, which their `omitClaudeMd` leaves out, whole when the whole context stays under 10,000 characters and by name to read otherwise ([#268](https://github.com/PIsberg/speckit-agents/issues/268)); never decides |
 | `project <name> [--init]` | CLI | prints the formatted project block and knowledge file listing, enforcing size/file limits; `--init` creates the starter `instructions.md` |
-| `check` | CLI: the first step of `/speckit-team` and `/speckit-patch` | a run whose team is not this install alone: mixed builds, a second install of another build, a project install in a folder Claude Code has not trusted (exit 1, the skill stops); `note:` lines for the rest. `check team`, which `/speckit-team` runs, adds one `state:` line each for the working tree, the constitution (rules, template or missing) and the branch, so step 0 is one call ([#230](https://github.com/PIsberg/speckit-agents/issues/230), [Troubleshooting](#troubleshooting)). `--project <name>` after either adds the `project` mode's block, or exits 1 with its refusal line ([#338](https://github.com/PIsberg/speckit-agents/issues/338)) |
+| `module [<name>]` | CLI | lists the modules with their source, or prints one module's block; refuses a bad name, a symlink, a file over 16,384 bytes, a module naming no team role, or none of that name (014) |
+| `check` | CLI: the first step of `/speckit-team` and `/speckit-patch` | a run whose team is not this install alone: mixed builds, a second install of another build, a project install in a folder Claude Code has not trusted (exit 1, the skill stops); `note:` lines for the rest. `check team`, which `/speckit-team` runs, adds one `state:` line each for the working tree, the constitution (rules, template or missing) and the branch, so step 0 is one call ([#230](https://github.com/PIsberg/speckit-agents/issues/230), [Troubleshooting](#troubleshooting)). `--project <name>` after either adds the `project` mode's block, or exits 1 with its refusal line ([#338](https://github.com/PIsberg/speckit-agents/issues/338)); `--module <names>` adds each module's block after it, or exits 1 with the first refusal alone (014) |
 | `decisions --recommended` | CLI: the plan stop of `/speckit-team`, when every answer is the recommended option | hand-written edits at the plan stop: it records each answer in `plan.md` and applies the recommended options' `Spec:` lines to `spec.md`, or changes nothing and names the line it could not place (exit 1). The `Skill\|Agent` `gate` refuses a spec-auditor launch while `plan.md` still lists an open decision, so a failed record is not followed by an audit of an unsettled plan ([measurements](docs/measurements.md#the-plan-stop-in-one-call)) |
-| `clarifications --recommended` | CLI: the spec stop of `/speckit-team`, when every answer is the recommended one | a product-owner launch only to write answers that took every recommendation: it writes each question under `## Open Questions` of `spec.md` as `- Q: <question> → A: <answer>` under `## Clarifications`, `### Session <today>`, and drops the section, or changes nothing and names what it could not read (a question with no `(recommended)` option, a `[NEEDS CLARIFICATION]` marker left; exit 1). The `Skill\|Agent` `gate` refuses an architect or spec-auditor launch, agent or role skill, while `spec.md` still lists an open question ([#427](https://github.com/PIsberg/speckit-agents/issues/427)) |
+| `clarifications --recommended` | CLI: the spec stop of `/speckit-team`, when every answer is the recommended one | a product-owner launch only to write answers that took every recommendation: it writes each question under `## Open Questions` of `spec.md` as `- Q: <question> → A: <answer>` under `## Clarifications`, `### Session <today>` (or in place of a line already there for the same question, so an answer product-owner wrote early is not listed twice, [#603](https://github.com/PIsberg/speckit-agents/issues/603)), and drops the section, or changes nothing and names what it could not read (a question with no `(recommended)` option, a `[NEEDS CLARIFICATION]` marker left; exit 1). The `Skill\|Agent` `gate` refuses an architect or spec-auditor launch, agent or role skill, while `spec.md` still lists an open question ([#427](https://github.com/PIsberg/speckit-agents/issues/427)) |
 | `phase specify [<short-name>]`, `phase plan`, `phase analyze` | CLI: product-owner's and architect's first call on a first run, spec-auditor's on every launch | never decides. For spec-auditor, which edits nothing, a mandatory hook is named as not run, an optional one is not named, and no hook holds the setup back ([#531](https://github.com/PIsberg/speckit-agents/issues/531)). For the writers: It spares the setup-only responses of a first run (129 over 102 product-owner launches, 125 over 102 architect launches): it prints Spec Kit's installed skill with the extension hooks checked (an optional one named in a line, a mandatory one named to run, with its own skill's text), the setup run by the script the skill names and its JSON written into the Setup step, and for `specify` the feature directory made by Spec Kit's `create-new-feature`, unless a mandatory `before_specify` hook (the git extension's branch) runs first, when it names that one command instead. Whatever it cannot work out stays as the skill wrote it, under a `note:` line; it exits 1 only for a missing skill or an argument it does not take ([#461](https://github.com/PIsberg/speckit-agents/issues/461)) |
 | `relay` | `settings.json`: `PostToolUse` on `Agent` | never decides: hands the main session, as `additionalContext` after the Agent call returns, every message the team's hooks gave inside the subagents of its session (a lane `WARNING` at a second Stop, a lane check that could not run, a verdict not recorded, an `APPROVED` recorded as `REJECTED`), which otherwise reach only the subagent's transcript ([#231](https://github.com/PIsberg/speckit-agents/issues/231)) |
 | `ends --record APPROVED REJECTED` | spec-gatekeeper: PreToolUse `SubagentHandback`, and Stop | a report whose last line is not its verdict (refused once, never twice); `APPROVED` while the [drift check](#checking-old-features-for-drift) finds, in the active feature's `tasks.md`, a ticked test task citing an FR ID none of its test files holds, or an FR of its `spec.md` in no test line naming the feature's number that no task excuses with `No test: <reason>` ([#235](https://github.com/PIsberg/speckit-agents/issues/235)) (refused at every hand-back and once at Stop, then recorded as `REJECTED` with `claimed` and `drift`; `REJECTED` always passes, [#228](https://github.com/PIsberg/speckit-agents/issues/228)); records the accepted word. The same check runs on the spec-gatekeeper role in `--team skill-agents`: blocked once at its Stop, or the next role call denied once ([#351](https://github.com/PIsberg/speckit-agents/issues/351)). With test-writer and implementer in the team, the hook also runs the test-first check: `APPROVED` is refused while, among the feature's commits (from the one that added its `spec.md`, which a test committed with it counts in, [#580](https://github.com/PIsberg/speckit-agents/issues/580)), production code was committed before, or with, the first test-only commit (#486); only commits descending from the spec's commit are read, so a branch merged into the feature that does not hold it (`main` merged in for a fix), or `main`'s side of the feature merged into `main`, is left out, while a branch cut from the feature, as an implementer's worktree is, counts; in a shallow clone whose range reaches the boundary the check is unchecked, and it needs git 2.38 for `--ancestry-path`, reporting itself unchecked on an older git ([#582](https://github.com/PIsberg/speckit-agents/issues/582)). `APPROVED` is refused the same way when code was uncommitted in the tree the gatekeeper started on and still is, so its gates ran on files no commit holds: Markdown, `specs/`, `.specify/` and `.claude/` do not count, an untracked file counts unless it is build or test output (`coverage/`, `dist/`, `junit*.xml`), editor or OS state (`.vscode/`, `.DS_Store`) or a log (a missed `git add` counts), a lockfile an earlier gatekeeper run of the feature left does not count while it is as that run left it, nor does a file the gates write after the start; a resumed gatekeeper starts again at its first tool call, an `APPROVED` with no start record carries a note, the record carries `uncommitted`, and the main session asks the user whether to commit or stash them ([#573](https://github.com/PIsberg/speckit-agents/issues/573); unit-tested, not yet seen in a run). What a check cannot read, a spec defining no FR in a form it reads (#371), a missing test path a shallow clone cannot place ([#572](https://github.com/PIsberg/speckit-agents/issues/572)), a test-first check whose history stops at a shallow clone's boundary ([#578](https://github.com/PIsberg/speckit-agents/issues/578)), or one with no commit that adds the feature's `spec.md` (#580), does not refuse the word: it is recorded with a message naming what was not checked |
@@ -1750,6 +1838,12 @@ claude --plugin-dir <path to this checkout>/mods/speckit-board
 
   Inline above the prompt the pane asks for the rows it draws, rather than the third of the
   terminal it gets unasked.
+
+  A feature the [Jira module](#modules) shaped (its spec has `**Modules**: jira` before the first `## ` heading)
+  lists its breakdown in place of the plan's sections: `epic <title>` first, then `Shared work` (the `[SHARED]`
+  tasks), each story as `US<n> <title> · <priority>` with its count, by priority then number, and `no story` for a
+  task that names none. They fold and page as the sections do. Any other feature, or a spec the board cannot read,
+  draws as before (feature 014).
 - **A status line**, `001-greet · ○ audit · 0/6 tasks` after the plugin's name, which Claude Code
   puts first, and toasts when the audit passes, fails or goes stale, the retry limit is reached or
   the retry record cannot be read (the gate then blocks implementer, and build shows
@@ -1894,15 +1988,19 @@ the band's `[ clear ]`, sent as the mouse report a terminal sends for one, did t
 emptied the pane of its phases and tasks, leaving `cleared; refresh or the next team agent brings it
 back` and `[ refresh ] [ close ]` ([#150](https://github.com/PIsberg/speckit-agents/issues/150)); a
 first wording of both lines wrapped at 140 columns and failed L4.
-[`tools/live-board.mjs`](tools/live-board.mjs) repeats those checks, and CI runs it on Linux and macOS
-for every pull request ([CI](#ci)). The record is below. **Not seen live:** the status line updating
+[`tools/live-board.mjs`](tools/live-board.mjs) repeats those checks, and CI runs it on Linux
+for every pull request ([CI](#ci)) (macOS is off for now: no hosted runner picked the job up, [#605](https://github.com/PIsberg/speckit-agents/issues/605)). The record is below. **Not seen live:** the status line updating
 within the 4-second poll without a command.
 
 The memory pane and the resume row were seen live by `node tools/live-board.mjs memory` (checks M1 to M4: a prompt
 typed in the session is an open row in the pane, and a scroll key moves a list too long for it; before that prompt is
 sent the band draws the resume row with the seeded memory's open count, its newest open prompt and the feature's next
 step, and once it is sent the row is gone, [#545](https://github.com/PIsberg/speckit-agents/issues/545); CI runs it on
-Linux and macOS).
+Linux). The Jira module's breakdown is checked the same way by `node tools/live-board.mjs breakdown` (B1 to
+B4: on a feature whose spec has `**Modules**: jira`, the pane lists the epic, `Shared work` and the stories by priority,
+each with its count, puts the next task under its story and draws no phase heading, and a task ticked from Claude
+Code's `!` shell raises its story's count, [#604](https://github.com/PIsberg/speckit-agents/issues/604); CI runs it on
+Linux).
 
 The record: [Live results, The board](docs/live-results.md#the-board).
 
@@ -1910,26 +2008,27 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 994 tests:
+`npm test` runs 1023 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
 | [`test/hook.test.mjs`](test/hook.test.mjs) | 354 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 31 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
+| [`test/modules.test.mjs`](test/modules.test.mjs) | 27 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 11 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 15 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 13 of the 15 fail on Windows (12 of 14 elsewhere, where the PowerShell case is skipped), and the other two, the skills loaded and the untrusted hooks, depend on no hook |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
-| [`test/install.test.mjs`](test/install.test.mjs) | 184 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
+| [`test/install.test.mjs`](test/install.test.mjs) | 185 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 11 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 283 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 13 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566); and vhs 2 on Windows, refused before any folder is made (#592, Windows only) |
-| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 84 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
+| [`test/e2e.test.mjs`](test/e2e.test.mjs) | 85 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 5 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 29 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), a missing path a shallow clone cannot place, and the test-first check in one, reported as unchecked (#572, #578), the test-first check bounded to the feature's commits (#580) and a stub commit's type declarations (#581), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
-| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 13 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566), and vhs 2 refused on Windows, where it leaves stale cells, before any folder is made (#568; that run on Windows only) |
+| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 16 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), the breakdown variant's B1 to B4 among them (#604), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566), and vhs 2 refused on Windows, where it leaves stale cells, before any folder is made (#568; that run on Windows only) |
 | [`test/eval.test.mjs`](test/eval.test.mjs) | 45 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm` and a `ref:` arm's worktree at the commit its ref names now (moved, or refused under `--resume`), a run stopped at its limit or from outside taking its session with it (#565, stand-ins for `full-run.mjs` and `claude`), and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), and a skill file Antigravity reads whole in one read (46,080 bytes, 800 lines, #576), each shown failing on a violating skill |
 | [`test/full-run.test.mjs`](test/full-run.test.mjs) | 53 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, an `--out` that is not a run's folder (or holds the `--draft`) refused with nothing removed, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, the gate fixtures against the test-first check (#580), and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)); and `tools/factory.mjs` with stand-ins for `claude` and `gh`: its triage, its arguments, the issues it asks for, an issue's cost ceiling and a later round's share of it, a pull request's checks read as green, red, pending or absent (and waited for while not yet registered), the patch track's own heal prompt, a heal round that pushed nothing, and a session that left no pull request ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
@@ -2023,10 +2122,10 @@ is installed. It calls the file rather than `npx --no-install eslint` because, w
 `node_modules`, npx ran another eslint from its own cache (10.13.0, not the pinned one) and the hook passed
 (2026-10-24).
 
-A second job, `live-board`, runs the board's interactive checks on Linux and macOS
-([#116](https://github.com/PIsberg/speckit-agents/issues/116)): it installs vhs from its
+A second job, `live-board`, runs the board's interactive checks on Linux
+([#116](https://github.com/PIsberg/speckit-agents/issues/116); macOS is off for now: no hosted runner picked the job up, [#605](https://github.com/PIsberg/speckit-agents/issues/605)): it installs vhs from its
 release at the version and checksum the job's `env:` pins, and ffmpeg from apt or Homebrew (vhs 2 needs no ttyd), then runs
-`node tools/live-board.mjs`, `node tools/live-board.mjs pane` and `node tools/live-board.mjs memory`, a real interactive Claude Code
+`node tools/live-board.mjs`, `node tools/live-board.mjs pane`, `node tools/live-board.mjs memory` and `node tools/live-board.mjs breakdown`, a real interactive Claude Code
 session against the fake API ([Board mod](#board-mod-experimental)). A failed check fails the job and
 keeps the screens vhs wrote as an artifact.
 
@@ -2701,6 +2800,30 @@ The project's `instructions.md` file exceeds the 8,192-byte limit. Shorten the i
 
 A project may hold at most 100 knowledge files. Consolidate documents or remove unused ones.
 
+### "<name> is not a module name: letters, digits, - and _ only."
+
+The name given to `--module` or `module` breaks the name pattern `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`. Rename the file under `.specify/modules/` or fix the flag.
+
+### "no module <name> in .specify/modules/ or the team's modules."
+
+No repository module and no shipped one has that name. The line ends with the modules there are; `node hooks/speckit-team.mjs module` lists them. A shipped module is missing after an install from an older checkout: rerun `node install.mjs`.
+
+### "<path> is a symlink; a module must be a file."
+
+The hook never follows a link for a module. Replace the link with the file itself.
+
+### "module <name> is <n> bytes; the limit is 16384."
+
+A module may hold at most 16,384 bytes. Shorten it, or split it into two modules for different roles.
+
+### "module <name> names no roles: give its frontmatter a roles: line."
+
+The module has no frontmatter, or none with a `roles:` line. Start the file with `---`, `roles: <role>, <role>`, `---`.
+
+### "module <name> names <word>, which is not a team role"
+
+A word of the `roles:` line is not one of the eight team roles the message lists (patcher takes no modules). Fix the spelling or drop the word.
+
 ### Permission prompt on `node "{{HOOK}}" check team --project '<name>'`
 
 In an interactive session, Claude Code may prompt to confirm running the hook to check project context (`check --project '<name>'` under `/speckit-patch`, `project '<name>' --init` when creating one). Choose Allow to let the skill inspect the project.
@@ -2932,6 +3055,10 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
 - **A generated file git does not ignore counts as production.**
 - **Project knowledge files are indexed, not inlined.** Only `instructions.md` has its text injected into agent starting context. Knowledge files under `.specify/projects/<name>/` are listed in the block with path and size so agents can read them on demand with their read tools; they are not dumped into prompts up front.
 - **Project size limits are hard caps.** To prevent context bloat, `instructions.md` is strictly limited to 8,192 bytes and projects to 100 knowledge files.
+- **A module in the session is followed by prompt, not by hook.** As an agent, a role gets only the modules that name it.
+  In `--team skill-agents`, `--team hybrid` (the writer roles) and `--team noagents` the roles run in the main session,
+  which holds every active module's block; the skill tells it to follow a module only while acting as a role it names
+  (plan decision D1 A), and no hook checks that it does.
 - **One active project per command.** Passing multiple `--project` flags or invalid names is refused before any launch.
 - **`load-tester`: what is verified, and what is not.** The end-to-end tests fire its hook entries (the
   scope rule, the audit gate, the lane check, `ends`) against the real Claude Code and a fake API. That it
@@ -2985,6 +3112,7 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | [`hooks/speckit-team.mjs`](hooks/speckit-team.mjs) | every guardrail, in one script; its modes and where each runs: [docs/CAPABILITIES.md](docs/CAPABILITIES.md#hook-modes) |
 | [`hooks/speckit-drift.mjs`](hooks/speckit-drift.mjs) | the drift check and the test-first check (both unchecked where a shallow clone hides the history they read, #572, #578; the test-first check reads the feature's commits only, and is unchecked when no commit adds its `spec.md`, #580; a `stub:` commit's TypeScript declarations are no production code, #581), installed beside the hook and loaded at spec-gatekeeper's `APPROVED` (#228); `tools/drift.mjs` is its command line |
 | [`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs) | the host edge of feature 011: another assistant's hook payloads and answers translated to and from the form the hook decides on, and `GUARDRAILS`, what holds on which host ([docs/hosts.md](docs/hosts.md)). Read only when a hook command starts with `--host`; not installed for Claude Code, installed beside the hook by `--host codex` |
+| [`modules/`](modules/) | the modules the team ships, installed to `<install dir>/speckit-modules/`: [`jira.md`](modules/jira.md), the epic, story and task breakdown ([Modules](#modules)) |
 | [`skills/`](skills/) | the `/speckit-team` pipeline skill, the `/speckit-patch` fast-track skill and the advisory `/speckit-triage` skill, each in `<name>/SKILL.md` |
 | [`install.mjs`](install.mjs) | the installer; [`setup.sh`](setup.sh) and [`setup.ps1`](setup.ps1) only check for Node 22 or newer and call it |
 | [`mods/speckit-board/`](mods/speckit-board/) | the experimental [board mod](#board-mod-experimental) and its own tests |
@@ -3016,7 +3144,8 @@ wired. After changing what the board draws or what its buttons do, run `node too
 stale cells there, so the tool refuses vhs 2, #568; about 70 s, no model calls): it types the keys of feature 004's
 checks L3 to L6 into an interactive session, writes every screen as text, and prints each check's
 result. `node tools/live-board.mjs pane` presses the pane's `[ clear ]` instead of the band's, and
-`node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls.
+`node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls, and
+`node tools/live-board.mjs breakdown` opens the board on a feature the Jira module shaped (#604).
 A second argument names the work folder, which is removed first, so it must be new, empty or an earlier
 run's; any other is refused with nothing removed (#566).
 

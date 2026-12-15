@@ -114,6 +114,54 @@ test('the memory variant: each check fails on the screens that break it', () => 
   assert.deepEqual(failed(verdicts(join(MEM_SCREENS.map((s, i) => (i === 4 ? same : s))), { variant: 'memory' })), ['M2']);
 });
 
+// 014 (#604): the breakdown variant opens the board on a feature the Jira module shaped, ticks T005 from Claude Code's
+// own `!` shell and refreshes. The screens are cut from a run on Claude Code 2.1.347 (2026-12-15): the pane docks right
+// of the transcript, each of its rows after a │.
+const P = (...rows) => rows.map((r) => `${' '.repeat(77)}│${r}`);
+const BD_HEAD = ['SPEC KIT · 001-greet', 'next T002 [US2] Test that a paid invoice sends a receipt', '', '✓ spec   approved', '✓ plan', '✓ tasks  5 tasks'];
+const BD_BEFORE = ['epic Invoice payments', '✓ Shared work 1/1', '○ US2 Receive a receipt · P1 0/2', '  ▶ T002 [US2] Test that a paid invoice sends a receipt',
+  '  ○ T003 [US2] Send the receipt', '◐ US1 Pay an invoice by card · P2 1/2', '  ✓ T004 [US1] Test that paying by card marks the invoice paid', '  ○ T005 [US1] Card payment form'];
+const BD_AFTER = ['epic Invoice payments', '✓ Shared work 1/1', '○ US2 Receive a receipt · P1 0/2', '  ▶ T002 [US2] Test that a paid invoice sends a receipt',
+  '  ○ T003 [US2] Send the receipt', '✓ US1 Pay an invoice by card · P2 2/2'];
+const BD_BAND = '◆ 001-greet ✓ ✓ ✓ ◐ build │ ████░░░░░░ 2/5 [ board ] [ clear ] [ hide ]      │';
+const BD_SCREENS = [
+  screen('❯ /speckit-board', STATUS),
+  screen('❯ /speckit-board', '  ⎿  speckit-board: pane opened.', ...P(...BD_HEAD, '◐ build  ██████████░░░░░░░░░░░░░░ 2/5', '', ...BD_BEFORE), BD_BAND, STATUS),
+  screen('! cp .git/ticked-tasks.md specs/001-greet/tasks.md', '  ⎿  (Bash completed with no output)', ...P(...BD_HEAD, '◐ build  ███████████████░░░░░░░░░ 3/5', '', ...BD_AFTER), BD_BAND, STATUS),
+  screen('❯ /speckit-board refresh', '  ⎿  speckit-board: refreshed.', ...P(...BD_HEAD, '◐ build  ███████████████░░░░░░░░░ 3/5', '', ...BD_AFTER), BD_BAND, STATUS),
+];
+
+test('the breakdown variant returns only B1 to B4 and passes them on screens that show each', () => {
+  const results = verdicts(join(BD_SCREENS), { variant: 'breakdown' });
+  assert.deepEqual(results.map((r) => r.id), ['B1', 'B2', 'B3', 'B4']);
+  assert.deepEqual(failed(results), []);
+});
+
+test('the breakdown variant: each check fails on the screens that break it', () => {
+  const each = (f) => BD_SCREENS.map((s, i) => f(s, i));
+  const cases = [
+    ['B1', 'no pane opened', each((s) => s.replace('pane opened', 'pane failed'))],
+    ['B1', 'no epic row (the phase sections drawn, FR-025)', each((s) => s.replace('│epic Invoice payments', '│Phase 1: Setup'))],
+    ['B1', 'the stories by number, not priority', each((s, i) => (i === 1 ? s.replace('○ US2 Receive a receipt · P1 0/2', '◐ US1 Pay an invoice by card · P2 1/2 ').replace(/◐ US1 Pay an invoice by card · P2 1\/2$/m, '○ US2 Receive a receipt · P1 0/2') : s))],
+    ['B1', 'no Shared work group', each((s) => s.replace('│✓ Shared work 1/1', '│'))],
+    ['B2', "a story's count wrong", each((s) => s.replace('P1 0/2', 'P1 0/3'))],
+    ['B2', 'the shared count wrong', each((s) => s.replace('Shared work 1/1', 'Shared work 0/1'))],
+    ['B3', 'the next task not under its story', each((s) => s.replace('│  ▶ T002 [US2] Test that a paid invoice sends a receipt', '│  ○ T002 [US2] Test that a paid invoice sends a receipt'))],
+    ['B3', "a phase heading of tasks.md drawn", each((s, i) => (i === 1 ? s.replace('│  ○ T003 [US2] Send the receipt', '│Phase 2: User Story 2') : s))],
+    ['B4', 'the tick never reached the count', each((s) => s.replace('P2 2/2', 'P2 1/2'))],
+    ['B4', 'the count rose before the tick was typed', each((s, i) => (i >= 2 ? s.replace('! cp .git/ticked-tasks.md', '! true') : s))],
+  ];
+  for (const [id, what, screens] of cases) {
+    assert.ok(failed(verdicts(join(screens), { variant: 'breakdown' })).includes(id), `${id} passed with ${what}`);
+  }
+});
+
+test('the breakdown tape opens the board, ticks a task from Claude Code\'s own shell, then refreshes', () => {
+  const t = tape({ work: 'w', repo: 'repo', variant: 'breakdown', width: 1692 }).split('\n');
+  const typed = t.filter((l) => l.startsWith('Type ')).map((l) => l.slice(6, -1));
+  assert.deepEqual(typed.slice(1), ['/speckit-board', '!cp .git/ticked-tasks.md specs/001-greet/tasks.md', '/speckit-board refresh']);
+});
+
 // #408: on Windows the first probe showed no typed line, only vhs's 80-character screen rules, and the search read
 // that as 80 columns: it went to 2972 px, never came back to 1692 within four probes, and returned an unprobed width,
 // so L3 failed at 141 columns. A fake vhs gives widthFor the readings: a probe that shows nothing typed is no reading.
@@ -169,7 +217,7 @@ test('widthFor: a probe waits for the shell\'s prompt before it types, so a slow
 });
 
 test('every variant\'s tape waits for the shell\'s prompt before it types the claude command', () => {
-  for (const variant of ['band', 'pane', 'memory']) {
+  for (const variant of ['band', 'pane', 'memory', 'breakdown']) {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-tape-')), 'live.tape');
     fs.writeFileSync(file, tape({ work: path.dirname(file), repo: 'repo', variant, width: 1692 }));
     assert.ok(slowShell(file), `the ${variant} tape types before a Wait`);

@@ -5706,6 +5706,30 @@ test('#427: clarifications --recommended keeps a CRLF spec CRLF', () => {
   assert.ok(!/[^\r]\n/.test(spec), 'no bare LF');
 });
 
+// #603: in the 014 live run product-owner wrote its recommended answers under `## Clarifications` in its first pass
+// ("recommended answer, see Open Questions"), and the stop's record added each again, so the spec held every answer
+// twice. A question already listed there has its line replaced in place by the recorded answer, not added again.
+test('#603: clarifications --recommended replaces a line for the same question already under ## Clarifications, once', () => {
+  const TODAY = dayNow();
+  const early = ['## Clarifications', '', '### Session 2026-12-01', '', '- Q: Earlier? → A: yes',
+    '- Q: what does sum give for an  empty list → A: recommended answer, see Open Questions', ''];
+  const dir = questionsRepo(QSPEC(['## Open Questions', '', ...Q1, ...Q2], early));
+  const r = clarify(dir, '--recommended');
+  assert.equal(r.status, 0, r.stdout);
+  const spec = featFile(dir, 'spec.md');
+  assert.equal(spec.split(/empty list\??\s*→/i).length, 2, `one line for Q1:\n${spec}`);
+  assert.ok(!spec.includes('see Open Questions'), 'the placeholder answer is gone');
+  assert.ok(spec.includes(['### Session 2026-12-01', '', '- Q: Earlier? → A: yes', '- Q: What does sum give for an empty list? → A: 0'].join('\n')), `replaced in place:\n${spec}`);
+  assert.ok(spec.includes([`### Session ${TODAY}`, '', '- Q: Are strings accepted? → A: no, a TypeError'].join('\n')), `Q2 recorded today:\n${spec}`);
+  // When every question is already listed, no empty session heading is added.
+  const all = ['## Clarifications', '', '### Session 2026-12-01', '', '- Q: What does sum give for an empty list? → A: recommended', ''];
+  const dir2 = questionsRepo(QSPEC(['## Open Questions', '', ...Q1], all));
+  assert.equal(clarify(dir2, '--recommended').status, 0);
+  const spec2 = featFile(dir2, 'spec.md');
+  assert.equal(spec2.split('### Session').length, 2, `no new session:\n${spec2}`);
+  assert.ok(spec2.includes(['### Session 2026-12-01', '', '- Q: What does sum give for an empty list? → A: 0', '', '## User Scenarios'].join('\n')), spec2);
+});
+
 // The skill records the answers in the message that launches the architect. If the record fails there, the
 // launch in the same message would still run, and a plan of a spec nobody settled costs a round.
 test('#427: an architect or spec-auditor launch, agent or role skill, is refused while spec.md has open questions', () => {

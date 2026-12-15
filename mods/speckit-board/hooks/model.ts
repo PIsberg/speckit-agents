@@ -1,7 +1,7 @@
 // Pure logic of the board: no `$`, so tests import it directly.
 // The state files and their rules mirror hooks/speckit-team.mjs; test/board-mod.test.mjs checks
 // the fingerprint below matches it byte for byte, or every audit would read stale.
-import type { SpeckitBoard, SpeckitPhase, SpeckitPhaseId, SpeckitPhaseState, SpeckitStats, SpeckitTask, SpeckitUsage } from '../types'
+import type { SpeckitBoard, SpeckitBreakdown, SpeckitPhase, SpeckitPhaseId, SpeckitPhaseState, SpeckitStats, SpeckitTask, SpeckitUsage } from '../types'
 
 export const MAX_RED = 3
 export const MISSING = '<missing>'
@@ -359,14 +359,14 @@ export function boardText(b: SpeckitBoard, running: readonly { type: string; sta
 export type TaskSection = { title: string; done: number; total: number; isOpen: boolean; tasks: SpeckitTask[] }
 
 // A finished section, and one not started past the next task, fold to their title and count.
+function section(title: string, list: SpeckitTask[], next: SpeckitTask | undefined, isAllShown: boolean): TaskSection {
+  const done = list.filter(t => t.isDone).length
+  const isStarted = done > 0 || (next !== undefined && list.includes(next))
+  return { title, done, total: list.length, isOpen: isAllShown || (done < list.length && isStarted), tasks: list }
+}
 export function taskSections(tasks: readonly SpeckitTask[], isAllShown: boolean): TaskSection[] {
   const next = nextTask(tasks)
-  return [...new Set(tasks.map(t => t.section))].map(title => {
-    const list = tasks.filter(t => t.section === title)
-    const done = list.filter(t => t.isDone).length
-    const isStarted = done > 0 || (next !== undefined && list.includes(next))
-    return { title, done, total: list.length, isOpen: isAllShown || (done < list.length && isStarted), tasks: list }
-  })
+  return [...new Set(tasks.map(t => t.section))].map(title => section(title, tasks.filter(t => t.section === title), next, isAllShown))
 }
 
 // #346: the rows of a task list of `total` rows that a pane with `room` rows left for it shows, as
@@ -374,6 +374,43 @@ export function taskSections(tasks: readonly SpeckitTask[], isAllShown: boolean)
 // say how many rows are above and below, and shows at least one task row. `offset` is the first row
 // the person paged or scrolled to; null follows `focus` (the next task's row), with the row before it
 // when there is room for three.
+// 014: a feature the Jira module shaped names it on a `**Modules**:` line before the spec's first `## ` heading
+// (contracts/module.md C8). Its epic is the spec's title, else the feature's name without its number; its stories
+// are the spec's user stories. Anything else, or no spec, is null: the board draws as before (FR-025, FR-026).
+export function parseBreakdown(spec: string | null | undefined, feature: string): SpeckitBreakdown | null {
+  if (typeof spec !== 'string') return null
+  const text = spec.replace(/\r\n/g, '\n')
+  const lines = text.split('\n')
+  const end = lines.findIndex(l => l.startsWith('## '))
+  const line = (end < 0 ? lines : lines.slice(0, end)).map(l => /^\*\*Modules\*\*:(.*)$/.exec(l)?.[1]).find(m => m !== undefined)
+  if (!line?.split(',').some(n => n.trim().toLowerCase() === 'jira')) return null
+  const title = /^# Feature Specification:[ \t]*(.+?)[ \t]*$/m.exec(text)?.[1]
+  const name = feature.split('/').pop() ?? feature
+  const stories = [...text.matchAll(/^###[ \t]+User Story[ \t]+(\d+)[ \t]*-[ \t]*(.+?)[ \t]*\(Priority:[ \t]*([^)]+?)[ \t]*\)[ \t]*$/gm)]
+    .map(m => ({ id: Number(m[1]), title: m[2] ?? '', priority: m[3] ?? '' }))
+  return { epic: title ?? name.replace(/^\d+-/, ''), stories }
+}
+
+const rank = (p: string): number => { const n = /^P(\d+)$/i.exec(p.trim()); return n ? Number(n[1]) : Number.MAX_SAFE_INTEGER }
+// The task list by story: `Shared work` ([SHARED]) first when it has tasks, then every story by priority and id, then
+// `no story` when it has tasks (a task naming no story of the spec, or none). Each folds as taskSections folds.
+export function storySections(b: SpeckitBreakdown, tasks: readonly SpeckitTask[], isAllShown: boolean): TaskSection[] {
+  const next = nextTask(tasks)
+  const ids = new Set(b.stories.map(s => s.id))
+  const storyOf = (t: SpeckitTask): number | 'shared' | null => {
+    const us = [...t.text.matchAll(/\[US(\d+)\]/g)].map(m => Number(m[1])).find(n => ids.has(n))
+    return us ?? (/\[SHARED\]/.test(t.text) ? 'shared' : null)
+  }
+  const shared = tasks.filter(t => storyOf(t) === 'shared')
+  const none = tasks.filter(t => storyOf(t) === null)
+  const stories = [...b.stories].sort((x, y) => rank(x.priority) - rank(y.priority) || x.id - y.id)
+  return [
+    ...(shared.length ? [section('Shared work', shared, next, isAllShown)] : []),
+    ...stories.map(s => section(`US${s.id} ${s.title} · ${s.priority}`, tasks.filter(t => storyOf(t) === s.id), next, isAllShown)),
+    ...(none.length ? [section('no story', none, next, isAllShown)] : []),
+  ]
+}
+
 export type TaskWindow = { start: number; end: number; above: number; below: number }
 export function taskWindow(total: number, room: number, focus: number, offset: number | null): TaskWindow {
   if (total <= room) return { start: 0, end: total, above: 0, below: 0 }

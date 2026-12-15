@@ -23,7 +23,8 @@
   "skills/speckit-role-spec-gatekeeper/SKILL.md",
   "skills/speckit-role-test-writer/SKILL.md",
   "skills/speckit-team/SKILL.md",
-  "skills/speckit-triage/SKILL.md"
+  "skills/speckit-triage/SKILL.md",
+  "speckit-modules/jira.md"
  ],
  "gates": [
   {

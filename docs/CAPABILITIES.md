@@ -53,9 +53,10 @@ against the modes the script runs.
 | `relay` | PostToolUse of Agent (settings) | hands the main session what the hooks said inside its subagents |
 | `role` | every Codex hook entry | finds the acting role and runs that role's frontmatter commands |
 | `project <name> [--init]` | the skills, from Bash | prints the project's knowledge block, or creates the project |
-| `check [team] [--project <name>]` | each pipeline skill's first step | stops a run whose team is not this install alone (#230) |
+| `module [<name>]` | the user and `/speckit-team`, from Bash | lists the modules (repository and shipped), or prints one module's block (feature 014) |
+| `check [team] [--project <name>] [--module <names>]` | each pipeline skill's first step | stops a run whose team is not this install alone (#230); with `--module`, prints each module's block or stops on a refused one |
 | `decisions --recommended` | the plan stop | records every recommended answer in `plan.md` and applies its `Spec:` lines, or changes nothing |
-| `clarifications --recommended` | the spec stop | records the open questions as answered with their recommendations, or changes nothing (#427) |
+| `clarifications --recommended` | the spec stop | records the open questions as answered with their recommendations, once each (#603), or changes nothing (#427) |
 | `phase <specify, plan or analyze>` | product-owner's, architect's and spec-auditor's first call | prints Spec Kit's phase skill with its setup done (#461, #531) |
 | `audit --approve` | the user, after a refusal names it | lets the next spec-auditor launch for the feature run, once |
 | `probe` | load-tester, before its first and after its last measurement | how busy the machine is, so a load test can say when its numbers are noisy |

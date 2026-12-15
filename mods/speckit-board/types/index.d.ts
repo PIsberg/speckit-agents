@@ -23,7 +23,11 @@ export type SpeckitBoard = {
   fingerprint: string
   // Spec Kit alone: four phases (spec, plan, tasks, build), no gate, no agents drawn.
   isStandalone?: boolean
+  breakdown?: SpeckitBreakdown | null
 }
+
+export type SpeckitStory = { id: number; title: string; priority: string }
+export type SpeckitBreakdown = { epic: string; stories: SpeckitStory[] }
 
 // Token counts summed per model id, as `turn.complete`'s `usage` reports them.
 export type SpeckitModelUsage = {
