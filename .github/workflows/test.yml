@@ -160,6 +160,8 @@ jobs:
         run: node tools/live-board.mjs pane "$RUNNER_TEMP/live-pane"
       - name: M1 to M4, the memory pane and the resume row
         run: node tools/live-board.mjs memory "$RUNNER_TEMP/live-memory"
+      - name: B1 to B4, the Jira module's breakdown (014, #604)
+        run: node tools/live-board.mjs breakdown "$RUNNER_TEMP/live-breakdown"
       # The screens vhs wrote, to read a failed check off.
       - name: Keep the screens
         if: failure()

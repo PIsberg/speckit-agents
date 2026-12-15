@@ -6,7 +6,7 @@
 // config dir and the mod loaded with --plugin-dir from this checkout. vhs writes its frames as text,
 // no GIF, and the checks are read off them.
 //
-// Usage: node tools/live-board.mjs [band|pane|memory] [work dir]
+// Usage: node tools/live-board.mjs [band|pane|memory|breakdown] [work dir]
 //   The work dir is removed whole first, so it must be new, empty or an earlier run's (tools/work-dir.mjs, #566).
 //   band (the default): L4 presses the band's [ clear ]: ctrl+x tab gives the band the keyboard, Tab
 //     twice moves its ring to [ clear ], Enter presses it.
@@ -20,6 +20,11 @@
 //     lists the typed prompt as an open row; M2: the scroll key moved the list. The newest seeded prompt is open, so
 //     M3 reads the resume row before the typed prompt is sent (its open count, that prompt and the feature's next
 //     step, FR-008) and M4 reads its absence on the pane screens that still draw the band (FR-015, #545).
+//   breakdown (014, B1 to B4, #604): the board on a feature the Jira module shaped. setup gives the spec the
+//     `**Modules**: jira` line and two stories whose priorities run against their numbers, and labels every task
+//     [SHARED] or [US<n>]; the tape opens `/speckit-board`, ticks a task from Claude Code's own `!` shell and refreshes.
+//     B1: the pane lists the epic, Shared work and the stories by priority; B2: each group's count; B3: the next task,
+//     and no phase heading of tasks.md; B4: the tick and a refresh raise the story's count.
 // Needs vhs, git and claude on PATH, and ffmpeg (vhs 2 refuses to start without it); vhs runs pwsh on Windows. On
 // Windows use a vhs 0.x release with ttyd: vhs 2.0.0 there leaves stale cells on the screen, so L4 fails on a status
 // line the session drew, and the tool refuses vhs 2 there (#568). Exits 1 if a check fails.
@@ -106,10 +111,54 @@ function memoryVerdicts(all) {
   ];
 }
 
+// The pane's rows on one screen: what follows the last │ of each line that has one (the pane docks right of the
+// transcript). A group row is a story, Shared work or no story with its done/total count.
+const paneRows = (screen) => screen.split(/\r?\n/).filter((l) => l.includes('│')).map((l) => l.slice(l.lastIndexOf('│') + 1).trimEnd());
+const GROUP = /^\S (Shared work|no story|US\d+ .+? · \S+) (\d+\/\d+)$/;
+const groupsOf = (rows) => rows.map((r, i) => [GROUP.exec(r), i]).filter(([m]) => m).map(([m, i]) => ({ title: m[1], count: m[2], i }));
+const BD_ORDER = [['Shared work', '1/1'], ['US2 Receive a receipt · P1', '0/2'], ['US1 Pay an invoice by card · P2', '1/2']];
+
+// B1 to B4, read off the first pane screen that draws the epic before the tick, and the screens after the tick.
+function breakdownVerdicts(all) {
+  const opened = all.findIndex((s) => /pane opened/.test(s));
+  const ticked = all.findIndex((s) => s.includes('! cp .git/ticked-tasks.md'));
+  const before = all.slice(opened < 0 ? all.length : opened, ticked < 0 ? all.length : ticked).map(paneRows)
+    .find((rows) => rows.some((r) => r.startsWith('epic ')));
+  const groups = before ? groupsOf(before) : [];
+  const epicAt = before ? before.findIndex((r) => r.startsWith('epic ')) : -1;
+  const us2 = groups.find((g) => g.title.startsWith('US2 '));
+  const phases = all.slice(Math.max(0, opened)).flatMap(paneRows).filter((r) => /^Phase \d+\b/.test(r));
+  const after = ticked < 0 ? [] : all.slice(ticked).flatMap((s) => groupsOf(paneRows(s)));
+  return [
+    {
+      id: 'B1', name: `the pane lists "epic ${EPIC}", then Shared work, then the stories by priority (US2 P1 before US1 P2)`,
+      ok: Boolean(before) && before[epicAt] === `epic ${EPIC}` && epicAt < (groups[0]?.i ?? -1)
+        && groups.map((g) => g.title).join('|') === BD_ORDER.map(([t]) => t).join('|'),
+      note: before ? groups.map((g) => g.title).join(', ') || 'no group rows' : 'no pane screen with an epic row',
+    },
+    {
+      id: 'B2', name: 'each group shows its done/total count: Shared work 1/1, US2 0/2, US1 1/2',
+      ok: groups.length === BD_ORDER.length && groups.every((g, k) => g.count === BD_ORDER[k][1]),
+      note: groups.map((g) => g.count).join(', '),
+    },
+    {
+      id: 'B3', name: "the next task, T002, is the row under its story, and no phase heading of tasks.md is drawn",
+      ok: Boolean(us2) && /^\s*▶ T002 \[US2\]/.test(before[us2.i + 1] ?? '') && phases.length === 0,
+      note: phases.length ? `drawn: ${phases[0]}` : '',
+    },
+    {
+      id: 'B4', name: "ticking T005 from Claude Code's ! shell, then a refresh, shows US1 at 2/2",
+      ok: ticked >= 0 && after.some((g) => g.title === 'US1 Pay an invoice by card · P2' && g.count === '2/2'),
+      note: ticked < 0 ? 'the tick was never typed' : '',
+    },
+  ];
+}
+
 // The checks, read off the screens and the two hash files L6 writes from Claude Code's own shell.
 export function verdicts(text, { before, after, variant = 'band' }) {
   const all = screens(text);
   if (variant === 'memory') return memoryVerdicts(all);
+  if (variant === 'breakdown') return breakdownVerdicts(all);
   const width = widest(text);
   const opened = all.findIndex((s) => /pane opened/.test(s));
   const cleared = all.findIndex((s) => TOAST.test(s));
@@ -147,8 +196,19 @@ export function verdicts(text, { before, after, variant = 'band' }) {
   return results;
 }
 
+// 014 (#604): a feature the Jira module shaped. US2 is P1 and US1 P2, so the board's order by priority shows; T002 is the
+// next open task. The tape copies TICKED over tasks.md to tick T005, the last open task of US1.
+const EPIC = 'Invoice payments';
+const JIRA_SPEC = ['# Feature Specification: Invoice payments', '', '**Feature Branch**: `001-greet`', '**Status**: Approved', '**Modules**: jira', '',
+  '## User Scenarios & Testing', '', '### User Story 1 - Pay an invoice by card (Priority: P2)', '', '### User Story 2 - Receive a receipt (Priority: P1)', '',
+  '## Requirements', '', '- **FR-001**: a customer can pay an open invoice by card.', ''].join('\n');
+const JIRA_TASKS = ['# Tasks: Invoice payments', '', '## Phase 1: Setup', '', "- [X] T001 [SHARED] Add the payment provider's test keys", '',
+  '## Phase 2: User Story 2', '', '- [ ] T002 [US2] Test that a paid invoice sends a receipt', '- [ ] T003 [US2] Send the receipt', '',
+  '## Phase 3: User Story 1', '', '- [X] T004 [US1] Test that paying by card marks the invoice paid', '- [ ] T005 [US1] Card payment form', ''].join('\n');
+const TICKED = '.git/ticked-tasks.md';
+
 // A throwaway Spec Kit repo as far as the board can tell, the team installed beside it.
-function setup(work) {
+function setup(work, variant = 'band') {
   const repo = path.join(work, 'repo');
   const cfg = path.join(work, 'config');
   fs.mkdirSync(repo, { recursive: true });
@@ -162,8 +222,13 @@ function setup(work) {
   write('specs/001-greet/spec.md', '# Feature: greet\n\n- FR-001: greet(name) returns "Hello, name".\n');
   write('specs/001-greet/plan.md', '# Plan: greet\n');
   write('specs/001-greet/tasks.md', '# Tasks: greet\n\n## Phase 1: Setup\n\n- [X] T001 Create src/greet.js\n\n## Phase 2: User Story 1\n\n- [ ] T002 [US1] Test greet in test/greet.test.js\n- [ ] T003 [US1] Implement greet in src/greet.js\n');
+  if (variant === 'breakdown') {
+    write('specs/001-greet/spec.md', JIRA_SPEC);
+    write('specs/001-greet/tasks.md', JIRA_TASKS);
+  }
   git('add', '-A');
   git('commit', '-qm', 'spec, plan and tasks');
+  if (variant === 'breakdown') write(TICKED, JIRA_TASKS.replace('- [ ] T005', '- [X] T005'));
   // 013: the memory the pane reads, with the history on and every seeded prompt done but the newest, which the resume row names (M3).
   const now = Date.now();
   const prompts = Array.from({ length: SEEDED }, (_, i) => ({ id: `p${i + 1}`, at: now - (SEEDED - i + 1) * 60000, text: `seeded prompt ${i + 1}`, status: i + 1 === SEEDED ? 'open' : 'done' }));
@@ -281,6 +346,17 @@ export async function widthFor(work, env, start = 1692, run = vhs) {
 
 // The keys. L6 hashes the same files before and after the clear from Claude Code's own `!` shell.
 export function tape({ work, repo, variant, width }) {
+  if (variant === 'breakdown') {
+    return [
+      `Output "${path.join(work, 'frames.txt')}"`, `Set Shell ${SHELL}`,
+      'Set FontSize 16', `Set Width ${width}`, 'Set Height 900', 'Set TypingSpeed 10ms', READY,
+      `Type "cd '${repo}'; claude --plugin-dir '${path.join(ROOT, 'mods', 'speckit-board')}' --permission-mode default"`,
+      'Enter', 'Sleep 12s',
+      'Type "/speckit-board"', 'Sleep 500ms', 'Enter', 'Sleep 4s',
+      `Type "!cp ${TICKED} specs/001-greet/tasks.md"`, 'Sleep 300ms', 'Enter', 'Sleep 3s',
+      'Type "/speckit-board refresh"', 'Sleep 500ms', 'Enter', 'Sleep 4s',
+    ].join('\n');
+  }
   if (variant === 'memory') {
     return [
       `Output "${path.join(work, 'frames.txt')}"`, `Set Shell ${SHELL}`,
@@ -318,7 +394,7 @@ export function tape({ work, repo, variant, width }) {
 
 async function main() {
   const variant = process.argv[2] ?? 'band';
-  if (!['band', 'pane', 'memory'].includes(variant)) { console.error('usage: node tools/live-board.mjs [band|pane|memory] [work dir]'); process.exit(2); }
+  if (!['band', 'pane', 'memory', 'breakdown'].includes(variant)) { console.error('usage: node tools/live-board.mjs [band|pane|memory|breakdown] [work dir]'); process.exit(2); }
   const named = process.argv[3] ? path.resolve(process.argv[3]) : null;
   // #566: the folder is removed whole next, so a mistyped path or `.` is refused first.
   const problem = named && workProblem(named, LIVE_BOARD_WRITES, 'live-board');
@@ -330,7 +406,7 @@ async function main() {
   const work = named ?? fs.mkdtempSync(path.join(os.tmpdir(), 'speckit-live-board-'));
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
-  const { repo, cfg } = setup(work);
+  const { repo, cfg } = setup(work, variant);
   seed(cfg, repo);
   const server = fakeApi();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

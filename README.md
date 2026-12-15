@@ -1286,6 +1286,9 @@ commit it. A module never changes during a run: no role may edit it, so report w
   (success measure, constraints, dependencies, deadlines) were settled as assumptions. The module's question rule
   was reworded after it (#602) and has not been run live since. The board's breakdown was checked on the run's
   files through its model, not on a live board.
+- **On a board in a session, at $0**: `node tools/live-board.mjs breakdown` opens `/speckit-board` on a fixture feature
+  with the `**Modules**: jira` line in a real Claude Code session against a fake API, and CI runs it on Linux and macOS
+  (#604). The fixture is written by hand, so it says nothing about how often a model keeps the module's rules.
 
 ### Guardrails
 
@@ -1993,6 +1996,10 @@ The memory pane and the resume row were seen live by `node tools/live-board.mjs 
 typed in the session is an open row in the pane, and a scroll key moves a list too long for it; before that prompt is
 sent the band draws the resume row with the seeded memory's open count, its newest open prompt and the feature's next
 step, and once it is sent the row is gone, [#545](https://github.com/PIsberg/speckit-agents/issues/545); CI runs it on
+Linux and macOS). The Jira module's breakdown is checked the same way by `node tools/live-board.mjs breakdown` (B1 to
+B4: on a feature whose spec has `**Modules**: jira`, the pane lists the epic, `Shared work` and the stories by priority,
+each with its count, puts the next task under its story and draws no phase heading, and a task ticked from Claude
+Code's `!` shell raises its story's count, [#604](https://github.com/PIsberg/speckit-agents/issues/604); CI runs it on
 Linux and macOS).
 
 The record: [Live results, The board](docs/live-results.md#the-board).
@@ -2021,7 +2028,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/docs.test.mjs`](test/docs.test.mjs) | 5 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 29 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), a missing path a shallow clone cannot place, and the test-first check in one, reported as unchecked (#572, #578), the test-first check bounded to the feature's commits (#580) and a stub commit's type declarations (#581), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
-| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 13 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566), and vhs 2 refused on Windows, where it leaves stale cells, before any folder is made (#568; that run on Windows only) |
+| [`test/live-board.test.mjs`](test/live-board.test.mjs) | 16 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), the breakdown variant's B1 to B4 among them (#604), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566), and vhs 2 refused on Windows, where it leaves stale cells, before any folder is made (#568; that run on Windows only) |
 | [`test/eval.test.mjs`](test/eval.test.mjs) | 45 | `tools/eval.mjs` without a model: each scored case judged on synthetic runs (the audit cases' verdict too, #469, and the escalated fast track's draft, #502), a stub commit told from code, the gate word read from the hook's record or the answer's last line, the gatekeeper's whole report and the kept `full-run.log` (#255), the per-arm tally, `--arm` and a `ref:` arm's worktree at the commit its ref names now (moved, or refused under `--resume`), a run stopped at its limit or from outside taking its session with it (#565, stand-ins for `full-run.mjs` and `claude`), and the seeded defect shown to be one the scratch repo's own tests cannot see ([Scored cases and arms](#scored-cases-and-arms)) |
 | [`test/skills.test.mjs`](test/skills.test.mjs) | 7 | the installed skills' text: no description collides with another's, the role skills differ by their role name only, and the authoring limits of the [constitution](.specify/memory/constitution.md) (500 lines, 150 for a role skill, 1024 characters of description, no model name in a body), and a skill file Antigravity reads whole in one read (46,080 bytes, 800 lines, #576), each shown failing on a violating skill |
 | [`test/full-run.test.mjs`](test/full-run.test.mjs) | 53 | `tools/full-run.mjs` without a model: the scratch repo it builds, each check of a finished run against a synthetic one, the parent-only marker and the leak check, `--login` and its folder trust (a torn `.claude.json` left alone, runs started together keeping their entries, a Windows `EPERM` on the lock waited out), `--two-slices`, `--side-by-side` and the worktree checks, `--skill-agents` and `--hybrid` (#428), `--team` and its presets (#480), `--large-slices` and `--constitution`, an `--out` in the Windows Temp folder refused, an `--out` that is not a run's folder (or holds the `--draft`) refused with nothing removed, the turn loop's exits (an API error, no session, a recorded end, `--max-turns`, an answer the session only talks back to), a personal team skill that would shadow the run's copy under `--login`, the gate fixtures against the test-first check (#580), and the `full-run` workflow's triggers ([Full run with real models](#full-run-with-real-models)); and `tools/factory.mjs` with stand-ins for `claude` and `gh`: its triage, its arguments, the issues it asks for, an issue's cost ceiling and a later round's share of it, a pull request's checks read as green, red, pending or absent (and waited for while not yet registered), the patch track's own heal prompt, a heal round that pushed nothing, and a session that left no pull request ([Running a batch of issues headless](#running-a-batch-of-issues-headless)) |
@@ -2118,7 +2125,7 @@ is installed. It calls the file rather than `npx --no-install eslint` because, w
 A second job, `live-board`, runs the board's interactive checks on Linux and macOS
 ([#116](https://github.com/PIsberg/speckit-agents/issues/116)): it installs vhs from its
 release at the version and checksum the job's `env:` pins, and ffmpeg from apt or Homebrew (vhs 2 needs no ttyd), then runs
-`node tools/live-board.mjs`, `node tools/live-board.mjs pane` and `node tools/live-board.mjs memory`, a real interactive Claude Code
+`node tools/live-board.mjs`, `node tools/live-board.mjs pane`, `node tools/live-board.mjs memory` and `node tools/live-board.mjs breakdown`, a real interactive Claude Code
 session against the fake API ([Board mod](#board-mod-experimental)). A failed check fails the job and
 keeps the screens vhs wrote as an artifact.
 
@@ -3137,7 +3144,8 @@ wired. After changing what the board draws or what its buttons do, run `node too
 stale cells there, so the tool refuses vhs 2, #568; about 70 s, no model calls): it types the keys of feature 004's
 checks L3 to L6 into an interactive session, writes every screen as text, and prints each check's
 result. `node tools/live-board.mjs pane` presses the pane's `[ clear ]` instead of the band's, and
-`node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls.
+`node tools/live-board.mjs memory` types a prompt and checks the memory pane lists it and scrolls, and
+`node tools/live-board.mjs breakdown` opens the board on a feature the Jira module shaped (#604).
 A second argument names the work folder, which is removed first, so it must be new, empty or an earlier
 run's; any other is refused with nothing removed (#566).
 
