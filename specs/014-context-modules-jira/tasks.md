@@ -34,7 +34,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
   `Checks for spec-auditor` names a task without a story, a story without acceptance criteria, more than 8 stories,
   more than 10 tasks and a missing `**Modules**: jira` line (FR-021, D-P3); `Worked example` holds `Epic`, at least 2
   stories and a task list carrying `[US1]`. No em-dash and no curly quote in the file (constitution VIII prose).
-- [ ] T002 [US4] Write modules/jira.md (new): frontmatter `---`, a comment line `# speckit-agents: managed by
+- [X] T002 [US4] Write modules/jira.md (new): frontmatter `---`, a comment line `# speckit-agents: managed by
   install.mjs` (the installer stamps it, `install.mjs: MARKER`, `STAMPED`), `roles: product-owner, architect,
   spec-auditor`, `---`; then the seven sections T001 names, written for an agent: definitions of epic, story and task
   and their relations (an epic is the feature, its stories are the spec's user stories, its tasks are `tasks.md`'s,

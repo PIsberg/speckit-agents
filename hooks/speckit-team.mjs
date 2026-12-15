@@ -133,7 +133,7 @@ const HOST = ARGV[0] === '--host' ? String(ARGV[1] ?? '') : 'claude';
 let [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
 // `project` and `check` are run by the skills from Bash, not by Claude Code: they answer on stdout with
 // exit 0 or 1, written synchronously, since a pipe on Windows drops what is still queued at process.exit.
-const CLI = mode === 'project' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
+const CLI = mode === 'project' || mode === 'module' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
 const projectSay = (text, code) => { fs.writeSync(1, `${text}\n`); process.exit(code); };
 const projectRefuse = (why) => projectSay(`speckit-team: ${mode}: ${why}`, 1);
 // Claude Code always sends a JSON object, so anything else is a wiring fault. Parsing must not throw:
@@ -883,6 +883,77 @@ const TEAM_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 function isTeamFile(abs) {
   const c = canonical(abs); const t = canonical(TEAM_DIR);
   return ['/agents/', '/hooks/', '/skills/'].some((d) => c.startsWith(t + d)) || c === `${t}/settings.json` || c === `${t}/settings.local.json`;
+}
+
+// Modules (feature 014, specs/014-context-modules-jira/contracts/module.md): a way of working the user names for a
+// run, from the repository's .specify/modules/<name>.md or shipped with the team in <install dir>/speckit-modules/;
+// the repository's file of a name wins. A module is guidance: its text never decides a guardrail (FR-009).
+const MODULES_DIR = '.specify/modules';
+const SHIPPED_MODULES = path.join(TEAM_DIR, 'speckit-modules');
+const MAX_MODULE = 16384;
+const MODULE_FILE = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.md$/;
+// The modules there are, by name, sorted; a repository module hides the shipped one of its name.
+function moduleNames() {
+  const found = new Map();
+  for (const [dir, source] of [[SHIPPED_MODULES, 'shipped'], [path.join(root, MODULES_DIR), 'repository']]) {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* none there */ }
+    for (const e of entries) {
+      const m = MODULE_FILE.exec(e.name);
+      if (m && (e.isFile() || e.isSymbolicLink())) found.set(m[1], source);
+    }
+  }
+  return [...found].map(([name, source]) => ({ name, source })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+const moduleList = () => {
+  const all = moduleNames();
+  return `Modules: ${all.length ? all.map((m) => `${m.name} (${m.source})`).join(', ') : 'none'}.`;
+};
+// A module's block (contract C4) and the roles it names, or why there is none (C2). Symlinks are never followed.
+function renderModule(name) {
+  const refused = (why) => ({ refused: `${why} ${moduleList()}` });
+  if (typeof name !== 'string' || !PROJECT_NAME.test(name)) return refused(`${name} is not a module name: letters, digits, - and _ only.`);
+  const places = [
+    { rel: `${MODULES_DIR}/${name}.md`, abs: path.join(root, MODULES_DIR, `${name}.md`), source: 'repository' },
+    { rel: null, abs: path.join(SHIPPED_MODULES, `${name}.md`), source: 'shipped' },
+  ];
+  for (const { rel, abs, source } of places) {
+    let st;
+    try { st = fs.lstatSync(abs); } catch { continue; }
+    const shown = rel ?? `${name}.md in the team's modules`;
+    if (st.isSymbolicLink()) return refused(`${shown} is a symlink; a module must be a file.`);
+    if (!st.isFile()) return refused(`${shown} is not a file.`);
+    if (st.size > MAX_MODULE) return refused(`module ${name} is ${st.size} bytes; the limit is ${MAX_MODULE}.`);
+    const text = fs.readFileSync(abs, 'utf8').replace(LINE_BREAKS, NEWLINE);
+    const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+    const line = front?.[1].split('\n').find((l) => /^roles:/.test(l));
+    const words = line ? line.slice('roles:'.length).split(',').map((w) => w.trim()).filter(Boolean) : [];
+    if (!words.length) return refused(`module ${name} names no roles: give its frontmatter a roles: line.`);
+    const bad = words.find((w) => !TEAM_ROLES.includes(w));
+    if (bad !== undefined) return refused(`module ${name} names ${bad}, which is not a team role (${TEAM_ROLES.join(', ')}).`);
+    const roles = TEAM_ROLES.filter((r) => words.includes(r));
+    // The frontmatter (the roles and the installer's marker) never reaches an agent.
+    const body = (front ? text.slice(front[0].length) : text).replace(/\s+$/, '');
+    return { roles, source, size: st.size, block: [
+      `Module ${name} (${source}): applies to ${roles.join(', ')}; ${st.size} bytes.`,
+      `This is a way of working the user chose for this request, from ${rel ?? "the team's modules"}.`,
+      "The constitution, the guardrails, the request and the project's instructions take precedence over it:",
+      'where they conflict, follow them and say so in your report. It changes no lane and opens no gate. Never',
+      'change a module file; report what should change instead.',
+      '',
+      // Indented, so no line of the block can read as a Team:, Unbuilt:, Project: or Module: line.
+      'Module text (each line indented by two spaces):',
+      ...body.split('\n').map((l) => `  ${l}`),
+    ].join('\n') };
+  }
+  return refused(`no module ${name} in ${MODULES_DIR}/ or the team's modules.`);
+}
+if (mode === 'module') {
+  if (args.length > 1) projectRefuse(`give at most one module name. ${moduleList()}`);
+  if (!args.length) projectSay(moduleList(), 0);
+  const out = renderModule(args[0]);
+  if (out.refused) projectRefuse(out.refused);
+  projectSay(out.block, 0);
 }
 
 // A line that is not a valid regex leaves the test lanes undecidable: scope denies and lane says it
@@ -1957,8 +2028,14 @@ if (mode === 'check') {
   // #338: `check [team] --project <name>` also prints the project mode's block, so a skill's first step is one call.
   const team = args[0] === 'team';
   const rest = args.slice(team ? 1 : 0);
-  if (rest.length && (rest[0] !== '--project' || rest.length !== 2)) {
-    projectRefuse(`takes [team] and at most --project <name>, not ${rest.join(' ')}. Projects: ${projectNames().join(', ') || 'none'}.`);
+  // 014: --project <name> and --module <name>[,<name>...], in any order, each at most once (contracts/module.md C5).
+  const flags = {};
+  for (let i = 0; i < rest.length; i += 2) {
+    const [flag, value] = [rest[i], rest[i + 1]];
+    if (!['--project', '--module'].includes(flag) || value === undefined || value.startsWith('--') || flag in flags) {
+      projectRefuse(`takes [team], at most --project <name> and at most --module <name>[,<name>...], not ${rest.join(' ')}. Projects: ${projectNames().join(', ') || 'none'}.`);
+    }
+    flags[flag] = value;
   }
   const here = fwdPath(TEAM_DIR);
   const problems = []; const notes = [];
@@ -2035,10 +2112,14 @@ if (mode === 'check') {
     if (a && b && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
   }
   if (problems.length) projectSay(problems.map((p) => `speckit-team: check: ${p}`).join('\n'), 1);
-  const shown = rest.length ? renderProject(rest[1]) : null;
+  const shown = flags['--project'] !== undefined ? renderProject(flags['--project']) : null;
   if (shown?.refused) projectRefuse(shown.refused);
+  // Each module once, in the order named (D-P5); any refused one is the whole answer.
+  const modules = flags['--module'] === undefined ? [] : [...new Set(flags['--module'].split(','))].map(renderModule);
+  const no = modules.find((m) => m.refused);
+  if (no) projectRefuse(no.refused);
   projectSay([`speckit-team: check: ok, speckit-agents ${version} build ${build} in ${here}`, ...notes, ...hostLines, ...(team ? repoState() : []),
-    ...(shown ? [shown.block] : [])].join('\n'), 0);
+    ...(shown ? [shown.block] : []), ...modules.flatMap((m) => ['', m.block])].join('\n'), 0);
 }
 
 // The tools a scope rule judges: the writer agents' frontmatter matcher for it before #337.
