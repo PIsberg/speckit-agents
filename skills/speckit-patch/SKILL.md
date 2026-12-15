@@ -13,6 +13,8 @@ commits. Hooks and limits: the README.md of the speckit-agents repo.
 
 `--project` takes exactly the next word: `--project <name>`. If given without `<name>` (or with a missing name) or twice, refuse before launching: say why and list available projects by running `node "{{HOOK}}" project`. Check `<name>` against the project name pattern (`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`, letters, digits, `-` and `_` only, at most 64 characters). If invalid, tell the user in one line that `<name>` is not a valid project name and stop with nothing launched.
 
+`--module` is refused before launching: tell the user `modules apply to /speckit-team only` and stop with nothing launched.
+
 ## 1. Preconditions
 - Run `node "{{HOOK}}" check` in one Bash call; if a project is active, `node "{{HOOK}}" check --project '<name>'`
   (single-quoted), which also prints its block. On exit 1, show its lines and stop with nothing launched:

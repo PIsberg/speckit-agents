@@ -882,7 +882,7 @@ function repoRel(file) {
 const TEAM_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function isTeamFile(abs) {
   const c = canonical(abs); const t = canonical(TEAM_DIR);
-  return ['/agents/', '/hooks/', '/skills/'].some((d) => c.startsWith(t + d)) || c === `${t}/settings.json` || c === `${t}/settings.local.json`;
+  return ['/agents/', '/hooks/', '/skills/', '/speckit-modules/'].some((d) => c.startsWith(t + d)) || c === `${t}/settings.json` || c === `${t}/settings.local.json`;
 }
 
 // Modules (feature 014, specs/014-context-modules-jira/contracts/module.md): a way of working the user names for a
@@ -1209,6 +1209,11 @@ const SKILL_AGENTS_START = (load) => (load
 // The project of a session's launches (feature 007, contracts/project.md section 5): a name, never content.
 const projectFile = (sessionId) => path.join(stateDir, 'project', `${sessionId}.json`);
 const parseProject = (prompt) => /^Project: ?([A-Za-z0-9][A-Za-z0-9_-]{0,63})[ \t]*$/m.exec(prompt)?.[1] ?? null;
+// The modules of a session's launches (feature 014, contracts/module.md C6): names, never content.
+const moduleFile = (sessionId) => path.join(stateDir, 'module', `${sessionId}.json`);
+// The names of the Module line, in the order given, each once; [] without one.
+const parseModules = (prompt) => [...new Set((/^Module: ?([A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:, ?[A-Za-z0-9][A-Za-z0-9_-]{0,63})*)[ \t]*$/m
+  .exec(prompt)?.[1] ?? '').split(',').map((w) => w.trim()).filter(Boolean))];
 // null: not a string or no Team line; { bad }: the first word that is no role ('' for none).
 function parseTeam(prompt) {
   if (typeof prompt !== 'string') return null;
@@ -1225,13 +1230,13 @@ function parseTeam(prompt) {
 }
 // The roles a typed `/speckit-team` names (contract section 1): the words after a leading `--team` up
 // to and including the first that does not end in a comma, lower case. null without `--team`. Leading
-// `--project <name>` or `--security` flags are skipped, so the flags go in any order.
+// `--project <name>`, `--module <names>` or `--security` flags are skipped, so the flags go in any order.
 function typedRoles(args) {
   let words = args.trim().split(/\s+/);
   const seen = new Set();
   while (words.length > 0) {
-    if (words[0] === '--project' && !seen.has('--project')) {
-      seen.add('--project');
+    if ((words[0] === '--project' || words[0] === '--module') && !seen.has(words[0])) {
+      seen.add(words[0]);
       words = words.slice(2);
     } else if (words[0] === '--security' && !seen.has('--security')) {
       seen.add('--security');
@@ -1882,6 +1887,10 @@ function laneProblem(actor, ruleArgs, abs, shown, viaBash) {
     return `${actor} may not write ${shown}: the git directory holds the team's guardrail state (verdicts, retry counts). `
       + 'Report what you need instead; only the user resets that state.';
   }
+  // 014 D-P4: the modules the team ships are written by its installer only, whatever the rule.
+  if (canonical(abs).startsWith(`${canonical(TEAM_DIR)}/speckit-modules/`)) {
+    return `${actor} may not write ${shown}: it is a module the team ships. Report what should change instead.`;
+  }
   if (ruleArgs[0] === 'protected' && isTeamFile(abs)) {
     return `${actor} may not write ${shown}: it belongs to the installed agent team (its hook, agents, skills or settings). `
       + 'Stop and report ESCALATE; the developer uses /speckit-team.';
@@ -2260,6 +2269,15 @@ if (mode === 'gate') {
       if (r.refused) addNote(`speckit-team: the Project line names ${named}, which is not a project (${r.refused}); agents start without project context`);
       else writeJson(projectFile(id), { session_id: id, name: named, at: new Date().toISOString() });
     }
+    // 014 C6: the modules for the agents this launch starts, set from the Module line or removed; never for patcher.
+    fs.rmSync(moduleFile(id), { force: true });
+    const modules = [];
+    for (const name of role === 'patcher' ? [] : parseModules(input.tool_input.prompt)) {
+      const r = renderModule(name);
+      if (r.refused) addNote(`speckit-team: the Module line names ${name}, which is not a module (${r.refused}); agents start without it`);
+      else modules.push(name);
+    }
+    if (modules.length) writeJson(moduleFile(id), { session_id: id, names: modules, at: new Date().toISOString() });
     if (role === 'patcher') finish();
     // #428: a gate's launch in a hybrid request keeps the request's team and closes the acting writer role, whose lane
     // and report are checked as at the next role skill call: a gate never starts on a writer's unchecked changes.
@@ -3217,7 +3235,7 @@ function pruneState(now = Date.now()) {
   const stamp = path.join(stateDir, '.pruned');
   try { if (now - fs.statSync(stamp).mtimeMs < DAY_MS) return; } catch { /* never pruned here */ }
   const cutoff = now - PRUNE_DAYS * DAY_MS;
-  for (const d of ['agents', 'team', 'project', 'choice', 'patch', 'reports']) {
+  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'reports']) {
     let names;
     try { names = fs.readdirSync(path.join(stateDir, d)); } catch { continue; }
     for (const n of names) {
@@ -3444,12 +3462,24 @@ if (mode === 'start') {
     if (context || !quiet) emit({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } });
     if (note) emit({});
   };
+  // 014 C6, D-P5: the blocks of the recorded modules that name this role, after the project's block.
+  const moduleBlocks = [];
+  const mods = TEAM_ROLES.includes(type) ? readState(moduleFile(id)) : undefined;
+  if (mods !== undefined && (!mods || typeof mods !== 'object' || !Array.isArray(mods.names))) {
+    addNote(`speckit-team: the module record ${moduleFile(id)} is unreadable; ${type} starts without modules.`);
+  } else if (mods !== undefined) {
+    for (const name of mods.names) {
+      const m = renderModule(name);
+      if (m.refused) addNote(`speckit-team: module ${name} could not be given to ${type} (${m.refused}); it starts without it.`);
+      else if (m.roles.includes(type)) moduleBlocks.push(m.block);
+    }
+  }
   const rec = readState(projectFile(id));
-  if (rec === undefined) { give('', true); if (recordActivity) recordActivity('start'); process.exit(0); }
+  if (rec === undefined) { give(moduleBlocks.join('\n\n'), !moduleBlocks.length); if (recordActivity) recordActivity('start'); process.exit(0); }
   if (!rec || typeof rec !== 'object') emit({ systemMessage: `speckit-team: the project record ${projectFile(id)} is unreadable; ${type} starts without project context.` });
   const r = renderProject(rec.name);
   if (r.refused) emit({ systemMessage: `speckit-team: project ${rec.name} could not be given to ${type} (${r.refused}); it starts without project context.` });
-  give(r.block);
+  give([r.block, ...moduleBlocks].join('\n\n'));
 }
 
 if (mode === 'lane' && args[0] === 'role') {

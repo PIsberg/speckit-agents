@@ -49,6 +49,11 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
   and `speckit-patch`) write it, the hook reads it with `parseProject` at `Agent` PreToolUse, and
   `SubagentStart` injects the block as `additionalContext`. Both halves are held together by
   `test/install.test.mjs`.
+- `Module:` line of every launch prompt in a run with active modules: `speckit-team` writes it after
+  `Project:`, the hook reads it with `parseModules` at `Agent` PreToolUse (the pattern of
+  `specs/014-context-modules-jira/contracts/module.md` C6), and `SubagentStart` gives each module's block
+  to the roles it names. Both halves are held together by `test/install.test.mjs` (014 T008) and
+  `test/modules.test.mjs`.
 - `--team noagents` reaches the hook only from the user's typed `/speckit-team` (`UserPromptExpansion`,
   `typedRoles`), never from a launch prompt, because it opens the main session's `/speckit-implement`
   gate. Held by `test/install.test.mjs` and `test/hook.test.mjs`; the typed path by `test/e2e.test.mjs`.

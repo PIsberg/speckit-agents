@@ -60,7 +60,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - The main session orchestrates and does not do the agents' work. text.
 
 ### skills/speckit-team/SKILL.md: Handoffs
-<!-- fingerprint: db2d0944 -->
+<!-- fingerprint: b41bc75b -->
 - Launch every agent in the foreground; without a `run_in_background` parameter, end the turn and wait. pinned (`test/e2e.test.mjs` pins the parameter's behaviour); a breach costs tokens.
 - A fresh agent for every phase and fix round, never SendMessage. text, unseen (cost); a resumed agent's later reports are still checked and counted: hook `result` and `ends` close its last report at its next tool call (#370), and judge every hand-back, and a Stop that is not the counted one, as a new report (#394).
 - Do not ask an agent for more than its Report allows; one line before and after each launch. pinned.
@@ -74,6 +74,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - The `Project:` line. hook `start` (injects the block), pinned.
 - Never paste the project block. text.
 - Commit the approved files in the message of the next launch. pinned; `test/e2e.test.mjs` pins that one message's calls run in order.
+- The `Module:` line after `Project:` in every launch prompt with `--module`; never the block. hook `gate` reads it (`parseModules`) and `start` gives each module to the roles it names; pinned (014 T008).
 
 ### skills/speckit-team/SKILL.md: Pace
 <!-- fingerprint: 76ee041c -->
@@ -81,7 +82,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - At most 4 questions per AskUserQuestion call, all before the next launch. text.
 
 ### skills/speckit-team/SKILL.md: 0. Preconditions
-<!-- fingerprint: b38b0a75 -->
+<!-- fingerprint: 40cf90a5 -->
 - Run `check team` first, alone, and stop on exit 1. script `check`, pinned (#230).
 - With `--project`, the same call takes `--project '<name>'` and prints the block too (#338). script `check`, pinned.
 - Stop without `.specify/`. script `check` (exit 1 names it); every hook is off there anyway.
@@ -89,9 +90,10 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Ask about a dirty tree. script `check team` (the `state:` line names the files), pinned.
 - Run step 0b while the constitution is missing or the template. script `check team` (the `state:` line says which), text.
 - Say how to bring foreground launches back when the Agent tool has no `run_in_background`. text.
+- `--module '<names>'` joins step 0's one `check team` call. script `check` (014 C5).
 
 ### skills/speckit-team/SKILL.md: Team
-<!-- fingerprint: ba0bfd11 -->
+<!-- fingerprint: a684774f -->
 - `--team build` (test-writer, implementer, spec-gatekeeper) and `--team lite` (product-owner added) are presets that combine with role names (#464). hook `gate` expands them where it reads typed roles, so the #373 hold covers their roles; pinned.
 - How `--team`, `--security` and `--project` are read, and the refusals before any launch. pinned.
 - `noagents` is chosen only by typing it. hook `gate` (reads the typed command at `UserPromptExpansion`).
@@ -102,34 +104,42 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - One line naming the team and what is skipped. pinned.
 - `--yes` and `--side-by-side` lead the arguments with the other flags. pinned; hook `gate` reads a `--team` after them (#431).
 - `--yes`: the spec and plan stops take every recommendation and the approval without asking; the constitution approval and every FAIL, REJECTED or limit stop still wait. pinned (#431). Unmeasured: how often a run under `--yes` builds a spec the user would have answered otherwise.
+- `--module` leads the arguments with the other flags. pinned (014 T008); hook `gate` skips it in `typedRoles`.
 
 ### skills/speckit-team/SKILL.md: No agents
-<!-- fingerprint: 7ba38cc5 -->
+<!-- fingerprint: 5dc00d8a -->
 - Spec Kit's own skills in this session, no Agent call, two stops. pinned.
 - `speckit-implement` goes past the audit gate only after the typed command. hook `gate`.
 - After 3 failed runs of the same tests, hand the output to the user. text.
+- With `--module`, follow each module only while acting as a role it names. pinned (014 T008, D1 A); text.
 
 ### skills/speckit-team/SKILL.md: Skill agents
-<!-- fingerprint: 14597b27 -->
+<!-- fingerprint: dca04393 -->
 - One Skill call per role, one role per response, its Inputs as `args`. pinned.
 - Each role's lane, the audit gate before test-writer, implementer and spec-gatekeeper, the verdict and the word. hook `scope role`, `lane role`, `gate`.
 - After any role's report, the next Skill call's `args` starts with that report's last line, never an earlier role's (#510). pinned; hook `gate` reads it for every role (`END_WORDS`, the gates' words). Seen 2026-11-27: in 1 of 3 hybrid runs, the call after the implementer role's stub began with the audit's `VERDICT: PASS` and was refused once.
 - Steps 1 to 6 stop only where they stop: a role's turn that ends on `VERDICT: PASS`, `RESULT: STUB`, `RED` or `RESULT: GREEN` is sent back once per role call, so the run goes on without the user (#261); so is a first `VERDICT: FAIL`, a `REJECTED`, a `FIXED` and a `RESULT: RED` under the retry limit (#332). hook `lane role`.
 - Count RED yourself: 3 in a row go to the user. hook `lane role` and `gate` count the role's REDs in the retry record and say the third, which is not handed on (#332); `gate` denies a fourth `speckit-role-implementer` call with the agent's text (#341).
 - `--project`: the block is already in the session from `## Project` step 2; never pasted into a role call's `args` (#335). pinned.
+- `--module`: follow a module only while acting as a role it names; never pasted into a role call's `args`. pinned (014 T008, D1 A); text, since the session holds every module's block.
 
 ### skills/speckit-team/SKILL.md: Hybrid
-<!-- fingerprint: a960e46a -->
+<!-- fingerprint: 1ef942c0 -->
 - product-owner, architect, test-writer and implementer as Skill calls, one per response; RED counted by the skill. pinned; hook `scope role`, `lane role` and `gate` hold each writer role's lane, the audit gate and the retry limit as in skill-agents (#428).
 - spec-auditor, spec-gatekeeper, security-reviewer and load-tester as foreground Agent launches with no `Team:` line. pinned; hook `gate` denies their role skills in a hybrid request, keeps the request's team at their launch, and closes the writer role before it (its lane check and report word, as at a role call).
 - A gate's launch prompt starts with the writer role's word on a line of its own. pinned; hook `gate` reads the word there or in the role's texts, takes the line out of the prompt (e2e that the gate starts without it, #510), refuses the launch once when test-writer's or implementer's report has no word in either place, and counts a missing `RESULT:` as `RESULT: RED`. Seen 2026-11-23: in both hybrid full runs the gatekeeper went out with no report, and in one the relaunch had none either; 2026-11-27: 1 of 3 runs, with the report in the launch's own response.
 - Never launch a writer role as an agent. pinned; hook `gate` ends the mode at such a launch, so the full team's agent gates apply from there.
 - No side-by-side slices, no side-by-side question. pinned.
 - `--project`: the writer roles follow the block in the session; every Agent launch carries the `Project:` line. pinned; hook `gate` reads the line at the launch.
+- `--module`: the writer roles follow each module only while acting as a role it names; every Agent launch carries the `Module:` line. pinned; hook `gate` reads the line at the launch.
 
 ### skills/speckit-team/SKILL.md: Project
 <!-- fingerprint: 3e980d17 -->
 - Check the name, read the block from step 0's `check team --project`, act on its exit status and output, ask before `--init`. script `check`, `project`, pinned (#338).
+
+### skills/speckit-team/SKILL.md: Module
+<!-- fingerprint: 1b9a9833 -->
+- Refuse a missing or repeated `--module`, run step 0's `check team --module '<names>'`, stop on exit 1 with nothing launched, and name each module's header line. script `check`, `module`, pinned (014 T008).
 
 ### skills/speckit-team/SKILL.md: 0b. Constitution (only while it is the template)
 <!-- fingerprint: 6ecca909 -->
@@ -190,16 +200,18 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - security-reviewer on the result, then spec-gatekeeper again after its fix. pinned.
 
 ### skills/speckit-team/SKILL.md: 7. Hand over
-<!-- fingerprint: 43f14c48 -->
+<!-- fingerprint: 07e3c695 -->
 - Open the PR, do not merge, watch CI. text.
 - Report the roles, skipped rows, unticked tasks and the retry count's source. pinned.
+- The hand-over names the active modules. text.
 
 ## skills/speckit-patch/SKILL.md
 
 ### skills/speckit-patch/SKILL.md: (opening)
-<!-- fingerprint: ad23fcd1 -->
+<!-- fingerprint: 294a1fd5 -->
 - patcher never commits. hook `patch`.
 - `--project` is one word, checked before launch. script `project`, pinned.
+- `--module` is refused: modules apply to /speckit-team only. pinned (014 T008, C7).
 
 ### skills/speckit-patch/SKILL.md: 1. Preconditions
 <!-- fingerprint: ea0a7836 -->

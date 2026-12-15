@@ -102,7 +102,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
   a typed `/speckit-team --module jira --team noagents x` still counts as noagents (`typedRoles`); writes to
   `.specify/modules/x.md` by product-owner, architect, test-writer and implementer are denied, and a write to
   `<install dir>/speckit-modules/jira.md` is denied for every scope rule (D-P4, install with `install.mjs` as in T003).
-- [ ] T006 [US1] Implement in hooks/speckit-team.mjs per C6 and D-P2, D-P4, D-P5: `moduleFile(sessionId)` beside
+- [X] T006 [US1] Implement in hooks/speckit-team.mjs per C6 and D-P2, D-P4, D-P5: `moduleFile(sessionId)` beside
   `projectFile`; `parseModules(prompt)` beside `parseProject`, with C6's regex; in the Agent PreToolUse branch (after
   the `parseProject` block, `addNote` for notes) remove then write the record for team roles, remove only for
   patcher; in the `SubagentStart` tail (`give`, `readState`) read the module record, render the modules that name
@@ -125,7 +125,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
   `## No agents` tell the session to follow each module only while acting as a role it names (D1 A);
   `skills/speckit-patch/SKILL.md` refuses `--module` with `modules apply to /speckit-team only` (C7, FR-012);
   `docs/INVARIANTS.md` names the `Module:` twin.
-- [ ] T009 [US1] Write skills/speckit-team/SKILL.md (`argument-hint`, `## Team`'s flag list, `## Handoffs`'s line
+- [X] T009 [US1] Write skills/speckit-team/SKILL.md (`argument-hint`, `## Team`'s flag list, `## Handoffs`'s line
   rules, a `## Module` section after `## Project`, one sentence each in `## Skill agents`, `## Hybrid` and `## No
   agents` per D1 A, the hand-over naming active modules) and skills/speckit-patch/SKILL.md (the refusal), the
   `## Module` entry in docs/rules.md that `test/rules.test.mjs` requires for a new section, and the `Module:` twin in
