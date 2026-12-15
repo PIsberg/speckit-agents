@@ -1,7 +1,7 @@
 // Pure logic of the board: no `$`, so tests import it directly.
 // The state files and their rules mirror hooks/speckit-team.mjs; test/board-mod.test.mjs checks
 // the fingerprint below matches it byte for byte, or every audit would read stale.
-import type { SpeckitBoard, SpeckitPhase, SpeckitPhaseId, SpeckitPhaseState, SpeckitStats, SpeckitTask, SpeckitUsage } from '../types'
+import type { SpeckitBoard, SpeckitBreakdown, SpeckitPhase, SpeckitPhaseId, SpeckitPhaseState, SpeckitStats, SpeckitTask, SpeckitUsage } from '../types'
 
 export const MAX_RED = 3
 export const MISSING = '<missing>'
@@ -374,6 +374,14 @@ export function taskSections(tasks: readonly SpeckitTask[], isAllShown: boolean)
 // say how many rows are above and below, and shows at least one task row. `offset` is the first row
 // the person paged or scrolled to; null follows `focus` (the next task's row), with the row before it
 // when there is room for three.
+export function parseBreakdown(spec: string | null | undefined, feature: string): SpeckitBreakdown | null {
+  throw new Error('not implemented')
+}
+
+export function storySections(b: SpeckitBreakdown, tasks: readonly SpeckitTask[], isAllShown: boolean): TaskSection[] {
+  throw new Error('not implemented')
+}
+
 export type TaskWindow = { start: number; end: number; above: number; below: number }
 export function taskWindow(total: number, room: number, focus: number, offset: number | null): TaskWindow {
   if (total <= room) return { start: 0, end: total, above: 0, below: 0 }
