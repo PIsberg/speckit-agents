@@ -37,7 +37,9 @@ test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, 
   assert.equal(r.status, 0, r.out);
   const files = Object.keys(tree(dir)).sort();
   assert.deepEqual(files, [...AGENTS.map((a) => `agents/${a}.toml`), 'hooks.json', 'hooks/speckit-agents.install.json', 'hooks/speckit-drift.mjs', 'hooks/speckit-hosts.mjs',
-    'hooks/speckit-roles.json', 'hooks/speckit-team.mjs', 'skills/speckit-patch/SKILL.md', 'skills/speckit-team/SKILL.md', 'skills/speckit-triage/SKILL.md'].sort());
+    'hooks/speckit-roles.json', 'hooks/speckit-team.mjs', 'skills/speckit-patch/SKILL.md', 'skills/speckit-team/SKILL.md', 'skills/speckit-triage/SKILL.md',
+    // 014 FR-014: the shipped Jira module, for the hook's module mode.
+    'speckit-modules/jira.md'].sort());
   const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
   const build = STAMP.exec(read(dir, 'hooks/speckit-team.mjs'))?.[1];
   assert.ok(build, 'the installed hook carries the build stamp');
@@ -210,6 +212,7 @@ test('011 T016 US3-1 US6-1: with no --host the installer writes what it wrote be
   const claude = tmp('skih-claude-');
   assert.equal(install(['--claude-dir', claude]).status, 0);
   const expected = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'hosts', 'claude-install.json'), 'utf8'));
+  // 014 FR-014: expected.files holds speckit-modules/jira.md, the shipped Jira module.
   assert.deepEqual(Object.keys(tree(claude)).sort(), expected.files);
   const s = JSON.parse(read(claude, 'settings.json'));
   const gates = Object.entries(s.hooks).flatMap(([event, gs]) => gs.map((g) => ({ event, matcher: g.matcher, command: g.hooks[0].command.split(fwd(claude)).join('<dir>'), timeout: g.hooks[0].timeout })));
