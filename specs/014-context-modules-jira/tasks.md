@@ -140,7 +140,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
 
 **Independent Test**: `claude plugin test` in mods/speckit-board (run by `test/board-mod.test.mjs`).
 
-- [ ] T010 [US5] Model tests in mods/speckit-board/tests/model.test.ts, covering FR-022, FR-023, FR-024, FR-025 and
+- [X] T010 [US5] Model tests in mods/speckit-board/tests/model.test.ts, covering FR-022, FR-023, FR-024, FR-025 and
   FR-026, for `parseBreakdown` and `storySections` as data-model.md defines them (C8, D-P3): null without the
   `**Modules**` line or without `jira` in it, and for a line after the first `## `; `Jira` matches; the epic from
   `# Feature Specification:`, else the feature name; stories with id, title and priority; `[US<n>]`, `[SHARED]`,
@@ -152,7 +152,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
   boolean): TaskSection[]` (reusing `TaskSection`, `nextTask`, the fold rule of `taskSections`), and in
   mods/speckit-board/types/index.d.ts `SpeckitStory`, `SpeckitBreakdown` and `SpeckitBoard.breakdown?`, per
   data-model.md.
-- [ ] T012 [US5] Pane tests in mods/speckit-board/tests/board.test.tsx, covering FR-023, FR-024, FR-025, FR-026 and
+- [X] T012 [US5] Pane tests in mods/speckit-board/tests/board.test.tsx, covering FR-023, FR-024, FR-025, FR-026 and
   US5 scenarios 1 to 5, with the file's existing board fixtures (the `the pane lists the phases ... tasks by section`
   and `#346` tests): a feature whose `spec.md` has `**Modules**: jira` shows `epic <title>` and the story sections
   in place of the phase sections; ticking a task and refreshing raises its story's count; a feature without the line

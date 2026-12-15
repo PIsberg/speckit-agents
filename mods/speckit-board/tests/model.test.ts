@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   TEAM, ancestors, bandLayout, boardText, derivePhases, featureDir, fingerprint, nextStep, outcomeOf, parseTasks, redCount, roleColor,
-  noticeText, statusLine, taskSections, taskWindow, teamRole, toneOf,
+  noticeText, parseBreakdown, statusLine, storySections, taskSections, taskWindow, teamRole, toneOf,
   NO_STATS, addUsage, agentStats, costBar, dollars, estimateUsd, priceOf, readUsage, shortCount, statsView,
 } from '../hooks/model'
 import type { BandItem, BoardInputs, Mark } from '../hooks/model'
@@ -781,4 +781,61 @@ test('010 the status answer ends with a stats line equal to the band\'s four par
   expect(boardText({ ...b, isStandalone: true }, [], 0, full()).split('\n').at(-1)).toBe(lines[3])
   // Without a view: as today.
   expect(boardText(b, [], 0).split('\n')).toHaveLength(3)
+})
+
+// 014 T010: the Jira module's breakdown, read from spec.md and drawn from tasks.md (contracts/module.md C8, D-P3).
+const JIRA_SPEC = '# Feature Specification: Invoice payments\n\n**Status**: Draft\n**Modules**: jira\n\n## User Scenarios\n\n'
+  + '### User Story 2 - Refund a payment (Priority: P2)\n\ntext\n\n### User Story 1 - Pay an invoice (Priority: P1)\n\n'
+  + '### User Story 3 - See payment history (Priority: P1)\n'
+const JIRA_TASKS = '## Phase 1: Setup\n- [x] T001 [SHARED] Create the schema\n## Phase 2: US1\n- [x] T002 [US1] Test pay\n'
+  + '- [ ] T003 [US1] Implement pay\n## Phase 3\n- [ ] T004 [P] [US3] Test history\n- [ ] T005 [US9] Orphan\n- [ ] T006 Unlabelled\n'
+
+test('014 FR-022 C8: parseBreakdown reads the epic and its stories only when the Modules line before the first ## names jira', () => {
+  expect(parseBreakdown(JIRA_SPEC, '014-invoice-payments')).toEqual({
+    epic: 'Invoice payments',
+    stories: [{ id: 2, title: 'Refund a payment', priority: 'P2' }, { id: 1, title: 'Pay an invoice', priority: 'P1' }, { id: 3, title: 'See payment history', priority: 'P1' }],
+  })
+  expect(parseBreakdown(JIRA_SPEC.replace(/\n/g, '\r\n'), '014-invoice-payments')?.stories).toHaveLength(3)
+  expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira', '**Modules**: other, Jira'), 'x')?.epic).toBe('Invoice payments')
+  // Without the line, without jira in it, or with the line after the first ## heading: not shaped by the module.
+  expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira\n', ''), 'x')).toBeNull()
+  expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira', '**Modules**: jiraish'), 'x')).toBeNull()
+  expect(parseBreakdown(JIRA_SPEC.replace('**Modules**: jira\n', '').replace('## User Scenarios\n', '## User Scenarios\n**Modules**: jira\n'), 'x')).toBeNull()
+  // No title line: the feature's name without its number.
+  expect(parseBreakdown('**Modules**: jira\n', '014-invoice-payments')).toEqual({ epic: 'invoice-payments', stories: [] })
+})
+
+test('014 FR-026: parseBreakdown returns null for no spec, an empty one or garbage, and never throws', () => {
+  for (const spec of [null, undefined, '', '\x00\x01 not a spec', '**Modules**:', '#'.repeat(5000)]) {
+    expect(parseBreakdown(spec, '001-x')).toBeNull()
+  }
+})
+
+test('014 FR-023 FR-024: storySections puts shared work first, the stories by priority then id, then the tasks with no story', () => {
+  const b = parseBreakdown(JIRA_SPEC, '014-invoice-payments')!
+  const tasks = parseTasks(JIRA_TASKS)
+  const s = storySections(b, tasks, false)
+  expect(s.map(x => [x.title, x.done, x.total, x.isOpen])).toEqual([
+    ['Shared work', 1, 1, false],
+    ['US1 Pay an invoice · P1', 1, 2, true],
+    ['US3 See payment history · P1', 0, 1, false],
+    ['US2 Refund a payment · P2', 0, 0, false],
+    ['no story', 0, 2, false],
+  ])
+  expect(s.map(x => x.tasks.map(t => t.id))).toEqual([['T001'], ['T002', 'T003'], ['T004'], [], ['T005', 'T006']])
+  expect(storySections(b, tasks, true).every(x => x.isOpen)).toBe(true)
+  // With no shared and no unlabelled task, neither of those sections is drawn; a story with no task still is.
+  const only = parseTasks('## A\n- [ ] T001 [US2] Refund\n')
+  expect(storySections(b, only, false).map(x => [x.title, x.done, x.total, x.isOpen])).toEqual([
+    ['US1 Pay an invoice · P1', 0, 0, false], ['US3 See payment history · P1', 0, 0, false], ['US2 Refund a payment · P2', 0, 1, true],
+  ])
+  expect(storySections({ epic: 'e', stories: [] }, [], false)).toEqual([])
+})
+
+test('014 US5 scenario 2: ticking a task raises its story\'s count, and a finished story folds as taskSections folds', () => {
+  const b = parseBreakdown(JIRA_SPEC, '014-invoice-payments')!
+  const after = storySections(b, parseTasks(JIRA_TASKS.replace('- [ ] T003', '- [x] T003')), false)
+  expect(after.find(x => x.title.startsWith('US1 '))).toMatchObject({ done: 2, total: 2, isOpen: false })
+  // The next task is now T004, in US3: that story opens.
+  expect(after.find(x => x.title.startsWith('US3 '))?.isOpen).toBe(true)
 })

@@ -334,6 +334,72 @@ test('#346 a task list taller than the pane shows a window over it, paged by its
   }
 })
 
+// 014 T012: a feature the Jira module shaped (`**Modules**: jira` before the spec's first ## heading) draws its
+// breakdown in place of the phase sections: the epic, the stories with their priority and count, the tasks under them.
+const JIRA_SPEC_FILE = '# Feature Specification: Invoice payments\n\n**Status**: Approved\n**Modules**: jira\n\n## User Scenarios\n\n'
+  + '### User Story 1 - Pay an invoice (Priority: P1)\n\n### User Story 2 - Refund a payment (Priority: P2)\n'
+const JIRA_TASK_FILE = '## Phase 1: Setup\n- [x] T001 [SHARED] Create the schema\n## Phase 2: US1\n- [x] T002 [US1] Test pay\n'
+  + '- [ ] T003 [US1] Implement pay\n## Phase 3: US2\n- [ ] T004 [US2] Refund\n- [ ] T005 Unlabelled\n'
+const US1 = 'US1 Pay an invoice · P1'
+const US2 = 'US2 Refund a payment · P2'
+
+test('014 FR-023 FR-025 US5 scenarios 1 to 3 and 5: the breakdown draws the epic, each story and its tasks, counts a tick, and goes without the line', async ($, on) => {
+  const specPath = `${ROOT}/${FEATURE}/spec.md`
+  const tasksPath = `${ROOT}/${FEATURE}/tasks.md`
+  const seen = await world(on, { [specPath]: JIRA_SPEC_FILE, [tasksPath]: JIRA_TASK_FILE })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ plugin: 'speckit-board', surface, ...PANE, ...pane } as never)
+    expect(await ui.find({ type: 'Text', text: 'epic Invoice payments' })).toBeDefined()
+    expect((await around(ui, 'Shared work')).after?.text).toBe('1/1')
+    expect((await around(ui, US1)).after?.text).toBe('1/2')
+    expect((await around(ui, US2)).after?.text).toBe('0/1')
+    // US5 scenario 5: a task that names no story sits under a visible group.
+    expect((await around(ui, 'no story')).after?.text).toBe('0/1')
+    expect(await ui.find({ type: 'Text', text: /^\s*▶ T003 \[US1\] Implement pay$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Phase 2: US1' })).toBeUndefined()
+    await ui.unmount()
+  }
+  // US5 scenario 2: a tick, then a refresh, raises the story's count.
+  seen.files[tasksPath] = JIRA_TASK_FILE.replace('- [ ] T003', '- [x] T003')
+  await $.command.run({ command: 'speckit-board', args: 'refresh' } as never)
+  const ticked = await $.ui.mount({ plugin: 'speckit-board', surface: 'terminal', ...PANE, ...pane } as never)
+  expect((await around(ticked, US1)).after?.text).toBe('2/2')
+  await ticked.unmount()
+  // US5 scenario 3, FR-025: without the line the pane draws the phase sections, as before this feature.
+  seen.files[specPath] = JIRA_SPEC_FILE.replace('**Modules**: jira\n', '')
+  await $.command.run({ command: 'speckit-board', args: 'refresh' } as never)
+  const plain = await $.ui.mount({ plugin: 'speckit-board', surface: 'terminal', ...PANE, ...pane } as never)
+  expect(await plain.find({ type: 'Text', text: /^epic / })).toBeUndefined()
+  expect(await plain.find({ type: 'Text', text: 'Phase 3: US2' })).toBeDefined()
+  expect(await plain.find({ type: 'Text', text: US1 })).toBeUndefined()
+  await plain.unmount()
+})
+
+test('014 FR-024 US5 scenario 4: a breakdown taller than the pane pages as the task list does, and a finished story folds', async ($, on) => {
+  const many = '## Phase 1\n' + Array.from({ length: 5 }, (_, i) => `- [x] T${String(i + 1).padStart(3, '0')} [US1] Done ${i + 1}\n`).join('')
+    + '## Phase 2\n' + Array.from({ length: 40 }, (_, i) => `- [${i < 2 ? 'x' : ' '}] T${String(i + 6).padStart(3, '0')} [US2] Task ${i + 6}\n`).join('')
+  await world(on, { [`${ROOT}/${FEATURE}/spec.md`]: JIRA_SPEC_FILE, [`${ROOT}/${FEATURE}/tasks.md`]: many })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const roomy = { ...pane, props: { ...pane.props, scroll: { offset: 0, bodyRows: 30 } } }
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ plugin: 'speckit-board', surface, ...PANE, ...roomy } as never)
+    const label = async (key: string) => (await ui.findAll({ type: 'Button' })).find(x => x.key === key)?.props.label
+    expect((await around(ui, US1)).after?.text).toBe('5/5')
+    expect(await ui.find({ type: 'Text', text: /T001 \[US1\]/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^\s*▶ T008 \[US2\] Task 8$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /T045/ })).toBeUndefined()
+    expect(await label('tasks-down')).toMatch(/^↓ \d+ more$/)
+    for (let i = 0; i < 12 && await label('tasks-down'); i++) await ui.press({ key: 'tasks-down' })
+    expect(await label('tasks-down')).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /T045 \[US2\] Task 45$/ })).toBeDefined()
+    for (let i = 0; i < 12 && await label('tasks-up'); i++) await ui.press({ key: 'tasks-up' })
+    expect(await label('tasks-up')).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: 'epic Invoice payments' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
 // #347: #346 fitted the task list into the body, but not the rows above it: the header, phases, stats,
 // Team and buttons take 13 to 20 rows with the blank ones between them, so a shorter body still lost
 // the paging row and the tasks. In a short body the pane drops, in turn, the blank rows, the context and
