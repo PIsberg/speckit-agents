@@ -139,7 +139,7 @@ While a feature built with the Jira module is active, the board shows its breakd
 - **FR-004**: A module MUST state the roles it applies to. A module that states none, or names a role the team does not have, MUST be refused before any role starts, with the rule it breaks.
 - **FR-005**: A module's text MUST NOT exceed 16,384 bytes. A larger module MUST be refused before any role starts, with its size and the limit.
 - **FR-006**: An unknown module name MUST be refused before any role starts, with a message that lists every available module and its source.
-- **FR-007**: Each role a module applies to MUST receive the module's full text at the start of its work, in every run and fix round, and a role the module does not apply to MUST NOT receive it.
+- **FR-007**: Each role a module applies to MUST receive the module's full text at the start of its work, in every run and fix round. A role launched as an agent that the module does not apply to MUST NOT receive it; in the modes that run roles in the main session, the session holds every active module and follows each only while acting as a role it names.
 - **FR-008**: A run that names no module MUST give every role the same start it gives today.
 - **FR-009**: Module text MUST rank below the constitution, the guardrails, the request and the active project's instructions: where they conflict, the role follows the higher one and says so in its report. A module MUST NOT widen any role's write access or pass any gate.
 - **FR-010**: Roles MUST NOT be able to create, change or delete a module file during a run.
