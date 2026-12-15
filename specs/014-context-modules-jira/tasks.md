@@ -157,7 +157,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
   and `#346` tests): a feature whose `spec.md` has `**Modules**: jira` shows `epic <title>` and the story sections
   in place of the phase sections; ticking a task and refreshing raises its story's count; a feature without the line
   renders as the existing tests expect; a long breakdown pages with `↑ n more` / `↓ n more`.
-- [ ] T013 [US5] Implement in mods/speckit-board/hooks/register.tsx: in `snapshot`, set `breakdown:
+- [X] T013 [US5] Implement in mods/speckit-board/hooks/register.tsx: in `snapshot`, set `breakdown:
   parseBreakdown(spec, name)` on the board; where the pane builds its task rows (`taskSections(b.tasks, isAll)`, both
   the row count and the rows), use `storySections` when `b.breakdown` is set and draw one `epic <title>` row first,
   counted in the rows the pane asks for. A spec it cannot read leaves `breakdown` null (FR-026, constitution III).
