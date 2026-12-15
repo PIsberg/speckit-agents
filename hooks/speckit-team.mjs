@@ -2557,7 +2557,9 @@ if (mode === 'decisions') {
 // recommended. product-owner writes spec.md as if each recommendation were taken and lists the questions under
 // `## Open Questions`, `### Q<n>: <question>` with option lines as in plan.md's decisions. This adds
 // `- Q: <question> → A: <answer>` under `## Clarifications`, `### Session <today>` (made before the first
-// `##` section when missing), and drops `## Open Questions`. All or nothing, like `decisions`.
+// `##` section when missing), and drops `## Open Questions`. All or nothing, like `decisions`. A question that already has
+// a `- Q:` line under `## Clarifications` gets that line replaced in place, not a second one (#603: product-owner had
+// written its recommendations there before the stop, and the spec listed each answer twice).
 // The IDs of the `### Q<n>` entries under spec.md's `## Open Questions`, in order; none when the section is absent.
 function openQuestions(specText) {
   const lines = specText.split(/\r?\n/);
@@ -2604,9 +2606,15 @@ function recordClarifications(specText, specRel, day) {
     c = at;
   }
   const cEnd = section(c);
+  const asked = (q) => q.toLowerCase().replace(/\s+/g, ' ').replace(/[\s?.:]+$/, '').trim();
+  const lines = [];
+  for (const a of answers) {
+    const q = asked(/^- Q: (.*?) → A:/.exec(a.line)[1]);
+    const at = out.findIndex((l, n) => n > c && n < cEnd && asked(/^\s*- Q:\s*(.*?)\s*(?:→|->)/.exec(l)?.[1] ?? '\0') === q);
+    if (at >= 0) out[at] = a.line; else lines.push(a.line);
+  }
   const sess = out.findIndex((l, n) => n > c && n < cEnd && l.trim() === `### Session ${day}`);
-  const lines = answers.map((a) => a.line);
-  if (sess >= 0) {
+  if (!lines.length) { /* every question was already listed: its line now holds the answer */ } else if (sess >= 0) {
     let to = out.findIndex((l, n) => n > sess && /^#{2,3} /.test(l));
     if (to < 0) to = out.length;
     let last = to - 1;
