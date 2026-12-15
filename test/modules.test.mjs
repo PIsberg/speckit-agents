@@ -70,6 +70,9 @@ test('014 FR-017 US4 scenario 3: the clarification checklist has 7 areas, each w
   }
   assert.match(c, /at most 5/);
   assert.match(c, /Open Questions/, 'asked at the spec stop, through the spec\'s Open Questions');
+  // 014 US2 scenarios 2 and 4: an area the epic already states is not asked about, so an epic that states every
+  // area reaches the spec stop with no question.
+  assert.match(c.replace(/\s+/g, ' '), /area the (request|epic) already states gets no question/i);
 });
 
 test('014 FR-018 US4 scenario 4: Epic to stories is a numbered process covering slicing, testing, priority, goal, criteria and the split', () => {
