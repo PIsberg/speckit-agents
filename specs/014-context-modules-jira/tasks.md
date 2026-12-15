@@ -89,7 +89,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
 
 **Independent Test**: `node --test test/modules.test.mjs test/install.test.mjs`; the e2e case with `claude` on PATH.
 
-- [ ] T005 [US1] Launch and start tests in test/modules.test.mjs, covering FR-001, FR-007, FR-008, FR-009, FR-010,
+- [X] T005 [US1] Launch and start tests in test/modules.test.mjs, covering FR-001, FR-007, FR-008, FR-009, FR-010,
   SC-001, SC-006 and US1 scenarios 1, 4, 5 and 6, through `test/hook-helpers.mjs: run` with `['gate', ...]` payloads
   as `test/hook.test.mjs` sends an Agent PreToolUse (`tool_name: 'Agent'`, `tool_input.subagent_type`,
   `tool_input.prompt`, `session_id`) and `['start']` with `hook_event_name: 'SubagentStart'`, `agent_type`,
@@ -112,11 +112,11 @@ are model behaviour, which D2 leaves to the docs as not verified.
   `speckit-modules/` in `isTeamFile` and, in `laneProblem`, deny a write to it for every rule before the
   `repoRel(abs) === null` exit, with `<actor> may not write <shown>: it is a module the team ships. Report what should
   change instead.`. The hook never reads module text when deciding (FR-009).
-- [ ] T007 [US1] End-to-end case in test/e2e.test.mjs, covering FR-007, beside the `#268` project cases (same
+- [X] T007 [US1] End-to-end case in test/e2e.test.mjs, covering FR-007, beside the `#268` project cases (same
   skip on `noClaude`, same fake-API session helpers): a repository module naming test-writer and a launch prompt with
   `Module: <name>`; test-writer's first request holds the module's text and a spec-auditor launched in the same
   session does not. It fails with `SPECKIT_E2E_NO_HOOK=1` (project instructions).
-- [ ] T008 [US1] Skill tests in test/install.test.mjs, covering FR-001, FR-007 (D1 A), FR-011 and FR-012, with
+- [X] T008 [US1] Skill tests in test/install.test.mjs, covering FR-001, FR-007 (D1 A), FR-011 and FR-012, with
   `teamSkill`, `skillSection`, `flat` as the `007 T010` test does for `Project:`: the `argument-hint` and the
   leading-flags sentence of `## Team` name `--module`; a `## Module` section runs `check team --module '<names>'`
   (combined with `--project` in that one call), stops with nothing launched on exit 1, and tells the user the

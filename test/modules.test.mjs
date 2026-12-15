@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HOOK, initRepo } from './hook-helpers.mjs';
+import { HOOK, initRepo, msg, repo, run, stateDir } from './hook-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const INSTALL = path.join(ROOT, 'install.mjs');
@@ -295,5 +295,130 @@ test('014 FR-006 SC-002: check --module exits 1 with the refusal alone, and on a
     const b = cliIn(repo, cfg, 'check', 'team', ...bad);
     assert.equal(b.status, 1, `${bad.join(' ')}: ${b.stdout}`);
     assert.doesNotMatch(b.stdout, /^speckit-team: check: ok/m, bad.join(' '));
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// T005: the Module: line at a launch, the block at SubagentStart, the flag in a typed request and the writes a module
+// file refuses (US1, contracts/module.md C6, plan D-P2, D-P4, D-P5).
+const launchAs = (dir, subagent_type, prompt, extra = {}) => run(dir, ['gate'], {
+  hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', tool_input: { subagent_type, prompt }, ...extra,
+});
+const startAs = (dir, agent_type, extra = {}) => run(dir, ['start'], { hook_event_name: 'SubagentStart', session_id: 's1', agent_id: `a-${agent_type}`, agent_type, ...extra });
+const moduleFile = (dir, id = 's1') => path.join(stateDir(dir), 'module', `${id}.json`);
+const contextOf = (out) => out?.hookSpecificOutput?.additionalContext ?? '';
+const blockOf = (dir, kind, name) => cli(dir, HOOK, kind, name).stdout.replace(/\n$/, '');
+function moduleRepo() {
+  const r = repo();
+  r.write('.specify/modules/plan.md', '---\nroles: product-owner, architect\n---\nPLAN MODULE TEXT\n');
+  r.write('.specify/modules/one.md', '---\nroles: architect\n---\nONE MODULE TEXT\n');
+  r.write('.specify/modules/two.md', '---\nroles: architect\n---\nTWO MODULE TEXT\n');
+  r.write('.specify/projects/billing/instructions.md', 'Money is never a float.\n');
+  r.g('add', '-A'); r.g('commit', '-qm', 'modules');
+  return r;
+}
+
+test('014 FR-007 SC-001 US1 scenario 1: a launch records the Module line; only the roles a module names start with its block', () => {
+  const { dir } = moduleRepo();
+  const out = launchAs(dir, 'product-owner', 'do the thing\nModule: plan');
+  assert.equal(out?.hookSpecificOutput?.permissionDecision, undefined, 'a launch decides nothing');
+  assert.ok(fs.existsSync(moduleFile(dir)), 'the launch writes the module record');
+  const rec = JSON.parse(fs.readFileSync(moduleFile(dir), 'utf8'));
+  assert.deepEqual(Object.keys(rec).sort(), ['at', 'names', 'session_id']);
+  assert.deepEqual(rec.names, ['plan']);
+  const block = blockOf(dir, 'module', 'plan');
+  for (const role of ['product-owner', 'architect']) {
+    assert.deepEqual(startAs(dir, role), { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: block } }, role);
+  }
+  for (const role of ['test-writer', 'implementer', 'spec-auditor', 'spec-gatekeeper']) {
+    assert.ok(!contextOf(startAs(dir, role)).includes('PLAN MODULE TEXT'), `${role} does not get the module`);
+  }
+});
+
+test('014 FR-009 D-P5 US1 scenario 5: the project block comes first, then the modules in the order named, a name given twice once', () => {
+  const { dir } = moduleRepo();
+  launchAs(dir, 'architect', 'x\nProject: billing\nModule: two, one, two');
+  assert.ok(fs.existsSync(moduleFile(dir)), 'the launch writes the module record');
+  assert.deepEqual(JSON.parse(fs.readFileSync(moduleFile(dir), 'utf8')).names, ['two', 'one']);
+  const want = [blockOf(dir, 'project', 'billing'), blockOf(dir, 'module', 'two'), blockOf(dir, 'module', 'one')].join('\n\n');
+  assert.equal(contextOf(startAs(dir, 'architect')), want);
+  assert.match(want, /take precedence over it/, 'each block ranks itself below the constitution, the guardrails, the request and the project');
+});
+
+test('014 FR-008 SC-006 US1 scenario 4: with no Module line a start is byte for byte what it is in a repo with no modules', () => {
+  const { dir } = moduleRepo();
+  launchAs(dir, 'architect', 'x\nProject: billing\nModule: one');
+  assert.ok(contextOf(startAs(dir, 'architect')).includes('ONE MODULE TEXT'), 'the module reaches the architect while named');
+  launchAs(dir, 'architect', 'x\nProject: billing');
+  const withModules = startAs(dir, 'architect');
+  const bare = repo();
+  bare.write('.specify/projects/billing/instructions.md', 'Money is never a float.\n');
+  bare.g('add', '-A'); bare.g('commit', '-qm', 'project');
+  launchAs(bare.dir, 'architect', 'x\nProject: billing');
+  assert.deepEqual(withModules, startAs(bare.dir, 'architect'));
+});
+
+test('014 FR-007 C6: a launch without the line clears the record, and a patcher launch never writes one', () => {
+  const { dir } = moduleRepo();
+  launchAs(dir, 'architect', 'x\nModule: one');
+  assert.ok(fs.existsSync(moduleFile(dir)), 'recorded');
+  launchAs(dir, 'architect', 'x');
+  assert.ok(!fs.existsSync(moduleFile(dir)), 'a launch without the line removes it');
+  launchAs(dir, 'architect', 'x\nModule: one');
+  launchAs(dir, 'patcher', 'x\nModule: one');
+  assert.ok(!fs.existsSync(moduleFile(dir)), 'the fast track never carries a module');
+});
+
+test('014 FR-006 C6: an unknown name in the Module line is said once, and the other modules still load', () => {
+  const { dir } = moduleRepo();
+  const out = launchAs(dir, 'architect', 'x\nModule: nope, one');
+  assert.match(msg(out), /speckit-team: the Module line names nope, which is not a module \(no module nope in \.specify\/modules\/ or the team's modules\. Modules: one \(repository\), plan \(repository\), two \(repository\)\.\); agents start without it/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(moduleFile(dir), 'utf8')).names, ['one']);
+  assert.ok(contextOf(startAs(dir, 'architect')).includes('ONE MODULE TEXT'));
+});
+
+test('014 FR-005 C6 constitution II: a module gone or grown past the limit since the launch, or an unreadable record, starts the agent without it and says why', () => {
+  const { dir, write } = moduleRepo();
+  launchAs(dir, 'architect', 'x\nModule: one, two');
+  fs.rmSync(path.join(dir, '.specify', 'modules', 'one.md'));
+  write('.specify/modules/two.md', `---\nroles: architect\n---\n${'z'.repeat(16400)}`);
+  const out = startAs(dir, 'architect');
+  assert.match(msg(out), /speckit-team: module one could not be given to architect \(no module one in \.specify\/modules\/ or the team's modules\./);
+  assert.match(msg(out), /speckit-team: module two could not be given to architect \(module two is \d+ bytes; the limit is 16384\./);
+  assert.match(msg(out), /it starts without it\./);
+  assert.ok(!contextOf(out).includes('zzzz'), 'no oversize text reaches the agent');
+  fs.writeFileSync(moduleFile(dir), '{');
+  const bad = startAs(dir, 'architect');
+  assert.match(msg(bad), /speckit-team: the module record .* is unreadable; architect starts without modules\./);
+  assert.equal(bad?.hookSpecificOutput, undefined);
+});
+
+test('014 FR-001 C7: a typed /speckit-team with --module before --team still reads the team', () => {
+  const { dir } = moduleRepo();
+  run(dir, ['gate'], {
+    hook_event_name: 'UserPromptExpansion', expansion_type: 'slash_command', command_name: 'speckit-team',
+    command_args: '--module jira --team noagents add a file', prompt: '/speckit-team --module jira --team noagents add a file', session_id: 's1',
+  });
+  const teamFile = path.join(stateDir(dir), 'team', 's1.json');
+  assert.ok(fs.existsSync(teamFile), 'the typed --team noagents is read past --module jira');
+  const team = JSON.parse(fs.readFileSync(teamFile, 'utf8'));
+  assert.equal(team.noagents, true);
+});
+
+test('014 FR-010 D-P4 US1 scenario 6: no role may write a repository module or the team\'s shipped one', () => {
+  const cfg = claudeDir();
+  assert.equal(install(cfg).status, 0);
+  const installed = path.join(cfg, 'hooks', 'speckit-team.mjs');
+  const { dir } = moduleRepo();
+  const writeAs = (rule, file) => run(dir, ['scope', ...rule], {
+    hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: file },
+  }, installed);
+  const shipped = path.join(cfg, 'speckit-modules', 'jira.md');
+  for (const rule of [['only', 'specs/', 'CLAUDE.md'], ['tests'], ['no-tests'], ['protected']]) {
+    const own = writeAs(rule, path.join(dir, '.specify', 'modules', 'one.md'));
+    assert.equal(own?.hookSpecificOutput?.permissionDecision, 'deny', `scope ${rule[0]}: .specify/modules/one.md`);
+    const team = writeAs(rule, shipped);
+    assert.equal(team?.hookSpecificOutput?.permissionDecision, 'deny', `scope ${rule[0]}: the shipped module`);
+    assert.match(team.hookSpecificOutput.permissionDecisionReason, /module the team ships/, rule[0]);
   }
 });
