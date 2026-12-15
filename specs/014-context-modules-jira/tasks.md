@@ -147,7 +147,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
   an unknown `[US9]` and an unlabelled task each in its section; section order and titles (`Shared work`,
   `US<n> <title> · <priority>`, `no story`); fold state and counts as `taskSections`; empty, CRLF and garbage input
   return without throwing.
-- [ ] T011 [US5] Implement in mods/speckit-board/hooks/model.ts `parseBreakdown(spec: string | null | undefined, feature:
+- [X] T011 [US5] Implement in mods/speckit-board/hooks/model.ts `parseBreakdown(spec: string | null | undefined, feature:
   string): SpeckitBreakdown | null` and `storySections(b: SpeckitBreakdown, tasks: readonly SpeckitTask[], isAllShown:
   boolean): TaskSection[]` (reusing `TaskSection`, `nextTask`, the fold rule of `taskSections`), and in
   mods/speckit-board/types/index.d.ts `SpeckitStory`, `SpeckitBreakdown` and `SpeckitBoard.breakdown?`, per
