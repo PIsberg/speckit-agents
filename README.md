@@ -1278,9 +1278,12 @@ commit it. A module never changes during a run: no role may edit it, so report w
   [`test/install.test.mjs`](test/install.test.mjs); the board's breakdown in [`mods/speckit-board/tests/`](mods/speckit-board/tests/).
 - **By an end-to-end test**: a module reaches test-writer, the role it names, and not spec-auditor, in the real
   Claude Code against a fake API ([`test/e2e.test.mjs`](test/e2e.test.mjs), `014 T007`).
-- **Live (feature 014 T015, decision D2 B)**: a real `/speckit-team --module jira` run through the spec and plan stops
-  is not recorded yet; its entry goes in [Live results](docs/live-results.md). Until then, how well a model follows
-  the Jira module's rules is not verified.
+- **Live, once (2026-12-15, Claude Code 2.1.347, feature 014 T015)**: a real `/speckit-team --module jira` run through
+  the spec and plan stops ([Live results](docs/live-results.md#modules)). The module reached product-owner and
+  architect; the story, criteria, label and size rules held; no question asked about what the epic stated. It did not
+  hold that the questions come from the checklist: all 4 were about the product's behaviour, and the open areas
+  (success measure, constraints, dependencies, deadlines) were settled as assumptions. The board's breakdown was
+  checked on the run's files through its model, not on a live board.
 
 ### Guardrails
 

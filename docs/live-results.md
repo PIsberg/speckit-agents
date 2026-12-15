@@ -897,3 +897,40 @@ and the `.folder` beside it naming the folder with backslashes: the engine creat
 write into the config folder. After the folder was deleted, a session started in another folder removed both files, so
 the folder file's Windows path matched its memory's name. On 2.1.293 the same note was kept, and after the same deletion
 both files stayed (no `$.fs.remove` there), with no error shown. One run each, rerun after the review fixes.
+
+## Modules
+
+### The Jira module, through the spec and plan stops (014 T015), 2026-12-15
+
+Claude Code 2.1.347, the default team on Sonnet in the main session (product-owner on Sonnet, architect on Opus, as
+shipped), the team installed from branch `014-context-modules-jira`, the full-run fixture's mathlib in a scratch
+repository. The request: `/speckit-team --module jira` with a three-sentence epic for a statistics module that states
+its users (data analysts who script in Node), its scope (mean, median, mode, variance, standard deviation, percentile)
+and what is out of it (charts, streaming data). Two `claude -p` turns: the request, then the spec stop's "all
+recommended" and approval. It stopped at the plan stop with three open decisions. $0.41 and 69 s for the first turn,
+$1.25 and 248 s for the second. One run, so no rate.
+
+What held:
+
+- The hook recorded `jira` for the session (`.git/speckit-team/module/`), and both agents got the module's block at
+  their start: product-owner's and architect's transcripts each hold its `Epic to stories` section.
+- The spec carries `**Modules**: jira`, 3 stories (P1, P2, P3; the limit is 8), each with an "As a data analyst, I
+  want ..., so that ..." goal and 5, 4 and 5 Given/When/Then criteria (at least 2).
+- 4 questions (at most 5), none on the users or the scope the epic states.
+- 21 tasks, every one labelled: 3 `[SHARED]`, 9 `[US1]`, 6 `[US2]`, 3 `[US3]` (at most 10 a story). The architect
+  weighed the limit itself: its decision D1 B, separate sample exports, said it would take US2 to 12 tasks and split
+  the story.
+- The board's model, run on the run's `spec.md` and `tasks.md` (`parseBreakdown` and `storySections` in
+  `mods/speckit-board/hooks/model.ts`), gives the epic `Statistics Module`, then `Shared work` with 3 tasks and
+  `US1 Find the typical value · P1` with 9, `US2 Measure the spread · P2` with 6, `US3 Find a percentile · P3`
+  with 3. The board itself was not opened on the run.
+
+What did not hold:
+
+- The questions were not the checklist's. All 4 were the product's own behaviour (sample or population variance,
+  the percentile method, unusable input, ties in mode); none asked about the four areas the epic left open, the
+  success measure, constraints, dependencies and risks, and deadlines. The spec settled those itself, as assumptions
+  and success criteria (SC-003, a million numbers in under 2 seconds, was its own).
+- `## Clarifications` holds each answer twice. Product-owner wrote the four answers there in its first pass,
+  marked "recommended answer, see Open Questions", and `clarifications --recommended` added them again at the stop.
+  The module's line "When an answer comes back, write it under `## Clarifications`" may be what led it there.
