@@ -75,6 +75,24 @@ test('014 FR-017 US4 scenario 3: the clarification checklist has 7 areas, each w
   assert.match(c.replace(/\s+/g, ' '), /area the (request|epic) already states gets no question/i);
 });
 
+// #602: in the 014 live run product-owner asked 4 questions about the product's own behaviour and none about the four
+// areas the epic left open (success measure, constraints, dependencies and risks, deadlines), and settled those
+// itself as assumptions. While the module is active its checklist decides what is asked first.
+test('#602 014 US2 scenario 1: the open checklist areas are asked before any other question, never settled as assumptions', () => {
+  const c = section('Clarifying the epic').replace(/\s+/g, ' ');
+  assert.match(c, /one question (for|per) (each|every) open area[^.]*before any (other )?question/i, 'the open areas come first');
+  assert.match(c, /(never|do not|not) (settle|fill|decide)[^.]*open area[^.]*assumption|assumption[^.]*open area/i, 'an open area is asked, not assumed');
+  assert.match(c, /product's own (behaviour|questions)/i, 'the product\'s own questions take what is left of the 5');
+});
+
+// #603: the line "When an answer comes back, write it under `## Clarifications`" may have led product-owner to write its
+// recommendations there before the stop, which then recorded them again.
+test('#603: the module leaves the record of the answers to the spec stop', () => {
+  const c = section('Clarifying the epic').replace(/\s+/g, ' ');
+  assert.doesNotMatch(c, /When an answer comes back, write it under `## Clarifications`/);
+  assert.match(c, /spec stop records/i);
+});
+
 test('014 FR-018 US4 scenario 4: Epic to stories is a numbered process covering slicing, testing, priority, goal, criteria and the split', () => {
   const s = section('Epic to stories');
   assert.ok(numberedSteps(s).length >= 5, `${numberedSteps(s).length} numbered steps`);
