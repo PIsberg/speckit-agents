@@ -24,7 +24,7 @@
 //
 // Any other argument is refused before anything is written.
 //
-// What gets installed: nine subagents, three skills, eight role skills (speckit-role-<role>), one hook script with its drift check, and settings.json gates
+// What gets installed: nine subagents, three skills, eight role skills (speckit-role-<role>), one hook script with its drift check, the shipped modules (speckit-modules/), and settings.json gates
 // (PreToolUse, UserPromptExpansion, SubagentStart for the nine roles to record start and inject project context,
 // and PostToolUse on Agent to relay what a subagent's hooks said to the main session).
 //
@@ -33,6 +33,8 @@
 //   /speckit-team --security <request>        opts in the security agent (spec review and result review)
 //   /speckit-team --load-test <request>       opts in the load-tester (measures the load surface after green)
 //   /speckit-team --project <name> <request>  runs with the standing context from .specify/projects/<name>/
+//   /speckit-team --module <names> <request>  hands each module (.specify/modules/<name>.md, or a shipped one
+//                                             such as jira) to the roles it names (feature 014)
 //   /speckit-team --team <roles> <request>    only the roles you name, comma-separated, from product-owner,
 //                                             architect, spec-auditor, test-writer, implementer, load-tester,
 //                                             spec-gatekeeper, security-reviewer

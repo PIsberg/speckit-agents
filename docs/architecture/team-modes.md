@@ -30,3 +30,15 @@ in this mode, keeps the team record at a gate's launch, and closes the acting wr
 its lane and report-word checks; the word may stand on the launch prompt's first line, which the hook
 reads and takes out (#510). A writer launched as an agent ends the mode. See the README's
 [Writers as skills, gates as agents](../../README.md#writers-as-skills-gates-as-agents---team-hybrid).
+
+## Modules in each mode
+
+A module named with `--module` (feature 014) reaches a role by the same path as the project block
+([Modules](../../README.md#modules)):
+
+- **Agents** (the default, and the gates of `--team hybrid`): each launch prompt carries a `Module:` line, the hook
+  records the names at the launch and gives each module's block at `SubagentStart` only to the roles its `roles:`
+  line names. Held by the hook and by `test/e2e.test.mjs` (`014 T007`).
+- **`--team skill-agents`, the writers of `--team hybrid`, `--team noagents`**: the roles run in the main session,
+  which read every module's block from step 0's `check`. The skill tells the session to follow a module only while
+  acting as a role it names (plan decision D1 A); no hook checks it.

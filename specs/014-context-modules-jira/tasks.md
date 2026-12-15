@@ -166,7 +166,7 @@ are model behaviour, which D2 leaves to the docs as not verified.
 
 ## Phase 5: Polish
 
-- [ ] T014 Docs, FR-028 (No test: docs; links held by `test/docs.test.mjs`): README.md (a `### Modules` section after
+- [X] T014 Docs, FR-028 (No test: docs; links held by `test/docs.test.mjs`): README.md (a `### Modules` section after
   `### Project knowledge`: what a module is, the flag, the two sources and which wins, the file format, limits and
   precedence, the `module` mode, writing one, the Jira module; the guardrail rows that name `.specify/projects/`
   also name `.specify/modules/` and the installed `speckit-modules/`; `### What it draws` for the breakdown;
