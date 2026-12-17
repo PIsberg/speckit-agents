@@ -194,7 +194,8 @@ const SIGNAL = [/not[\s_-]*(yet[\s_-]*)?implemented|unimplemented/i, /\bTODO\s*\
 const MODIFIERS = '(?:(?:public|private|protected|internal|export|default|abstract|final|sealed|static|open|data|partial|inner|async|override|pub(?:\\([\\w:]+\\))?)\\s+)*';
 const ANY_DECLARATION = [
   /^(package|import|using|use|namespace|module)\s+[^=()]*;?$/,
-  /^import\s*\(\s*((\w+\s+)?"[^"]*"\s*;?\s*)*\)$/,
+  // One character class, no nested quantifier: a Go import block, linear on any input (CodeQL js/redos, #606).
+  /^import\s*\([\s\w"./;-]*\)$/,
   /^from\s+[\w.]+\s+import\s+[^=]*$/,
   /^(@[\w.]+|\[[\w.]+)(\(.*\))?\]?$/,
   new RegExp(`^${MODIFIERS}(class|interface|enum|record|struct|trait|object|impl)\\s+[\\w$][^=;]*$`),

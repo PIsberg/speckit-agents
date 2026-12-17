@@ -719,6 +719,8 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   one({}, { 'app/bags.py': 'def size(origin):\n    return len(origin) * 2\n' }, 'Python: a real body');
   one({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        compute(origin,\n            2);\n        throw new UnsupportedOperationException();\n    }\n') }, 'Java: a call over two lines beside the signal');
   one({}, { 'src/config.js': 'export const config = {}\n' }, 'an assignment ending in braces is code');
+  // CodeQL js/redos on PR #606: the Go import-block pattern backtracked exponentially on this line (1.2 s at 22 repeats).
+  one({}, { 'bags/bags.go': `import(""${' ""'.repeat(40)}x\n` }, 'a pathological import line is read in linear time, and is code');
   one({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        return compute(origin);\n    }\n    int compute(String o);\n') }, 'a return of a call is no signature');
   one({}, { 'src/load.js': 'use(promise);\nobject.freeze(x)\n' }, 'a call named use or on object is no declaration');
   one({}, { 'src/load.js': "export function load() {\n  promise.then(() => {\n    save(\n      1);\n    throw new Error('not implemented');\n  });\n}\n" }, 'a signal in a callback does not carry the code beside it');
