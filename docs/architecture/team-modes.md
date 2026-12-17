@@ -28,7 +28,7 @@ skill-agents, while spec-auditor, spec-gatekeeper, security-reviewer and load-te
 agents with their own context, tool list and hooks (#428). The `gate` hook denies a gate's role skill
 in this mode, keeps the team record at a gate's launch, and closes the acting writer role there with
 its lane and report-word checks; the word may stand on the launch prompt's first line, which the hook
-reads and takes out (#510). A writer launched as an agent ends the mode. See the README's
+reads and takes out (#510). A writer's agent launch is denied, as every role's is in skill-agents (#606). See the README's
 [Writers as skills, gates as agents](../../README.md#writers-as-skills-gates-as-agents---team-hybrid).
 
 ## Modules in each mode

@@ -500,11 +500,25 @@ const roundRefusal = (ids) => `Round check: the \`Round <n>:\` lines of your rep
   + 'session would have to read tasks.md to build them. Name every task ID in one round\'s stub, red or green list, then send '
   + 'the report again (#482).';
 // #235: besides the cited IDs of test tasks, every FR of spec.md must be in a test line naming the feature's number.
-const driftRefusal = (name, problems) => `${name}'s APPROVED is refused: requirements that no test holds (the drift check: each ID a test `
-  + 'task cites must be in one of its test files, and every FR of spec.md in a test line naming the feature\'s number, '
-  + `as test-writer writes "001 FR-002" in a test's name or a comment):\n${problems.join('\n')}\n`
-  + 'A requirement no test holds cannot be approved, whatever argument covers it. Report each as a rejection reason '
-  + '(owner: test-writer, who adds the test, or the ID to the test that already covers it) and end with REJECTED.';
+// #606: a test-first finding is commit order, which no test and no code change can fix: it is a reason of its own, owned
+// by the user, never filed under the requirements no test holds (whose owner, test-writer, could do nothing with it).
+const TEST_FIRST_PROBLEM = /: Test-first check: /;
+const driftRefusal = (name, problems) => {
+  const held = problems.filter((p) => !TEST_FIRST_PROBLEM.test(p));
+  const order = problems.filter((p) => TEST_FIRST_PROBLEM.test(p));
+  return [
+    held.length ? `${name}'s APPROVED is refused: requirements that no test holds (the drift check: each ID a test `
+      + 'task cites must be in one of its test files, and every FR of spec.md in a test line naming the feature\'s number, '
+      + `as test-writer writes "001 FR-002" in a test's name or a comment):\n${held.join('\n')}\n`
+      + 'A requirement no test holds cannot be approved, whatever argument covers it. Report each as a rejection reason '
+      + '(owner: test-writer, who adds the test, or the ID to the test that already covers it) and end with REJECTED.' : null,
+    order.length ? `${name}'s APPROVED is refused: the test-first check (constitution I) read the feature's commits and found `
+      + `production code committed before its failing tests:\n${order.join('\n')}\n`
+      + 'Commit order is history: no test and no code change fixes it, so it is neither test-writer\'s nor implementer\'s. '
+      + 'Report it as a rejection reason (owner: the user, who decides whether to rewrite the branch so the tests come first '
+      + 'or to hand it over with the finding standing) and end with REJECTED.' : null,
+  ].filter(Boolean).join('\n\n');
+};
 // #573: the code spec-gatekeeper's gates ran on but no commit holds: files changed in the tree it started on (its
 // start record) and still uncommitted now. Not Markdown, specs/, .specify/ or .claude/, which no gate runs as code. An
 // untracked file counts unless it is build or test output (coverage/, dist/, junit*.xml), editor or OS state (.vscode/,
@@ -1192,7 +1206,7 @@ function missingRoleSkills(roles = TEAM_ROLES) {
   return roles.filter((r) => !fs.existsSync(path.join(TEAM_DIR, 'skills', `speckit-role-${r}`, 'SKILL.md')));
 }
 // #428: in `--team hybrid` the roles that write run as skills in the session, and the gates as agents, each in its own
-// context with its own tool list. A gate's role skill is denied there; a writer's agent launch ends the mode.
+// context with its own tool list. A gate's role skill is denied there, and a writer's agent launch (#606).
 const HYBRID_WRITERS = ['product-owner', 'architect', 'test-writer', 'implementer'];
 const HYBRID_START = (load) => `speckit-team: hybrid for this request: product-owner, architect, test-writer and implementer run as skills in this session; spec-auditor, spec-gatekeeper, security-reviewer and load-tester run as agents. `
   + `Enforced by the hook: each writer role's lane, the audit gate before test-writer, implementer${load ? ', load-tester' : ''} and spec-gatekeeper, `
@@ -1313,10 +1327,10 @@ function changedSince(base) {
   ])];
 }
 
-// The auditor to run next: in a skill-agents request an agent launch would end the mode (contract section 4).
+// The auditor to run next: in a skill-agents request its role skill, since an agent launch is denied there (#606).
 // #428: in a hybrid request spec-auditor is an agent.
 const auditorRef = () => (teamOf()?.skillAgents && !teamOf().hybrid
-  ? 'the Skill speckit-role-spec-auditor (an agent launch ends skill-agents mode)' : '@agent-spec-auditor');
+  ? 'the Skill speckit-role-spec-auditor (not an agent: skill-agents runs every role as a skill)' : '@agent-spec-auditor');
 
 // 009: the scope rule of each role skill, equal to the `scope` hook in agents/<role>.md (a test holds the twin).
 // Keys in double quotes, values in single: the twin test in test/hook.test.mjs reads this literal.
@@ -1700,7 +1714,9 @@ function closeRole(rec, at, gate = null) {
       fs.rmSync(roleFile(id), { force: true });
       // Only where to go: the report is already written. #261's run showed text asking for the next call
       // in the report's own response cost the reports themselves (no audit report, no gatekeeper word).
-      block(`speckit-team: the ${rec.role} role's report ends ${word}, where /speckit-team has no Stop. Go on with the next step in this turn.`);
+      // #606: Claude Code shows every Stop sent back as a "Stop hook blocking error"; the label is its own, so the message
+      // says first that this one is none, for the user who reads it and the session that would report it as a failure.
+      block(`speckit-team: not an error, the hand-on: the ${rec.role} role's report ends ${word}, where /speckit-team has no Stop. Go on with the next step in this turn.`);
     }
   }
   return done();
@@ -2027,7 +2043,10 @@ function repoState() {
   const branch = git(root, 'branch', '--show-current');
   out.push(branch ? `state: on branch ${branch}` : 'state: not on a branch');
   const feat = feature();
-  if (feat) out.push(`state: feature ${feat} (${featureCheckpoint(feat)})`);
+  // #606: a feature.json another branch left names a folder this tree lacks: no feature is active, whatever it says.
+  if (feat && !fs.existsSync(path.join(root, feat))) {
+    out.push(`state: no active feature: .specify/feature.json names ${feat}, which does not exist (left by another branch); the spec step starts a new one, so ignore it`);
+  } else if (feat) out.push(`state: feature ${feat} (${featureCheckpoint(feat)})`);
   return out;
 }
 if (mode === 'check') {
@@ -2257,6 +2276,16 @@ if (mode === 'gate') {
     const role = str(input.tool_input?.subagent_type)?.toLowerCase();
     if (agentId || !id || !SESSION_ID.test(id) || typeof input.tool_input?.prompt !== 'string') process.exit(0);
     if (!TEAM_ROLES.includes(role) && role !== 'patcher') process.exit(0);
+    // #606: in --team skill-agents every role, and in --team hybrid each writer, runs as a skill. Let through, the launch
+    // would replace the request's team record below and end the mode in silence: the next role skill call was then
+    // denied as if the request had not been typed that way. Denied before anything is written, so the mode stays.
+    const asSkill = role === 'patcher' ? null : teamOf();
+    if (asSkill?.skillAgents && (!asSkill.hybrid || HYBRID_WRITERS.includes(role))) {
+      const typedAs = asSkill.hybrid ? 'hybrid' : 'skill-agents';
+      deny(`speckit-team: this request runs in --team ${typedAs}, where ${role} runs as a skill: call the Skill speckit-role-${role} `
+        + `with the role's Inputs as its args, not an agent. A launch would end the mode. To run the roles as agents, the user types `
+        + `the request again without --team ${typedAs}.`);
+    }
     if (role === 'architect' || role === 'spec-auditor') holdQuestions(feature());
     if (role === 'architect') holdSecuritySpec(feature());
     if (role === 'spec-auditor') holdAudit(feature(), str(input.tool_use_id));
@@ -2358,9 +2387,14 @@ if (mode === 'gate') {
       // A role skill call of the main session (contract section 4).
       if (agentId) process.exit(0);
       const id = str(input.session_id);
-      if (!teamOf()?.skillAgents) {
+      const current = teamOf();
+      if (!current?.skillAgents) {
+        // #606: a request whose roles run as agents (a /speckit-team typed without the mode, or a team agent's launch) is
+        // named, so the call is not read as a mistyped request.
+        const asAgents = current && !current.noagents
+          ? ` This session's request runs its roles as agents: launch @agent-${roleSkill}, or the user types the request again as /speckit-team --team skill-agents <request>.` : '';
         deny(`speckit-role-${roleSkill} runs only in a request typed as /speckit-team --team skill-agents <request>`
-          + `${HYBRID_WRITERS.includes(roleSkill) ? ' or /speckit-team --team hybrid <request>' : ''}.`);
+          + `${HYBRID_WRITERS.includes(roleSkill) ? ' or /speckit-team --team hybrid <request>' : ''}.${asAgents}`);
       }
       if (teamOf().hybrid && !HYBRID_WRITERS.includes(roleSkill)) {
         deny(`speckit-role-${roleSkill} does not run in --team hybrid: ${roleSkill} runs as an agent there. Launch @agent-${roleSkill} in the foreground.`);

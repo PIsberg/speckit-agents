@@ -5,7 +5,8 @@
 //
 // A ticked task in specs/<feature>/tasks.md that names a test file and cites requirement IDs (FR-001)
 // drifted when that file is gone, or when none of its test files holds a cited ID any more:
-// test-writer puts each ID in a test's name or a comment. Only a task that says it writes tests, before
+// test-writer puts each ID in a test's name or a comment. Its test files are those it names and those that came with its
+// tick (#606). Only a task that says it writes tests, before
 // the first file it names, counts; a docs task that names a test file to point at it does not. Success
 // criteria (SC-) are not promised there and are not looked for. In a git repo a path git never tracked is an example input or a path
 // inside a subproject, not a file the task built, and is skipped; in a shallow clone, where that cannot be told, the
@@ -133,10 +134,21 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
       if (!present.length) continue;
       const held = present.map((rel) => readOr(path.join(repo, rel), '')).join('\n');
       const heldLines = held.split(/\r?\n/);
+      // #606: read only for an ID the named files lack, once per task.
+      let tick = null;
+      const tickOf = () => {
+        if (!tick) {
+          const files = tickedWith(repo, file, t.id, isTest).filter((rel) => !present.includes(rel));
+          tick = { files, lines: files.map((rel) => readOr(path.join(repo, rel), '')).join('\n').split(/\r?\n/) };
+        }
+        return tick;
+      };
       for (const id of ids) {
         const idRe = new RegExp(`\\b${id}\\b`);
-        const holding = heldLines.filter((l) => idRe.test(l));
-        if (!holding.length) problems.push(`${file} ${t.id}: ${id} is in none of ${present.join(', ')}`);
+        let holding = heldLines.filter((l) => idRe.test(l));
+        if (!holding.length) holding = tickOf().lines.filter((l) => idRe.test(l));
+        const nor = tick?.files.length ? `, nor in ${tick.files.join(', ')}, committed with its tick` : '';
+        if (!holding.length) problems.push(`${file} ${t.id}: ${id} is in none of ${present.join(', ')}${nor}`);
         else if (!holding.some((l) => { const named = namedIn(l); return !named.length || named.includes(number(feature)); })) {
           problems.push(`${file} ${t.id}: ${id} is in none of ${present.join(', ')} for ${feature} (only on lines naming another feature)`);
         }
@@ -162,9 +174,12 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
 // added its spec.md) modify production files, a test-only commit must precede the first non-stub production commit.
 const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|adoc|asciidoc)$|^docs\/.*\.txt$|(?:^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|LICENSE|NOTICE|AUTHORS|CONTRIBUTING|COPYING)\.txt$|^\.(gitattributes|gitignore|pre-commit-config\.yaml|gitlab-ci\.yml)$/i;
 // A stub: commit is no production code when every code line it adds is a not-implemented signal, an opening or closing
-// brace, or, in a TypeScript file, a declaration with no runtime body (#581): a type or interface, a declare line, or a
-// property or method signature. A stub pass that only declares types cannot carry the signal, as feature 013's
-// `stub: T001` (types/index.d.ts only) showed. Runtime code, in any file, still counts.
+// brace, or a declaration with no runtime body. In a TypeScript file that is a type or interface, a declare line, or a
+// property or method signature (#581): a stub pass that only declares types cannot carry the signal, as feature 013's
+// `stub: T001` (types/index.d.ts only) showed. In any file (#606) it is an import, package, using or namespace line, an
+// annotation or attribute, a type's or a function's header, or a signature with no body, as a Java, Kotlin, C#, Python,
+// Go or Rust stub pass writes them; a signature or a signal over several lines is read as one line, joined until its
+// parentheses close (at most 8 lines, and never past a line that opens a block). Runtime code, in any file, still counts.
 const TS_FILE = /\.[cm]?tsx?$/;
 const DECLARATION = [
   /^(export\s+)?(default\s+)?(declare\s+)?(type|interface)\s+[\w$]/,
@@ -172,20 +187,45 @@ const DECLARATION = [
   /^(readonly\s+)?['"\w$]+\??\s*:\s*[^=()]+[;,]?$/,
   /^['"\w$]+\??\s*\([^)]*\)\s*:\s*[^={}]+;?$/,
 ];
-function stubCommit(repo, hash, prodFiles) {
+// The signal each language's stub pass throws, raises or panics with: "not implemented" (also "not yet implemented",
+// NotImplementedError, NotImplementedException, unimplemented!()), Kotlin's TODO(), Rust's todo!() and Java's
+// UnsupportedOperationException.
+const SIGNAL = [/not[\s_-]*(yet[\s_-]*)?implemented|unimplemented/i, /\bTODO\s*\(|\btodo!\s*\(|\bUnsupportedOperationException\b/];
+const MODIFIERS = '(?:(?:public|private|protected|internal|export|default|abstract|final|sealed|static|open|data|partial|inner|async|override|pub(?:\\([\\w:]+\\))?)\\s+)*';
+const ANY_DECLARATION = [
+  /^(package|import|using|use|namespace|module)\s+[^=()]*;?$/,
+  /^import\s*\(\s*((\w+\s+)?"[^"]*"\s*;?\s*)*\)$/,
+  /^from\s+[\w.]+\s+import\s+[^=]*$/,
+  /^(@[\w.]+|\[[\w.]+)(\(.*\))?\]?$/,
+  new RegExp(`^${MODIFIERS}(class|interface|enum|record|struct|trait|object|impl)\\s+[\\w$][^=;]*$`),
+  /^(async\s+)?def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:$/,
+  new RegExp(`^${MODIFIERS}(fun|func|fn)\\s+[\\w$<>.]+\\s*\\([^=]*\\)(\\s*(:|->)\\s*[^={]+)?;?$`),
+  /^(?!(return|throw|new|await|yield|else|case|do|delete|typeof|goto|puts|print|echo|raise|assert|not)\b)([\w$<>[\]?,.@]+\s+)+[\w$]+\s*\([^=]*\)\s*(throws\s+[\w.,\s]+)?;$/,
+];
+// null when the commit is a stub, or the first added line that is not, quoted for the finding.
+function notStub(repo, hash, prodFiles) {
   const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
-  if (r.status !== 0) return false;
-  const lines = []; let ts = false;
+  if (r.status !== 0) return 'git show failed';
+  const lines = []; let ts = false; let open = null; let depth = 0;
+  const flush = () => { if (open) lines.push(open); open = null; depth = 0; };
   for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
-    if (raw.startsWith('+++ ')) { ts = TS_FILE.test(raw); continue; }
+    if (raw.startsWith('+++ ')) { flush(); ts = TS_FILE.test(raw); continue; }
+    if (raw.startsWith('@@')) { flush(); continue; }
     if (!raw.startsWith('+')) continue;
     const l = raw.slice(1).trim().replace(/\s(\/\/|#).*$/, '').trim();
-    if (l && !/^(\/\/|\/\*|\*|#)/.test(l)) lines.push({ l, ts });
+    if (!l || /^(\/\/|\/\*|\*|#)/.test(l)) continue;
+    open = open ? { l: `${open.l} ${l}`, ts, n: open.n + 1 } : { l, ts, n: 1 };
+    depth = Math.max(0, depth + (l.match(/\(/g) ?? []).length - (l.match(/\)/g) ?? []).length);
+    // A line that opens a block ends the join, so a callback's body is read line by line, as before #606.
+    if (!depth || /\{$/.test(l) || open.n >= 8) flush();
   }
-  const signal = ({ l }) => /not implemented/i.test(l);
-  const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l);
-  const declaration = ({ l, ts: t }) => t && DECLARATION.some((re) => re.test(l));
-  return lines.some((x) => signal(x) || declaration(x)) && lines.every((x) => signal(x) || structure(x) || declaration(x));
+  flush();
+  const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
+  const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('='));
+  const declaration = ({ l, ts: t }) => (t && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l));
+  const bad = lines.find((x) => !(signal(x) || structure(x) || declaration(x)));
+  if (bad) return bad.l.length > 80 ? `${bad.l.slice(0, 77)}...` : bad.l;
+  return lines.some((x) => signal(x) || declaration(x)) ? null : 'no not-implemented signal and no declaration';
 }
 // { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578), where the answer
 // would follow the depth (a false finding at depth 2, nothing read at 1), or when no commit adds the feature's spec.md
@@ -225,14 +265,36 @@ function commitOrder(repo, label, isTest) {
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
   const commits = (r.stdout ?? '').split('@@').filter(Boolean).map((c) => {
     const [hash, subject, ...files] = c.split(/\r?\n/).filter(Boolean);
-    const stub = /^stub:/i.test(subject ?? '') && files.some(isProd) && stubCommit(repo, hash, files.filter(isProd));
-    return stub ? files.filter((f) => !isProd(f)) : files;
+    const why = /^stub:/i.test(subject ?? '') && files.some(isProd) ? notStub(repo, hash, files.filter(isProd)) : undefined;
+    return { hash, subject: subject ?? '', why, files: why === null ? files.filter((f) => !isProd(f)) : files };
   });
-  const prod = commits.findIndex((fs_) => fs_.some(isProd));
+  const prod = commits.findIndex((c) => c.files.some(isProd));
   if (prod < 0) return { problems: [] };
-  const test = commits.findIndex((fs_) => fs_.some(isTest) && !fs_.some(isProd));
+  const test = commits.findIndex((c) => c.files.some(isTest) && !c.files.some(isProd));
   if (test >= 0 && test < prod) return { problems: [] };
-  return { problems: [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code)`] };
+  // #606: which commit, and for a stub: one, the line that made it code, so the finding says what to look at.
+  const c = commits[prod];
+  const code = c.files.filter(isProd);
+  const at = `${c.hash.slice(0, 7)} "${c.subject}" (${code.slice(0, 3).join(', ')}${code.length > 3 ? ` and ${code.length - 3} more` : ''})`;
+  const stubWhy = typeof c.why === 'string' ? `; its stub: subject was not read as a stub: it adds "${c.why}", and a stub: commit holds only signatures, imports and bodies that signal not implemented` : '';
+  return { problems: [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code): ${at}${stubWhy}`] };
+}
+
+// #606: the test files that came with a task's tick, which may hold its IDs in a file the task does not name (test-writer's
+// new test class): those of the oldest commit that adds the ticked line, or, while no commit has, the test files changed
+// or added in the working tree. [] outside git. Two git calls at most, made only for an ID the named files lack.
+function tickedWith(repo, tasksFile, id, isTest) {
+  const opts = { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
+  const log = spawnSync('git', ['log', '--reverse', '--full-diff', '--pickaxe-all', '--name-only', '--format=@@%H', '-G', `[xX]] ${id}`, '--', tasksFile], opts);
+  if (log.status !== 0) return [];
+  const first = (log.stdout ?? '').split('@@').filter(Boolean).map((c) => c.split(/\r?\n/).filter(Boolean).slice(1))[0];
+  let files = first;
+  if (!files) {
+    const changed = spawnSync('git', ['diff', '--name-only', 'HEAD'], opts);
+    const added = spawnSync('git', ['ls-files', '--others', '--exclude-standard'], opts);
+    files = [changed, added].flatMap((r) => (r.status === 0 ? (r.stdout ?? '').split(/\r?\n/).filter(Boolean) : []));
+  }
+  return [...new Set(files)].filter((rel) => isTest(rel) && fs.existsSync(path.join(repo, rel))).sort();
 }
 
 // #465: the requirements a feature's spec.md defines that no test task of its tasks.md cites (a task that writes tests and

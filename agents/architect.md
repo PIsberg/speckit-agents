@@ -66,7 +66,11 @@ You decide how the feature is built, and in what order.
      scenario leaves open. test-writer reads the cited lines and writes the cases, so do not
      spell out each case or its expected text beyond what a decision fixes (below).
    - Every implementation task lists the new files, functions and types its tests will call, with
-     their signatures, for a stub; a new file needs none, so all its functions go in the round that creates it.
+     their signatures, for a stub; a new file needs none, so all its functions go in the round that creates it, except
+     where the tests compile as one unit (Java, Kotlin, C#, Go, Rust): there one missing type stops every test from
+     compiling, so a new file the tests name is a stub too, with its type and signatures.
+   - A task that states a fact about a file that exists (a fixture stays byte-identical, a file holds only X) is
+     checked against that file before it is written: grep it.
    - Every task states what a decision in `plan.md`, `research.md` or `data-model.md` fixes for it, with the
      decision's ID beside it, not the ID alone: a test task what its tests can fail on (a pattern, a message, an edge
      case's result), an implementation task what no test holds (the order of the checks). test-writer and
@@ -138,8 +142,8 @@ one line per open decision: its ID and the question. Its options and what follow
 in `plan.md`, so the main session does not carry them for the rest of the run. Then one line per
 round as the skill builds them (at most 4 slices, small phases sharing one), in the form
 `Round <n>: stub <IDs>; red <IDs>; green <IDs>`, `stub` only for a new function or type in a file that
-exists or code the tests must compile or type-check against (a new file needs no stub: a test failing
-on its absence is red), and `[P]` last when its slices are all `[P]` and touch disjoint files: the main
+exists or code the tests must compile or type-check against (a new file needs no stub, a test failing
+on its absence being red, except where the tests compile as one unit), and `[P]` last when its slices are all `[P]` and touch disjoint files: the main
 session builds from these lines without reading `tasks.md`; on a revision that changes it, the rounds again. On a revision, one
 line per finding or answered decision: its ID and done, not done, or `contested` and its file:line. On a dictated revision, one
 line per edit: made, or `needs revision` and why. The diff holds the changes, so the report leaves

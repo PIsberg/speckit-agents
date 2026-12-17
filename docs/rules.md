@@ -60,7 +60,8 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - The main session orchestrates and does not do the agents' work. text.
 
 ### skills/speckit-team/SKILL.md: Handoffs
-<!-- fingerprint: b41bc75b -->
+<!-- fingerprint: 22ac6867 -->
+- With `--team skill-agents` or `--team hybrid`, a role that runs as a skill is a Skill call, never an agent. pinned; hook `gate` denies the launch (#606).
 - Launch every agent in the foreground; without a `run_in_background` parameter, end the turn and wait. pinned (`test/e2e.test.mjs` pins the parameter's behaviour); a breach costs tokens.
 - A fresh agent for every phase and fix round, never SendMessage. text, unseen (cost); a resumed agent's later reports are still checked and counted: hook `result` and `ends` close its last report at its next tool call (#370), and judge every hand-back, and a Stop that is not the counted one, as a new report (#394).
 - Do not ask an agent for more than its Report allows; one line before and after each launch. pinned.
@@ -114,8 +115,10 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - With `--module`, follow each module only while acting as a role it names. pinned (014 T008, D1 A); text.
 
 ### skills/speckit-team/SKILL.md: Skill agents
-<!-- fingerprint: dca04393 -->
+<!-- fingerprint: 9d862b9f -->
 - One Skill call per role, one role per response, its Inputs as `args`. pinned.
+- Never a role as an agent. pinned; hook `gate` denies the launch and the mode stays (#606; before, the launch ended the mode in silence and the next role skill was denied as if the request had not been typed with it).
+- A Stop sent back with `not an error, the hand-on` is the run going on: take the next step and tell the user nothing failed. pinned; hook `lane role` writes those words first, since Claude Code labels every Stop sent back a blocking error (#606).
 - Each role's lane, the audit gate before test-writer, implementer and spec-gatekeeper, the verdict and the word. hook `scope role`, `lane role`, `gate`.
 - After any role's report, the next Skill call's `args` starts with that report's last line, never an earlier role's (#510). pinned; hook `gate` reads it for every role (`END_WORDS`, the gates' words). Seen 2026-11-27: in 1 of 3 hybrid runs, the call after the implementer role's stub began with the audit's `VERDICT: PASS` and was refused once.
 - Steps 1 to 6 stop only where they stop: a role's turn that ends on `VERDICT: PASS`, `RESULT: STUB`, `RED` or `RESULT: GREEN` is sent back once per role call, so the run goes on without the user (#261); so is a first `VERDICT: FAIL`, a `REJECTED`, a `FIXED` and a `RESULT: RED` under the retry limit (#332). hook `lane role`.
@@ -124,11 +127,11 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - `--module`: follow a module only while acting as a role it names; never pasted into a role call's `args`. pinned (014 T008, D1 A); text, since the session holds every module's block.
 
 ### skills/speckit-team/SKILL.md: Hybrid
-<!-- fingerprint: 1ef942c0 -->
+<!-- fingerprint: 5fb4c365 -->
 - product-owner, architect, test-writer and implementer as Skill calls, one per response; RED counted by the skill. pinned; hook `scope role`, `lane role` and `gate` hold each writer role's lane, the audit gate and the retry limit as in skill-agents (#428).
 - spec-auditor, spec-gatekeeper, security-reviewer and load-tester as foreground Agent launches with no `Team:` line. pinned; hook `gate` denies their role skills in a hybrid request, keeps the request's team at their launch, and closes the writer role before it (its lane check and report word, as at a role call).
 - A gate's launch prompt starts with the writer role's word on a line of its own. pinned; hook `gate` reads the word there or in the role's texts, takes the line out of the prompt (e2e that the gate starts without it, #510), refuses the launch once when test-writer's or implementer's report has no word in either place, and counts a missing `RESULT:` as `RESULT: RED`. Seen 2026-11-23: in both hybrid full runs the gatekeeper went out with no report, and in one the relaunch had none either; 2026-11-27: 1 of 3 runs, with the report in the launch's own response.
-- Never launch a writer role as an agent. pinned; hook `gate` ends the mode at such a launch, so the full team's agent gates apply from there.
+- Never launch a writer role as an agent. pinned; hook `gate` denies such a launch and the mode stays (#606; before, the launch ended the mode in silence).
 - No side-by-side slices, no side-by-side question. pinned.
 - `--project`: the writer roles follow the block in the session; every Agent launch carries the `Project:` line. pinned; hook `gate` reads the line at the launch.
 - `--module`: the writer roles follow each module only while acting as a role it names; every Agent launch carries the `Module:` line. pinned; hook `gate` reads the line at the launch.
@@ -172,13 +175,13 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - An edit to spec, plan, tasks or constitution voids a PASS; ticks do not. hook `gate` (fingerprint).
 
 ### skills/speckit-team/SKILL.md: 4-5. Red and green, one round at a time
-<!-- fingerprint: 672a2ff8 -->
+<!-- fingerprint: 679bd598 -->
 - Rounds of at most 4 slices, never the whole feature to one agent. pinned.
 - Take the rounds from the architect's `Round <n>:` lines. pinned.
 - Without architect, one round on a brief; without test-writer, no test in implementer's brief. pinned.
 - Without architect, test-writer covers every FR of product-owner's spec, docs and process ones too: no `tasks.md`, so no `No test:` excuse (#524). pinned; hook `ends --record` (the drift check refuses an APPROVED with an FR no test names). Seen 2026-11-27: a `--team lite` REJECTED on a docs FR cost 3 launches.
 - Without architect, the stub pass first when the request names a new function or type in a file that exists, else only after test-writer reports one missing, then test-writer again on the stubs (#512). pinned. Seen 2026-11-27: `--team lite` relaunched test-writer after the stub, `--team build` did not (1 run each).
-- Stubs only for the round's `stub` IDs: a new function or type in a file that exists, or code the tests compile or type-check against; a test failing on a new file not written yet is red (#460). pinned; hook `ends`: a missing production file is a valid RED (#245). Unmeasured: how many stub passes a real run skips.
+- Stubs only for the round's `stub` IDs: a new function or type in a file that exists, or code the tests compile or type-check against; a test failing on a new file not written yet is red (#460), except where the tests compile as one unit (Java, Kotlin, C#, Go, Rust), where that file is a stub too (#606). pinned; hook `ends`: a missing production file is a valid RED (#245). Unmeasured: how many stub passes a real run skips.
 - Send back a test that fails for the wrong reason. text, unseen (#240).
 - After 3 REDs in a row, no relaunch. hook `gate retries`, `result`; without an active feature the hook counts under the run's branch (#506), and only on main or master the skill counts (pinned).
 - Side-by-side slices, only with `--side-by-side`, in worktrees, merged in task order. pinned.
@@ -192,9 +195,10 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - A `FAIL` stops for the user; on accept only `load-test.md` is committed and the load tests are stashed by name, so a tick or a file of the user's stays (#422). pinned, and the stash command is run in a scratch repo; a breach leaves a load test in the PR, unseen.
 
 ### skills/speckit-team/SKILL.md: 6. Verify: spec-gatekeeper
-<!-- fingerprint: 31bc6cde -->
+<!-- fingerprint: 15187503 -->
 - Start once the last round is GREEN and every task is ticked; the `Unbuilt:` line for an absent role's tasks. pinned.
 - REJECTED reasons to test-writer or implementer, or the user; an implementer here never gets `last round` (#430). pinned.
+- A test-first reason (code committed before its tests) to the user: no role can change commit order. pinned; hook `ends --record` gives it as a reason of its own, owner the user, naming the commit and, for a `stub:` one, the line it read as code (#606).
 - A reason owned by the main session (gates run on uncommitted files): ask the user, commit or stash, re-run. text; hook `ends --record` refuses the next APPROVED while those files stay uncommitted (#573), so a skipped step shows as another REJECTED.
 - A test of behaviour the code already has: test-writer writes it and ends `FIXED`; the main session shows it failing in one Bash call that restores and ends on `git status --short`, and gives spec-gatekeeper the output. pinned (#298); hook `scope` denies test-writer the production write. That the session restored the file is text: the output in the prompt shows a breach, nothing refuses one.
 - security-reviewer on the result, then spec-gatekeeper again after its fix. pinned.
@@ -296,7 +300,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Other features' artifacts are not inputs. text, unseen (cost).
 
 ### agents/architect.md: Process
-<!-- fingerprint: 7e9abaab -->
+<!-- fingerprint: ed1ebaea -->
 - Stop on a `[NEEDS CLARIFICATION]` marker. text.
 - A first plan runs `phase plan` and follows speckit-plan, then speckit-tasks, from what it prints, a revision does not run it. pinned; script `phase` (`test/hook-phase.test.mjs`, #461); e2e that nothing is preloaded (#257); no hook.
 - Minimal design; recovery machinery only where an FR or rule demands it. text; spec-auditor checks.
@@ -309,7 +313,8 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Every test task names its test file and the IDs it covers. pinned; hook `ends --record` checks at spec-gatekeeper's APPROVED that the test files hold the IDs (#228).
 - Signatures for stubs; file and symbol for what a task uses. pinned.
 - Every task states what a decision in `plan.md`, `research.md` or `data-model.md` fixes for it, not the decision's ID alone: a test task what its tests can fail on, an implementation task what no test holds; test-writer and implementer read none of them (#577). pinned (`test/install.test.mjs`, with spec-auditor's half); spec-auditor checks (HIGH). Seen before the rule: [measurements](measurements.md#decisions-a-task-leaves-to-the-plan-577).
-- A new file needs no stub, so all its functions go in the round that creates it (#505). pinned; no hook: a later round stubbing into it shows only as more rounds.
+- A new file needs no stub, so all its functions go in the round that creates it (#505), except where the tests compile as one unit (Java, Kotlin, C#, Go, Rust), where a new file the tests name is a stub (#606). pinned; no hook: a later round stubbing into it shows only as more rounds.
+- A task's fact about a file that exists (a fixture stays byte-identical) is checked against that file before it is written. pinned; no hook. Seen 2026-12-16 (#606): a task called expected files byte-identical that held other cases too.
 - `[P]` only on disjoint files. text; a merge conflict shows a breach.
 - Check every constitution MUST rule before reporting. text; spec-auditor checks (CRITICAL).
 - `## Open Decisions` with options, consequences and `Spec:` lines, each on one line, that quote the line they replace; plan and tasks as recommended; each option a list item `- **A (recommended): <option>**`, then `- **B: <option>**`. pinned (#310); script `decisions` refuses a `Spec:` line in another form and changes nothing when it finds no option line. Seen 2026-11-11: three runs, three option forms, before the rule.
@@ -325,8 +330,8 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Write and Edit, not Bash. hook `scope only` reads Bash too (#209).
 
 ### agents/architect.md: Report
-<!-- fingerprint: b87bde4d -->
-- At most 15 lines; one `Round <n>:` line per round, `stub` only for a new symbol in an existing file or code the tests compile against (#460). pinned; hook `lane only` and `lane role`: a report whose Round lines leave an unticked task of `tasks.md` out is sent back once, naming the tasks (#482).
+<!-- fingerprint: 80b21bac -->
+- At most 15 lines; one `Round <n>:` line per round, `stub` only for a new symbol in an existing file or code the tests compile against (#460), a new file too where the tests compile as one unit (#606). pinned; hook `lane only` and `lane role`: a report whose Round lines leave an unticked task of `tasks.md` out is sent back once, naming the tasks (#482).
 
 ## agents/spec-auditor.md
 
@@ -368,14 +373,14 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Only the named tasks, the cited lines and the contracts; a brief in place of tasks ticks nothing. pinned (brief), text, unseen (cost).
 
 ### agents/test-writer.md: Process
-<!-- fingerprint: 0d767831 -->
+<!-- fingerprint: 0b0eda25 -->
 - The repo's framework and style. text.
-- The FR or scenario ID in each test's name or a comment, after the feature's number (`001 FR-002`). hook `ends`: test-writer's RED or FIXED is sent back once while a ticked test task cites an ID none of its test files holds (#315; the skill-agents role at its Stop or the next role call, #316). hook `ends --record`: at spec-gatekeeper's APPROVED the drift check refuses a cited ID no test file holds (#228), and an FR of `spec.md` in no test line naming the feature's number (#235).
+- The FR or scenario ID in each test's name or a comment, after the feature's number (`001 FR-002`). hook `ends`: test-writer's RED or FIXED is sent back once while a ticked test task cites an ID none of its test files holds (those it names and those committed with its tick, #606; #315; the skill-agents role at its Stop or the next role call, #316). hook `ends --record`: at spec-gatekeeper's APPROVED the drift check refuses a cited ID no test file holds (#228), and an FR of `spec.md` in no test line naming the feature's number (#235).
 - On a kept test, the ID as a comment; a kept test is not a new test. pinned (#254).
 - A requirement the stub already meets (an export, a signature) gets no test of its own: its ID goes as a comment on the tests that call the symbol, and it is not reported as already passing. pinned (#321); unseen (cost). Shown in 1 run with real models (2026-11-11).
 - Red for the right reason, not a syntax error or a name error. hook `ends RED BLOCKED FIXED`: a RED whose output is one is sent back once, then kept in `ends/red-faults.json` (#240). A missing module counts only when the path the error names is a test file under the repo's test patterns (a helper, a fixture; #245): Node ESM's absolute path, a relative one resolved against CJS's Require stack or with its leading `./` and `../` dropped, or a Python module. A missing production file, a package or a path outside the repo is still a valid RED, and a relative helper path that names no test folder (`./helper.mjs`) is not caught.
 - Run the type check when CI type-checks tests; report a task number no code can meet. pinned.
-- A missing function or type in a production file that exists, or code the tests compile or type-check against, is a missing stub; a new file a task of the round creates is red on its absence (#460). pinned; hook `ends`: a missing production file is not sent back (#245).
+- A missing function or type in a production file that exists, or code the tests compile or type-check against, is a missing stub; a new file a task of the round creates is red on its absence (#460), except where the tests compile as one unit: there it is a missing stub, and with no stub pass the other tests run with its test held aside (#606). pinned; hook `ends`: a missing production file is not sent back (#245).
 - Without implementer, a missing production symbol is red. pinned.
 - Stop after 3 rounds on one test. text.
 - A Bash `timeout` that covers the run. pinned.

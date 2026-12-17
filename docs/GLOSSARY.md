@@ -28,7 +28,8 @@ Words this repository uses in a sense of its own. Where a README section explain
   [Guardrails](../README.md#guardrails) table.
 - **hand-on**: a role's turn that ends on a report the pipeline goes on from (`VERDICT: PASS`, `RESULT: STUB`,
   `RED`, `RESULT: GREEN`) where the skill has no Stop of its own: the hook sends that Stop back once, so the run goes
-  on without the user (#261).
+  on without the user (#261). Claude Code shows it as a "Stop hook blocking error"; the message starts "not an error,
+  the hand-on" (#606).
 - **host**, **host edge**: the assistant the team is installed for (Claude Code; Codex, experimental); the edge,
   `hooks/speckit-hosts.mjs`, turns another host's payloads into Claude Code's ([architecture/host-edge.md](architecture/host-edge.md)).
 - **lane**: the paths a role may change. `scope` holds it at each write, `lane` checks the whole diff at the role's
@@ -70,7 +71,8 @@ Words this repository uses in a sense of its own. Where a README section explain
 - **stub commit**: implementer's commit of signature stubs, subject `stub: <task IDs>`, every added line a
   not-implemented signal, made before the tests; the test-first check does not count it as production code. In a
   TypeScript file, declaration lines (a type, an interface, a `declare` line, a property or method signature) need no
-  signal: they have no body to throw from (#581). Runtime code still counts as production code.
+  signal: they have no body to throw from (#581). In any language, so are imports, package lines, annotations, a
+  type's or a function's header and a signature with no body (#606). Runtime code still counts as production code.
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's

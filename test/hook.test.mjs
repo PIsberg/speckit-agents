@@ -2092,7 +2092,8 @@ test('#228 FR-001: at Stop the APPROVED is sent back once, then recorded as REJE
   const e = endsWord(dir);
   assert.equal(e.word, 'REJECTED');
   assert.equal(e.claimed, 'APPROVED');
-  assert.deepEqual(e.drift, ['specs/001-demo/tasks.md T001: FR-001 is in none of test/a.test.mjs']);
+  // #606: driftRepo commits test/old.test.mjs with the tick, so the check reads it too and says so.
+  assert.deepEqual(e.drift, ['specs/001-demo/tasks.md T001: FR-001 is in none of test/a.test.mjs, nor in test/old.test.mjs, committed with its tick']);
 });
 
 // The check is a second file beside the hook. A hook installed without it must not let APPROVED through
@@ -3828,6 +3829,32 @@ test('009 T007 FR-005 FR-006 contract 4 step 2: a role skill outside a typed ski
   }
 });
 
+// #606: in --team skill-agents an Agent launch of a role went through and replaced the team record, ending the mode in
+// silence; the next role Skill call was then denied as if the request had not been typed with skill-agents. The launch
+// of a role that runs as a skill is denied now, naming the Skill to call, and the record stays; hybrid's gates and
+// patcher still launch.
+test('#606: in skill-agents an Agent launch of a role is denied and the mode stays; in hybrid only the writers are', () => {
+  const { dir } = repo();
+  const launch = (type) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', tool_input: { subagent_type: type, prompt: 'specs/001-demo' } });
+  skillAgentsTeam(dir);
+  for (const role of ['product-owner', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper']) {
+    const out = launch(role);
+    assert.ok(denied(out), `${role}: ${JSON.stringify(out)}`);
+    assert.match(reasonOf(out), new RegExp(`--team skill-agents, where ${role} runs as a skill: call the Skill speckit-role-${role}`), role);
+    assert.equal(teamRecord(dir).skillAgents, true, `${role}: the mode stays`);
+  }
+  assert.ok(!denied(launch('patcher')), 'patcher is no team role');
+  assert.ok(!denied(launch('Explore')), 'an agent of no team is not judged');
+  hybridTeam(dir);
+  const writer = launch('implementer');
+  assert.ok(denied(writer), JSON.stringify(writer));
+  assert.match(reasonOf(writer), /--team hybrid, where implementer runs as a skill: call the Skill speckit-role-implementer/);
+  assert.equal(teamRecord(dir).hybrid, true);
+  // A role skill denied in a request whose roles run as agents says so, rather than that the request was not typed.
+  putJson(teamFile(dir), { session_id: 's1', roles: ALL_ROLES, at: 'x' });
+  assert.match(reasonOf(skillCall(dir, 'speckit-role-architect')), /This session's request runs its roles as agents: launch @agent-architect, or the user types the request again as \/speckit-team --team skill-agents <request>\./);
+});
+
 test('009 T007 FR-008 contract 4 step 5 and data-model: product-owner is let through and the role record is written', () => {
   const { dir } = repo();
   skillAgentsTeam(dir);
@@ -3866,7 +3893,7 @@ test('009 T007 FR-008 plan D6 contract 4 step 4: test-writer, implementer and sp
     skillAgentsTeam(dir);
     const before = skillCall(dir, `speckit-role-${role}`);
     assert.ok(denied(before), `${role} before pass`);
-    assert.match(reasonOf(before), /^Implementation gate: spec-auditor has not passed specs\/001-demo\. Run the Skill speckit-role-spec-auditor \(an agent launch ends skill-agents mode\) and get VERDICT: PASS first\.$/, role);
+    assert.match(reasonOf(before), /^Implementation gate: spec-auditor has not passed specs\/001-demo\. Run the Skill speckit-role-spec-auditor \(not an agent: skill-agents runs every role as a skill\) and get VERDICT: PASS first\.$/, role);
     assert.doesNotMatch(reasonOf(before), /@agent-spec-auditor/, role);
     assert.ok(!hasRole(dir), `${role}: no record from a denied call`);
     pass(dir);
@@ -3898,7 +3925,7 @@ test('009 T007 contract 4 step 4: in a skill-agents session the speckit-implemen
   skillAgentsTeam(dir);
   const out = skillCall(dir, 'speckit-implement');
   assert.ok(denied(out));
-  assert.match(reasonOf(out), /Run the Skill speckit-role-spec-auditor \(an agent launch ends skill-agents mode\) and get VERDICT: PASS first\./);
+  assert.match(reasonOf(out), /Run the Skill speckit-role-spec-auditor \(not an agent: skill-agents runs every role as a skill\) and get VERDICT: PASS first\./);
   assert.doesNotMatch(reasonOf(out), /@agent-spec-auditor/);
   putJson(teamFile(dir), { session_id: 's1', roles: ALL_ROLES, at: 'x' });
   assert.match(reasonOf(skillCall(dir, 'speckit-implement')), /Run @agent-spec-auditor and get VERDICT: PASS first\./);
@@ -4768,7 +4795,8 @@ test('#185: a spec-gatekeeper word followed by hand-over text in the same respon
 
 // #261: a role that ends its turn on a report /speckit-team goes on from (steps 3 to 5: no Stop there)
 // holds the run for the user. Its Stop is sent back once, after the lane check and the record are done.
-const HAND_ON_MSG = (role, word) => new RegExp(`^speckit-team: the ${role} role's report ends ${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, where /speckit-team has no Stop\\. Go on with the next step in this turn\\.$`);
+// #606: Claude Code labels every Stop sent back a "Stop hook blocking error", so the message says first that it is none.
+const HAND_ON_MSG = (role, word) => new RegExp(`^speckit-team: not an error, the hand-on: the ${role} role's report ends ${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, where /speckit-team has no Stop\\. Go on with the next step in this turn\\.$`);
 test('#261: a role Stop on VERDICT: PASS, RESULT: STUB, RED or RESULT: GREEN is sent back once; the record is gone', () => {
   const cases = [
     ['spec-auditor', 'No findings.\n\nVERDICT: PASS', 'VERDICT: PASS'],
@@ -5832,7 +5860,8 @@ test('#428: in hybrid the audit gate names the spec-auditor agent', () => {
   assert.match(reasonOf(out), /^Implementation gate: spec-auditor has not passed specs\/001-demo\. Run @agent-spec-auditor and get VERDICT: PASS first\.$/);
 });
 
-test('#428: a gate agent launch keeps hybrid, a writer agent launch ends it', () => {
+// #606: a writer's agent launch ended hybrid in silence; it is denied now, and the mode stays.
+test('#428: a gate agent launch keeps hybrid, a writer agent launch is denied and keeps it too', () => {
   for (const role of HY_GATES) {
     const { dir } = repo();
     hybridTeam(dir);
@@ -5848,10 +5877,10 @@ test('#428: a gate agent launch keeps hybrid, a writer agent launch ends it', ()
   for (const role of HY_WRITERS) {
     const { dir } = repo();
     hybridTeam(dir);
-    launchAs(dir, role, `${role}: go`);
+    assert.ok(denied(launchAs(dir, role, `${role}: go`)), role);
     const rec = teamRecord(dir);
-    assert.notEqual(rec.hybrid, true, role);
-    assert.notEqual(rec.skillAgents, true, role);
+    assert.equal(rec.hybrid, true, role);
+    assert.equal(rec.skillAgents, true, role);
   }
 });
 
@@ -5876,7 +5905,11 @@ test('#428: outside hybrid, a role record at an agent launch is left to the role
   skillAgentsTeam(dir);
   assert.ok(!decided(skillCall(dir, 'speckit-role-architect')));
   putFile(dir, 'src/x.js');
-  assert.ok(!denied(launchAs(dir, 'spec-auditor', 'audit')), 'an agent launch ends skill-agents as before');
+  // #606: the launch is denied for the mode, not for the role's lane, and the acting role is not closed by it.
+  const out = launchAs(dir, 'spec-auditor', 'audit');
+  assert.ok(denied(out), JSON.stringify(out));
+  assert.match(reasonOf(out), /^speckit-team: this request runs in --team skill-agents, where spec-auditor runs as a skill/);
+  assert.equal(roleRec(dir).role, 'architect', 'the role record stays for the role skill path');
 });
 
 test('#428: a writer role report with no end word denies the gate launch once, then counts as for a role call', () => {
@@ -6481,10 +6514,31 @@ test('#486: spec-gatekeeper APPROVED is refused when production code was committ
   const out = send('gk486');
   assert.ok(denied(out), JSON.stringify(out));
   assert.match(out.hookSpecificOutput.permissionDecisionReason, /Test-first|committed before|apart from/i);
+  // #606: commit order is no missing test: the reason is not filed under requirements, and its owner is the user.
+  const why = out.hookSpecificOutput.permissionDecisionReason;
+  assert.doesNotMatch(why, /requirements that no test holds|owner: test-writer/, why);
+  assert.match(why, /test-first check \(constitution I\)[\s\S]*"feat and test together" \(src\/main\/App\.java\)[\s\S]*owner: the user/, why);
   // When test-writer is absent from Team:, test-first commit order is not required.
   fs.mkdirSync(path.join(stateDir(r.dir), 'team'), { recursive: true });
   fs.writeFileSync(path.join(stateDir(r.dir), 'team', 's486.json'), JSON.stringify({ session_id: 's486', roles: ['implementer', 'spec-gatekeeper'], at: new Date().toISOString() }));
   assert.ok(!denied(send('gk486b', { session_id: 's486' })), 'without test-writer in the team, APPROVED is allowed');
+});
+
+// #606: a .specify/feature.json another branch left behind named a folder that did not exist here, and `check team` printed
+// it as the active feature in its spec phase, so product-owner had to be told by hand to ignore it.
+test('#606: check team says a feature.json naming a folder that does not exist is no active feature', () => {
+  const hook = skillHook();
+  fs.writeFileSync(hook, fs.readFileSync(hook, 'utf8').replace('speckit-agents: managed by install.mjs', 'speckit-agents: managed by install.mjs (speckit-agents 0.1.0, build 000000000000)'));
+  const { dir, write: w } = repo();
+  const check = () => spawnSync(process.execPath, [hook, 'check', 'team'], { cwd: dir, encoding: 'utf8', input: '', env: { ...process.env, CLAUDE_CONFIG_DIR: path.dirname(path.dirname(hook)) } });
+  w('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/017-cabin-bag-size' }));
+  const out = check();
+  assert.equal(out.status, 0, out.stdout);
+  assert.doesNotMatch(out.stdout, /^state: feature /m, out.stdout);
+  assert.match(out.stdout, /^state: no active feature: \.specify\/feature\.json names specs\/017-cabin-bag-size, which does not exist \(left by another branch\); the spec step starts a new one, so ignore it$/m, out.stdout);
+  // A folder that exists is the active feature, as before.
+  w('.specify/feature.json', JSON.stringify({ feature_directory: FEAT }));
+  assert.match(check().stdout, /^state: feature specs\/001-demo \(/m);
 });
 
 // #487: stateful phase checkpointing in `check team` and `--resume` leading flag support.

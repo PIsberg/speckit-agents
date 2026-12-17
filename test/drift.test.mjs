@@ -668,6 +668,100 @@ test('drift (#581): type declarations in a stub: commit are no production code; 
   assert.equal(drift(dir, opts).problems.length, 1, 'a types commit without the stub: subject counts as code');
 });
 
+// #606: a stub pass in Java, Kotlin, C#, Python, Go or Rust was counted as production code before the tests, because
+// the check knew only JavaScript's not-implemented text and TypeScript's declarations: an import, a package line, an
+// annotation, a signature over several lines, `"Not yet implemented"`, `raise NotImplementedError` or a Python `def`
+// line each made the `stub: T002` commit code, and spec-gatekeeper's APPROVED was refused for the order the skill
+// itself sets (a Gradle project's skill-agents run, 2026-12-16). Runtime code in a stub: commit still counts.
+test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is no production code; runtime code in it still is', () => {
+  const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
+  const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
+  const mk = (base, stubFiles) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-jvm-'));
+    const commit = (m, files) => {
+      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+      git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
+    };
+    initRepo(dir, '-b', 'main');
+    commit('root', { 'README.md': '# app\n', ...base });
+    commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
+    commit('stub: T002', stubFiles);
+    commit('test: failing', { 'src/test/java/com/example/BagRulesTest.java': TEST_BODY });
+    commit('feat: sum', Object.fromEntries(Object.keys(stubFiles).map((rel) => [rel, `${fs.readFileSync(path.join(dir, rel), 'utf8')}// built\n`])));
+    return drift(dir, opts);
+  };
+  const JAVA = 'src/main/java/com/example/BagRules.java';
+  const OLD = 'package com.example;\n\npublic class BagRules {\n    public int weight() {\n        return 8;\n    }\n}\n';
+  const withMethod = (method, imports = '') => OLD.replace('package com.example;\n', `package com.example;\n${imports}`).replace(/}\n$/, `${method}}\n`);
+  const none = (base, files, why) => { const r = mk(base, files); assert.deepEqual([r.problems, r.unchecked], [[], []], why); };
+  const one = (base, files, why) => {
+    const r = mk(base, files);
+    assert.equal(r.problems.length, 1, `${why}: ${JSON.stringify(r.problems)}`);
+    assert.match(r.problems[0], /^specs\/001-sum: Test-first check: production code was committed before the first test commit/, why);
+    return r.problems[0];
+  };
+  // A new method in a file that exists, with what a Java stub brings: an import, an annotation, a signature over
+  // three lines, a Javadoc-free body that throws.
+  none({ [JAVA]: OLD }, { [JAVA]: withMethod('    @Deprecated\n    public BigDecimal cabinBagSize(\n            String origin,\n            int passengers) {\n        throw new UnsupportedOperationException("Not yet implemented");\n    }\n', '\nimport java.math.BigDecimal;\n') }, 'Java: import, annotation, a signature over three lines');
+  none({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        throw new UnsupportedOperationException();\n    }\n') }, 'Java: UnsupportedOperationException with no message');
+  none({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        throw new UnsupportedOperationException(\n            "not implemented");\n    }\n') }, 'Java: the signal split over two lines');
+  // A new file in a language that compiles its tests as one unit: the type the tests reference, with its signatures.
+  none({}, { 'src/main/java/com/example/Sizer.java': 'package com.example;\n\nimport java.util.List;\n\npublic interface Sizer {\n    int size(List<String> bags);\n}\n', 'src/main/java/com/example/CabinBag.java': 'package com.example;\n\npublic record CabinBag(int width, int height) {}\n' }, 'Java: a new interface and a new record');
+  none({}, { 'src/main/kotlin/Bags.kt': 'package com.example\n\nimport java.time.Instant\n\nfun cabinBagSize(origin: String): Int = TODO()\n\ninterface Sizer {\n    fun size(n: Int): Int\n}\n' }, 'Kotlin: TODO() and an interface');
+  none({}, { 'src/Bags.cs': 'using System;\n\nnamespace Example {\n    public class Bags {\n        [Obsolete]\n        public int Size(int x) => throw new NotImplementedException();\n    }\n}\n' }, 'C#: using, namespace, an attribute, NotImplementedException');
+  none({}, { 'app/bags.py': 'from dataclasses import dataclass\n\n\n@dataclass\nclass Bag:\n    def size(self, origin: str) -> int:\n        raise NotImplementedError\n' }, 'Python: import, decorator, class and def lines, NotImplementedError');
+  none({}, { 'bags/bags.go': 'package bags\n\nimport (\n\t"errors"\n)\n\nfunc Size(origin string) (int, error) {\n\tpanic("not implemented")\n}\n' }, 'Go: an import block and panic');
+  none({}, { 'src/bags.rs': 'use std::fmt;\n\npub fn size(origin: &str) -> u32 {\n    unimplemented!()\n}\n' }, 'Rust: use and unimplemented!()');
+  // Runtime code in a stub: commit is still code, and the finding names the commit and the line that made it so.
+  const logic = one({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        return origin.length() * 2;\n    }\n') }, 'Java: a real body');
+  assert.match(logic, /"stub: T002" \(src\/main\/java\/com\/example\/BagRules\.java\)/, 'the finding names the commit and its files');
+  assert.match(logic, /not read as a stub: it adds "return origin\.length\(\) \* 2;"/, 'and the line that is not a stub');
+  one({}, { 'app/bags.py': 'def size(origin):\n    return len(origin) * 2\n' }, 'Python: a real body');
+  one({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        compute(origin,\n            2);\n        throw new UnsupportedOperationException();\n    }\n') }, 'Java: a call over two lines beside the signal');
+  one({}, { 'src/config.js': 'export const config = {}\n' }, 'an assignment ending in braces is code');
+  one({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        return compute(origin);\n    }\n    int compute(String o);\n') }, 'a return of a call is no signature');
+  one({}, { 'src/load.js': 'use(promise);\nobject.freeze(x)\n' }, 'a call named use or on object is no declaration');
+  one({}, { 'src/load.js': "export function load() {\n  promise.then(() => {\n    save(\n      1);\n    throw new Error('not implemented');\n  });\n}\n" }, 'a signal in a callback does not carry the code beside it');
+});
+
+// #606: test-writer wrote a new test class for T005, which the task did not name, and put FR-004 there; the cited-ID check
+// read only the three files T005 named and refused the RED, and the only way past was a comment in a named file. The
+// test files that came with the task's tick (its commit, or the working tree while the tick is uncommitted) hold its IDs
+// too; a test file that did not come with it still does not.
+test('drift (#606): a cited ID held by a test file committed with the task\'s tick, not named by the task, counts', () => {
+  const TASKS = '- [ ] T005 [US1] Tests for FR-004 and FR-008 in `src/test/java/app/RoutesTest.java`\n';
+  const NAMED = 'src/test/java/app/RoutesTest.java';
+  const NEW = 'src/test/java/app/CabinBagTest.java';
+  const mk = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-tick-'));
+    const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+    const commit = (m, files) => { for (const [rel, text] of Object.entries(files)) put(rel, text); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m); };
+    initRepo(dir, '-b', 'main');
+    commit('root', { 'README.md': '# app\n', [NAMED]: 'class RoutesTest {}\n', 'specs/017-bags/tasks.md': `# Tasks\n\n${TASKS}` });
+    return { dir, put, commit, ticked: { 'specs/017-bags/tasks.md': `# Tasks\n\n${TASKS.replace('[ ]', '[X]')}` } };
+  };
+  const opts = { feature: 'specs/017-bags' };
+  // Committed together with the tick, as test-writer's commit does.
+  const a = mk();
+  a.commit('test: failing tests for 017 (T005)', { ...a.ticked, [NAMED]: 'class RoutesTest {} // 017 FR-008\n', [NEW]: '// 017 FR-004\nclass CabinBagTest {}\n' });
+  assert.deepEqual(drift(a.dir, opts).problems, [], 'held by the new class committed with the tick');
+  // The tick not committed yet: the working tree's new test files count.
+  const b = mk();
+  b.put('specs/017-bags/tasks.md', b.ticked['specs/017-bags/tasks.md']);
+  b.put(NAMED, 'class RoutesTest {} // 017 FR-008\n');
+  b.put(NEW, '// 017 FR-004\nclass CabinBagTest {}\n');
+  assert.deepEqual(drift(b.dir, opts).problems, [], 'held by an untracked new class while the tick is uncommitted');
+  // A test file that came in another commit does not hold the task's ID, and the finding says what it read.
+  const c = mk();
+  c.commit('older test', { [NEW]: '// 017 FR-004\nclass CabinBagTest {}\n' });
+  c.commit('test: failing tests for 017 (T005)', { ...c.ticked, [NAMED]: 'class RoutesTest {} // 017 FR-008\n', 'src/test/java/app/OtherTest.java': '// 017 FR-008\n' });
+  assert.deepEqual(drift(c.dir, opts).problems, [`specs/017-bags/tasks.md T005: FR-004 is in none of ${NAMED}, nor in src/test/java/app/OtherTest.java, committed with its tick`]);
+  // The tick's files hold an ID only on a line naming this feature or none, as a named file does.
+  const d = mk();
+  d.commit('test: failing tests for 017 (T005)', { ...d.ticked, 'specs/016-old/spec.md': '# 016\n', [NAMED]: 'class RoutesTest {} // 017 FR-008\n', [NEW]: '// 016 FR-004\n' });
+  assert.equal(drift(d.dir, opts).problems.length, 1, 'a line naming another feature holds nothing');
+});
+
 test('#496: tools/drift.mjs CLI accepts --spec and --feature flags and reports r.unchecked warnings; full-run.yml passes --allow-scripts', () => {
   const dir = repo('- [X] T001 Test FR-001 in `test/sum.test.js`\n', {
     'specs/001-sum/spec.md': '- **FR-001**: adds.\n- **FR-002**: empty.\n',
