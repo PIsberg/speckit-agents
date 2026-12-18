@@ -4754,6 +4754,8 @@ test('#334: the next role call is denied once on a RED with a missing test modul
   assert.ok(denied(first), JSON.stringify(first));
   assert.match(reasonOf(first), /Cannot find module test\/helpers\.test\.mjs, a test file/);
   assert.equal(roleRec(dir).role, 'test-writer');
+  // Committed, as before every implementer call: uncommitted tests are refused for a reason of their own (#596).
+  execFileSync('git', ['add', 'test'], { cwd: dir }); execFileSync('git', ['commit', '-qm', 'test: failing tests'], { cwd: dir });
   assert.ok(!denied(callWithArgs(dir, 'speckit-role-implementer', t, 'T002')));
   const b = testWriterRole();
   b.put('test/a.test.mjs', "test('001 FR-001 adds', () => {});\n");
@@ -5318,8 +5320,9 @@ test('#353: a spec-auditor role call is held like the agent launch: two FAILs in
 test('#596: an implementer launch is refused once while the test files are uncommitted, and goes once they are committed', () => {
   const launch = (dir, prompt, id) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', tool_use_id: id, tool_input: { subagent_type: 'implementer', prompt } });
   const heldFile = (dir) => path.join(stateDir(dir), 'tests-held', 's1.json');
-  // A launch made after the model has read the refusal, not a sibling of the refused one.
-  const later = (dir) => putJson(heldFile(dir), { ...JSON.parse(fs.readFileSync(heldFile(dir), 'utf8')), at: new Date(Date.now() - 60_000).toISOString() });
+  // The refusal made `ms` ago: past 2 s a launch is one made after the model has read it, not a sibling of the refused one.
+  const aged = (dir, ms) => putJson(heldFile(dir), { ...JSON.parse(fs.readFileSync(heldFile(dir), 'utf8')), at: new Date(Date.now() - ms).toISOString() });
+  const later = (dir) => aged(dir, 60_000);
   const r = repo();
   const { dir } = r;
   assert.ok(!denied(launch(dir, 'T002: go', 'toolu_0')), 'a clean tree: the launch goes');
@@ -5330,13 +5333,24 @@ test('#596: an implementer launch is refused once while the test files are uncom
   assert.ok(denied(first), JSON.stringify(first));
   assert.match(whyDenied(first), /test files are not committed: test\/new\.test\.js\. /, 'the test file, not the production file');
   assert.match(whyDenied(first), /Commit them[^]*launch implementer again/);
-  assert.ok(denied(launch(dir, 'T002: go', 'toolu_2')), 'a second install judging the same launch refuses it too (#304)');
-  assert.ok(denied(launch(dir, 'T003: go', 'toolu_3')), 'and so is a sibling launched in the same message');
   later(dir);
+  assert.ok(denied(launch(dir, 'T002: go', 'toolu_2')), 'a second install judging the same launch refuses it too (#304), however late');
+  aged(dir, 0);
+  const { at } = JSON.parse(fs.readFileSync(heldFile(dir), 'utf8'));
+  assert.ok(denied(launch(dir, 'T003: go', 'toolu_3')), 'and so is a sibling launched in the same message');
+  assert.equal(JSON.parse(fs.readFileSync(heldFile(dir), 'utf8')).at, at, 'a sibling does not start the 2 s again');
+  aged(dir, -3_600_000);
+  assert.ok(!denied(launch(dir, 'T002: go', 'toolu_3b')), 'a refusal dated in the future (a clock set back) holds nothing');
+  later(dir);
+  const record = fs.readFileSync(heldFile(dir), 'utf8');
   assert.ok(!denied(launch(dir, 'T002: go', 'toolu_4')), 'launched again, it goes: a file of the user\'s own never locks the run');
+  // Review of #596: each launch let through rewrote the record, and a sibling that read it half-written was refused.
+  assert.equal(fs.readFileSync(heldFile(dir), 'utf8'), record, 'a launch let through leaves the record alone');
+  assert.ok(!denied(launch(dir, 'stub: T004', 'toolu_4b')), 'a stub pass');
   // The next round's new test file is asked about, with the file let through before still there.
   r.write('test/round2.test.js', 'test("001 FR-002");\n');
-  assert.ok(denied(launch(dir, 'T004: go', 'toolu_5')), 'a test file not named before is refused');
+  assert.ok(denied(launch(dir, 'T004: go\nsrc/app.js throws:\nstub not implemented', 'toolu_5')), 'a test file not named before is refused, also when a line of the failing output starts with stub');
+  later(dir);
   r.g('add', 'test'); r.g('commit', '-qm', 'test: failing tests');
   assert.ok(!denied(launch(dir, 'T004: go', 'toolu_6')), 'committed: the launch goes at once, the production file still uncommitted');
   // The same file changed in a later round, after a launch on a clean tree, is asked about again.
@@ -5346,6 +5360,18 @@ test('#596: an implementer launch is refused once while the test files are uncom
   const solo = repo();
   solo.write('test/new.test.js', 'test("x");\n');
   assert.ok(!denied(launch(solo.dir, 'T002: go\nTeam: implementer, spec-gatekeeper', 'toolu_8')), 'no test-writer in the team');
+  // Review of #596: load-tester's files stay uncommitted until spec-gatekeeper's launch, and may be stashed, so they are not named.
+  const load = repo();
+  load.write('tests/load/checkout.load.test.js', 'test("load");\n');
+  assert.ok(!denied(launch(load.dir, 'T002: go', 'toolu_8b')), 'an uncommitted load test holds nothing');
+  // A record that cannot be written would refuse every launch, so the launch goes, and the hook says so.
+  const stuck = repo();
+  stuck.write('test/new.test.js', 'test("x");\n');
+  fs.mkdirSync(stateDir(stuck.dir), { recursive: true });
+  fs.writeFileSync(path.join(stateDir(stuck.dir), 'tests-held'), 'a file where the folder goes');
+  const unheld = launch(stuck.dir, 'T002: go', 'toolu_8c');
+  assert.ok(!denied(unheld), JSON.stringify(unheld));
+  assert.match(msg(unheld), /test files are not committed: test\/new\.test\.js, and the launch was not refused: its record could not be written/);
   // The implementer role skill is held the same way.
   const s = repo();
   skillAgentsTeam(s.dir);

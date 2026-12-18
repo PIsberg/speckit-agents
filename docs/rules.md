@@ -384,7 +384,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Without implementer, a missing production symbol is red. pinned.
 - Stop after 3 rounds on one test. text.
 - A Bash `timeout` that covers the run. pinned.
-- Tick finished tasks; commit on the feature branch. text; hook `gate` refuses the next implementer launch or role call, once per file, while test files are uncommitted (#596). Seen 2026-12-14: tests and code in one commit in 2 of 4 team sessions on Haiku; not seen in a run since the hook holds it.
+- Tick finished tasks; commit on the feature branch. text; hook `gate` refuses the next implementer launch or role call, once per file, while test files are uncommitted (#596). Seen 2026-12-14: tests and code in one commit in 2 of 4 team sessions on Haiku; no run with a real model since the hook holds it.
 
 ### agents/test-writer.md: Lane
 <!-- fingerprint: f4440b62 -->

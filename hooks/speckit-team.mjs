@@ -3014,23 +3014,31 @@ function holdAudit(feat, launch) {
 // #596: implementer does not start while test files are uncommitted: its commit would hold tests and code together, and the
 // test-first check would refuse the finished run for a history no role can change. Refused once per file, so a test file
 // that is the user's own never locks a run. A stub pass comes before the tests, so it is let through. The record names the
-// files already said; it goes when a launch finds none, so a file changed again in a later round is said again. Refused
+// files already said; it goes when a launch finds none, so a file changed again in a later round is said again. Load
+// tests are not named: the skill commits them with spec-gatekeeper's launch, or stashes them on an accepted FAIL. Refused
 // too while the record is fresh: a second install's process judging the same launch (#304), or a sibling launched in the
 // same message, which comes before the model has read the refusal.
 function holdTests(id, prompt, launch, again) {
-  if (launchOf(prompt).stub) return;
+  // `stub` on a line of its own or before a task ID, as the skill writes it, not a line of failing output.
+  if (/^\s*stub\b[:,]?[ \t]*(T\d{3,}|$)/m.test(prompt)) return;
   const f = testsHeldFile(id);
-  const files = git(root, 'rev-parse', 'HEAD') ? changedSince('HEAD').filter(isTest).sort() : [];
-  if (!files.length) { fs.rmSync(f, { force: true }); return; }
+  const files = git(root, 'rev-parse', 'HEAD') ? changedSince('HEAD').filter((rel) => isTest(rel) && !isLoadTest(rel)).sort() : [];
+  if (!files.length) { try { fs.rmSync(f, { force: true }); } catch { /* no record to remove */ } return; }
   const had = readState(f);
   const said = Array.isArray(had?.files) ? had.files : [];
-  const fresh = Boolean(had?.at) && ((launch && had.launch === launch) || Date.now() - Date.parse(had.at) < SAME_MESSAGE_MS);
+  const age = Date.now() - Date.parse(had?.at);
+  const fresh = Boolean(launch && had?.launch === launch) || (age >= 0 && age < SAME_MESSAGE_MS);
   const held = fresh || files.some((rel) => !said.includes(rel));
-  // Without a record the refusal would come at every launch, so a state folder that cannot be written holds nothing.
-  try { writeJson(f, held ? { files, launch: launch ?? null, at: fresh ? had.at : new Date().toISOString() } : { files }); } catch { return; }
+  // Written whole, and only when it says something new: a sibling launch may be reading it.
+  if (!held && files.length === said.length) return;
+  try { writeJsonAtomic(f, held ? { files, launch: launch ?? null, at: fresh ? had.at : new Date().toISOString() } : { files }, 1000); } catch {
+    // Without a record the refusal would come at every launch.
+    if (held) addNote(`speckit-team: test files are not committed: ${listed(files)}, and the launch was not refused: its record could not be written`);
+    return;
+  }
   if (!held) return;
-  deny(`speckit-team: test files are not committed: ${listed(files)}. Implementer's commit would hold them with its code, and the test-first `
-    + "check at spec-gatekeeper's APPROVED refuses that history, which no role can change afterwards. Commit them, with tasks.md if its ticks "
+  deny(`speckit-team: test files are not committed: ${listed(files)}. Implementer's commit would hold them with its code, so the `
+    + "history would not show them failing first; in a feature's first round spec-gatekeeper's test-first check refuses that, and no role can change it afterwards. Commit them, with tasks.md if its ticks "
     + 'changed, by path, in a commit of their own on the feature branch (never main or master): `test: failing tests for <feature> (<task IDs>)`. '
     + `Then ${again}. A file that is not this run's stays as it is: the same launch made again goes through.`);
 }
