@@ -59,8 +59,8 @@ file, and reading that file back costs it twice: narrow the command instead.
      Code the tests must compile or type-check against is a missing stub too. A new production file
      a task of the round creates, not written yet, is red: list the test as failing on its absence. Where the
      tests compile as one unit (Java, Kotlin, C#, Go, Rust: one missing type fails the whole test build) it is a
-     missing stub instead; with no stub pass to follow, run your other tests with that file held aside, then
-     put it back and list it as red.
+     missing stub instead; with no stub pass to follow, run your other tests with the test that needs it held
+     aside, then put it back and list it as red.
      Creating it, or working around it, belongs to implementer. With a `Team:` line lacking
      `implementer`, no stub pass follows: list a test failing on a missing production symbol or
      module in your report as red, and end `RED` instead of `BLOCKED` for it.

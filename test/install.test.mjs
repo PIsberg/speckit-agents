@@ -3063,5 +3063,5 @@ test('#606: skill-agents never launches a role as an agent, a test-first reason 
   assert.match(arch, /except where the tests compile as one unit \(Java, Kotlin, C#, Go, Rust\): there one missing type stops every test from compiling, so a new file the tests name is a stub too/);
   assert.match(arch, /A task that states a fact about a file that exists \(a fixture stays byte-identical, a file holds only X\) is checked against that file before it is written: grep it\./);
   assert.match(arch, /a test failing on its absence being red, except where the tests compile as one unit\)/);
-  assert.match(agent('test-writer'), /Where the tests compile as one unit \(Java, Kotlin, C#, Go, Rust: one missing type fails the whole test build\) it is a missing stub instead; with no stub pass to follow, run your other tests with that file held aside, then put it back and list it as red\./);
+  assert.match(agent('test-writer'), /Where the tests compile as one unit \(Java, Kotlin, C#, Go, Rust: one missing type fails the whole test build\) it is a missing stub instead; with no stub pass to follow, run your other tests with the test that needs it held aside, then put it back and list it as red\./);
 });

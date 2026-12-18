@@ -373,7 +373,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Only the named tasks, the cited lines and the contracts; a brief in place of tasks ticks nothing. pinned (brief), text, unseen (cost).
 
 ### agents/test-writer.md: Process
-<!-- fingerprint: 0b0eda25 -->
+<!-- fingerprint: 01dcb693 -->
 - The repo's framework and style. text.
 - The FR or scenario ID in each test's name or a comment, after the feature's number (`001 FR-002`). hook `ends`: test-writer's RED or FIXED is sent back once while a ticked test task cites an ID none of its test files holds (those it names and those committed with its tick, #606; #315; the skill-agents role at its Stop or the next role call, #316). hook `ends --record`: at spec-gatekeeper's APPROVED the drift check refuses a cited ID no test file holds (#228), and an FR of `spec.md` in no test line naming the feature's number (#235).
 - On a kept test, the ID as a comment; a kept test is not a new test. pinned (#254).
