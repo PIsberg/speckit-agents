@@ -747,9 +747,53 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'app/bags.py': 'class Bag:\n    LIMITS: dict[str, int] = {\n        "cabin": {\n            small: launch,\n        },\n    }\n' }, 'small: launch,', 'Python: a nested dict in a class body');
   adds({ 'src/config.ts': 'export const config = {\n  inner: {\n    width: 55,\n  },\n};\n' }, 'width: 55,', 'TypeScript: an object literal');
   const hunks = { 'bags/bags.go': 'package bags\n\ntype Old struct {\n\tWidth int\n}\n\nfunc Run() int {\n\tprepare()\n\treturn 1\n}\n' };
-  assert.match(one(hunks, { 'bags/bags.go': hunks['bags/bags.go'].replace('type Old', 'type Bag').replace('return 1', 'return total') }, 'Go: a later hunk of the file'), /it adds "return total"/, 'a hunk starts outside every block');
-  // A member added to a type that exists comes in a hunk with nothing around it, and stays code.
-  one({ 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n}\n' }, { 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n\tHeight int\n}\n' }, 'Go: a field added to a struct that exists');
+  assert.match(one(hunks, { 'bags/bags.go': hunks['bags/bags.go'].replace('type Old', 'type Bag').replace('return 1', 'return total') }, 'Go: a later hunk of the file'), /it adds "return total"/, 'a line added to a function is in no type');
+  // #610: a member added to a type that exists: the type around it is in the file, not among the added lines.
+  const grow = (rel, from, at, line, why) => none({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
+  const growBad = (rel, from, at, line, why) => {
+    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
+    assert.ok(p.includes(`it adds "${line.trim()}"`), `${why}: ${p}`);
+  };
+  const GO = 'package bags\n\nimport (\n\t"fmt"\n)\n\ntype Bag struct {\n\tWidth int\n}\n\nfunc (b Bag) Print() {\n\tfmt.Println(b.Width)\n}\n';
+  grow('bags/bags.go', GO, '\tWidth int\n', '\tHeight int\n', 'Go: a field added to a struct that exists');
+  grow('bags/bags.go', GO, '\t"fmt"\n', '\t"errors"\n', 'Go: an import added to a block that exists');
+  growBad('bags/bags.go', GO, '\tfmt.Println(b.Width)\n', '\tlaunch(b)\n', 'Go: a call added to a function that exists');
+  const PY = 'class Bag:\n    width: int\n\n    def size(self) -> int:\n        total = 1\n        return total\n';
+  grow('app/bags.py', PY, '    width: int\n', '    height: int\n', 'Python: a field added to a class that exists');
+  growBad('app/bags.py', PY, '        total = 1\n', '        height: int\n', 'Python: a line added to a method that exists');
+  growBad('app/bags.py', PY, '    width: int\n', '    height: int = compute()\n', 'Python: a field with a computed value added to a class that exists');
+  grow('src/bags.rs', 'pub struct Bag {\n    width: u32,\n}\n', '    width: u32,\n', '    height: u32,\n', 'Rust: a field added to a struct that exists');
+  growBad('src/bags.rs', 'fn make() -> Bag {\n    Bag {\n        width: 1,\n    }\n}\n', '        width: 1,\n', '        height: h,\n', 'Rust: a line added to a struct literal that exists');
+  grow('src/main/java/com/example/Size.java', 'package com.example;\n\npublic enum Size {\n    SMALL,\n    LARGE\n}\n', '    SMALL,\n', '    MEDIUM,\n', 'Java: a constant added to an enum that exists');
+  growBad('src/config.ts', 'export const limits = {\n  width: 55,\n};\n', '  width: 55,\n', '  height: 40,\n', 'TypeScript: a value added to an object literal that exists');
+  growBad('src/labels.ts', "export const labels = {\n  close: 'a } b',\n  width: 55,\n};\n", '  width: 55,\n', '  height: 40,\n', 'TypeScript: a brace in a single-quoted string closes no literal');
+  // A file with more text than git show's default buffer holds is read too, and a line too long to read is no reason.
+  const big = `package bags\n\n${'// filler filler filler filler filler\n'.repeat(60000)}var data = "${'x'.repeat(5000)}"\n\ntype Bag struct {\n\tWidth int\n}\n`;
+  grow('bags/bags.go', big, '\tWidth int\n', '\tHeight int\n', 'Go: a field added in a file of 2 MB with a long line');
+  // #610: an enum member whose value is a literal, which no code computes.
+  none({}, { 'src/size.ts': 'export enum Size {\n  Small = \'small\',\n  Large = "large",\n  Other = 3,\n  Flag = 1 << 4,\n}\n', 'src/Size.cs': 'public enum Size\n{\n    Small = 1,\n    Large = 0x10\n}\n', 'src/size.rs': 'pub enum Size {\n    Small = 1,\n    Large = -2,\n}\n' }, 'TypeScript, C# and Rust: enum members with a literal value');
+  none({}, { 'app/size.py': 'import enum\nfrom enum import Enum, auto\n\n\nclass Size(Enum):\n    SMALL = "small"\n    LARGE = 2\n    OTHER = auto()\n\n\nclass Flag(str, enum.Enum):\n    ON = \'on\'\n\n\nclass Bits(enum.IntFlag):\n    A = enum.auto()\n' }, 'Python: Enum members');
+  none({}, { 'bags/size.go': 'package bags\n\ntype Size int\n\nconst (\n\tSmall Size = iota + 1\n\tMedium\n\tLarge\n\t_\n)\n\nconst (\n\tKB = 1 << (10 * (iota + 1))\n\tMB\n)\n\ntype Color string\n\nconst (\n\tRed Color = "red"\n\tBlue Color = "blue"\n\tA Color = "a"\n\tB Color = "b"\n\tC Color = "c"\n\tD Color = "d"\n\tE Color = "e"\n\tF Color = "f"\n\tG Color = "g"\n)\n' }, 'Go: const blocks that enumerate a type, one longer than a join');
+  none({}, { 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(55, "s"),\n    LARGE(\n        70,\n        "l");\n\n    private final int width;\n    private final String label;\n\n    Size(int width, String label) {\n        this.width = width;\n        this.label = label;\n    }\n}\n', 'src/main/kotlin/Size.kt': 'enum class Size(val width: Int) {\n    SMALL(55),\n    LARGE(70)\n}\n' }, 'Java and Kotlin: enum constants with literal arguments, and the constructor that stores them');
+  adds({ 'src/size.ts': 'export enum Size {\n  Small = compute(),\n}\n' }, 'Small = compute(),', 'TypeScript: an enum member that runs code');
+  adds({ 'src/size.ts': 'export enum Size {\n  Small = `a${compute()}`,\n}\n' }, 'Small = `a${compute()}`,', 'TypeScript: an enum member whose template runs code');
+  adds({ 'app/size.py': 'class Size(Enum):\n    SMALL = compute()\n' }, 'SMALL = compute()', 'Python: an Enum member that runs code');
+  adds({ 'app/size.py': 'class Size(Base):\n    SMALL = 2\n' }, 'SMALL = 2', 'Python: a class attribute with a value is no Enum member');
+  adds({ 'app/size.py': 'class Size(Enum):\n    def rank(self):\n        rank = 2\n' }, 'rank = 2', 'Python: a line of an Enum\'s method');
+  adds({ 'bags/rate.go': 'package bags\n\nconst (\n\tRate = 0.25\n)\n' }, 'Rate = 0.25', 'Go: a constant with a value and no type enumerates nothing');
+  adds({ 'bags/rate.go': 'package bags\n\nfunc F() {\n\tcount = iota\n}\n' }, 'count = iota', 'Go: the same shape outside a const block');
+  adds({ 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(55);\n\n    Size(int width) {\n        this.width = width * 2;\n    }\n}\n' }, 'this.width = width * 2;', 'Java: an enum constructor that computes');
+  adds({ 'src/main/java/com/example/Bag.java': 'package com.example;\n\npublic class Bag {\n    void widen(int width) {\n        this.width = width;\n    }\n}\n' }, 'this.width = width;', 'Java: a setter is no enum constructor');
+  adds({ 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL;\n\n    void widen(int width) {\n        this.width = width;\n    }\n}\n' }, 'this.width = width;', 'Java: nor is a setter in an enum');
+  // #610: a Python Protocol's or abstract class's method, whose body is the three dots, and docstrings.
+  none({}, { 'app/sizer.py': '"""Sizes of bags.\n\nreturn nothing: see # 5\n"""\nfrom abc import ABC, abstractmethod\nfrom typing import Protocol\n\n\nclass Sizer(Protocol):\n    """Sizes a bag."""\n\n    def size(self, origin: str) -> int: ...\n\n    def weigh(\n        self,\n        origin: str,\n    ) -> int:\n        """Weighs it. # not a comment"""\n        ...\n\n\nclass Base(ABC):\n    r\'\'\'A base.\n    It has = two lines.\n    \'\'\'\n\n    @abstractmethod\n    def size(self) -> int:\n        "One line."\n        ...\n\n\nclass Meta(metaclass=abc.ABCMeta):\n    async def size(self) -> int:\n        ...\n' }, 'Python: Protocol and abstract methods, docstrings');
+  grow('app/sizer.py', 'class Sizer(Protocol):\n    def size(self) -> int: ...\n', '    def size(self) -> int: ...\n', '    def weigh(self) -> int: ...\n', 'Python: a method added to a Protocol that exists');
+  adds({ 'app/sizer.py': 'class Sizer:\n    def size(self) -> int:\n        ...\n' }, '...', 'Python: a method of an ordinary class that silently returns None');
+  adds({ 'app/sizer.py': 'class Sizer(Protocol):\n    def size(self) -> int:\n        if x:\n            ...\n' }, 'if x:', 'Python: code in a Protocol\'s method');
+  adds({ 'app/sizer.py': 'class Sizer(Protocol):\n    """Sizes."""; launch()\n' }, '; launch()', 'Python: code after a docstring');
+  adds({ 'app/sizer.py': 'class Sizer:\n    width: int\n    """Sizes."""\n' }, '"""Sizes."""', 'Python: a string that opens no block is no docstring');
+  // An added line that starts with ++ is not git's line naming the next file.
+  adds({ 'src/a.c': 'void f() {\n++ count;\n}\n' }, '++ count;', 'an added line git shows as +++');
   // Runtime code in a stub: commit is still code, and the finding names the commit and the line that made it so.
   const logic = one({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        return origin.length() * 2;\n    }\n') }, 'Java: a real body');
   assert.match(logic, /"stub: T002" \(src\/main\/java\/com\/example\/BagRules\.java\)/, 'the finding names the commit and its files');
@@ -773,7 +817,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   one({}, { 'src/main/kotlin/Bag.kt': 'class Bag {\n    val width: Int = compute()\n}\n' }, 'a property with a value is code');
   // A line no stub holds (a minified file, a line of data) is code, with no pattern run on it: several are quadratic
   // on a line they do not match, the string one on an unclosed quote, and 0.9 MB of those took minutes (git show's
-  // output past 1 MB is not read at all, and the commit is then code).
+  // output past 64 MB is not read at all, and the commit is then code).
   const began = Date.now();
   one({}, { 'src/min.js': `"${'\\"'.repeat(450000)}\n` }, 'a 0.9 MB line is code');
   // Review of #608: so is a statement whose joined lines pass that length, though none of them does alone.

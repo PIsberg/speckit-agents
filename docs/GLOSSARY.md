@@ -73,9 +73,12 @@ Words this repository uses in a sense of its own. Where a README section explain
   TypeScript file, declaration lines (a type, an interface, a `declare` line, a property or method signature) need no
   signal: they have no body to throw from (#581). In any language, so are imports, package and `mod` lines, annotations,
   a type's or a function's header, a signature with no body and a field or property with a type and no value (#606),
-  and, where the commit adds the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
-  class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608). Runtime code still counts as production code, and so does such a member
-  added to a type that exists, or one with a value or an argument.
+  and, inside the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
+  class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608), whether the commit adds the
+  type or the type was there (#610). So are an enum member set to a literal, `iota` or `auto()`, or given literal
+  arguments, a line of a Go import block, a Python docstring, and the `...` body of a `Protocol`'s or abstract class's
+  method (#610). Runtime code still counts as production code, and so does a field with a value or an enum member whose
+  value is computed.
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's
