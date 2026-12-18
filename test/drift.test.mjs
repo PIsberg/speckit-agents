@@ -786,12 +786,53 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'src/main/java/com/example/Bag.java': 'package com.example;\n\npublic class Bag {\n    void widen(int width) {\n        this.width = width;\n    }\n}\n' }, 'this.width = width;', 'Java: a setter is no enum constructor');
   adds({ 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL;\n\n    void widen(int width) {\n        this.width = width;\n    }\n}\n' }, 'this.width = width;', 'Java: nor is a setter in an enum');
   // #610: a Python Protocol's or abstract class's method, whose body is the three dots, and docstrings.
-  none({}, { 'app/sizer.py': '"""Sizes of bags.\n\nreturn nothing: see # 5\n"""\nfrom abc import ABC, abstractmethod\nfrom typing import Protocol\n\n\nclass Sizer(Protocol):\n    """Sizes a bag."""\n\n    def size(self, origin: str) -> int: ...\n\n    def weigh(\n        self,\n        origin: str,\n    ) -> int:\n        """Weighs it. # not a comment"""\n        ...\n\n\nclass Base(ABC):\n    r\'\'\'A base.\n    It has = two lines.\n    \'\'\'\n\n    @abstractmethod\n    def size(self) -> int:\n        "One line."\n        ...\n\n\nclass Meta(metaclass=abc.ABCMeta):\n    async def size(self) -> int:\n        ...\n' }, 'Python: Protocol and abstract methods, docstrings');
+  none({}, { 'app/sizer.py': '"""Sizes of bags.\n\nreturn nothing: see # 5\n"""\nfrom abc import ABC, abstractmethod\nfrom typing import Protocol\n\n\nclass Sizer(Protocol):\n    """Sizes a bag."""\n\n    def size(self, origin: str) -> int: ...\n\n    def weigh(\n        self,\n        origin: str,\n    ) -> int:\n        """Weighs it. # not a comment"""\n        ...\n\n\nclass Base(ABC):\n    r\'\'\'A base.\n    It has = two lines.\n    \'\'\'\n\n    @abstractmethod\n    def size(self) -> int:\n        "One line."\n        ...\n\n\nclass Meta(metaclass=abc.ABCMeta):\n    @abc.abstractmethod\n    async def size(self) -> int:\n        ...\n' }, 'Python: Protocol and abstract methods, docstrings');
   grow('app/sizer.py', 'class Sizer(Protocol):\n    def size(self) -> int: ...\n', '    def size(self) -> int: ...\n', '    def weigh(self) -> int: ...\n', 'Python: a method added to a Protocol that exists');
   adds({ 'app/sizer.py': 'class Sizer:\n    def size(self) -> int:\n        ...\n' }, '...', 'Python: a method of an ordinary class that silently returns None');
   adds({ 'app/sizer.py': 'class Sizer(Protocol):\n    def size(self) -> int:\n        if x:\n            ...\n' }, 'if x:', 'Python: code in a Protocol\'s method');
   adds({ 'app/sizer.py': 'class Sizer(Protocol):\n    """Sizes."""; launch()\n' }, '; launch()', 'Python: code after a docstring');
   adds({ 'app/sizer.py': 'class Sizer:\n    width: int\n    """Sizes."""\n' }, '"""Sizes."""', 'Python: a string that opens no block is no docstring');
+  // Review of #610: a line that was there and is misread moves no added line into a type it is not in.
+  const swap = (rel, from, at, line, why, bad = line.trim()) => {
+    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => line) }, why);
+    assert.ok(p.includes(`it adds "${bad}"`), `${why}: ${p}`);
+  };
+  const PROMPT = 'PROMPT = """Summarise the bag.\nAnswer:\n"""\n\n\nclass Bag:\n    width: int\n';
+  growBad('app/prompts.py', PROMPT, '    width: int\n', '    total = launch(width)\n', 'Python: code after a string whose line ends in a colon');
+  grow('app/prompts.py', PROMPT, '    width: int\n', '\n\ndef size(origin):\n    raise NotImplementedError\n', 'Python: a stub after such a string');
+  swap('app/prompts.py', PROMPT, 'Answer:\n', 'Result: str\n', 'Python: a line of a string that is no docstring');
+  swap('src/query.ts', 'export const query = `\nwidth\n`;\n', 'width\n', 'height: number;\n', 'TypeScript: a line of a template is data, whatever its shape');
+  adds({ 'app/bags.py': 'def size(origin):\n    """Size of the bag."""\n' }, 'def size(origin):', 'Python: a function that holds its docstring alone returns None');
+  adds({ 'app/bags.py': 'class Bag:\n    def size(self):\n        """Size.\n\n        Of the bag.\n        """\n\n    width: int\n' }, 'def size(self):', 'Python: so does a method');
+  const PARSE = (cond) => `package com.example;\n\npublic class Bag {\n    private int total;\n\n    int parse(String line) {\n        if (${cond}) {\n            return 0;\n        }\n        throw new UnsupportedOperationException();\n    }\n}\n`;
+  for (const cond of ['line.contains(" // ")', 'line.contains("Bag #")', 'line.equals(" /* ")', "line.charAt(0) == '\"'"]) swap(JAVA, PARSE(cond), '        throw new UnsupportedOperationException();\n', '        return total;\n', `Java: a line after ${cond}`);
+  for (const text of ['String close = "x"; /* matches } */', '/* an unmatched\n           } in a comment */', 'String close = """\n            }\n            """;']) swap(JAVA, PARSE('done').replace('        if', () => `        ${text}\n        if`), '        throw new UnsupportedOperationException();\n', '        return total;\n', `Java: a line after ${text}`);
+  swap('src/main/kotlin/Size.kt', 'enum class Size {\n    SMALL;\n\n    fun label(): String {\n        if (name == "Bag #1") {\n            return "x"\n        }\n        TODO()\n    }\n}\n', '        TODO()\n', '        launch()\n', 'Kotlin: a call after a string with a #');
+  for (const param of ['sep=" # "', 'n=10 // 2']) swap('app/size.py', `class Size(Enum):\n    SMALL = 1\n\n    def half(self, ${param}):\n        raise NotImplementedError\n`, '        raise NotImplementedError\n', '        total = 5\n', `Python: a line of an Enum's method with ${param}`);
+  swap('src/main/java/com/example/Size.java', 'package com.example;\n\npublic enum Size {\n    SMALL(\n        55,\n        "s");\n}\n', '        55,\n', '        compute(),\n', 'Java: a line added inside a constant\'s arguments');
+  swap('src/main/java/com/example/Size.java', 'package com.example;\n\npublic enum Size {\n    SMALL;\n\n    private static final int LIMIT =\n        55;\n}\n', '        55;\n', '        compute(5);\n', 'Java: a line that goes on after an =');
+  swap(JAVA, 'package com.example;\n\npublic class Bag {\n    void run() {\n        log(\n            "not implemented",\n            a);\n    }\n}\n', '            a);\n', '            compute());\n', 'Java: a signal that was there does not cover a line added to it');
+  adds({ 'src/main/kotlin/Size.kt': 'enum class Size(val label: String) {\n    SMALL("${compute()}")\n}\n' }, 'SMALL("${compute()}")', 'Kotlin: a string that runs code');
+  adds({ 'src/state.c': 'enum status next(enum status s) {\n    ready = 1;\n}\n' }, 'ready = 1;', 'C: a function that returns an enum is no enum');
+  adds({ 'src/a.go': 'package a\n\nfunc F(count *int) {\n\t*count = 5\n}\n' }, '*count = 5', 'Go: a line that starts with a star is a comment only in one');
+  adds({ 'app/sizer.py': 'class Sizer(ABC):\n    def ready(self) -> bool: ...\n' }, 'def ready(self) -> bool: ...', 'Python: a method of an abstract class that is not abstract itself');
+  adds({ 'app/sizer.py': 'class Sizer:\n    def ready(self) -> bool: ...\n' }, 'def ready(self) -> bool: ...', 'Python: nor of an ordinary one');
+  none({}, { 'app/sizer.py': 'class Sizer(BaseSizer):\n    @property\n    @abc.abstractmethod\n    def size(self) -> int:\n        """Sizes it."""\n\n    @abstractmethod\n    def ready(self, sep=" # ") -> bool: ...\n' }, 'Python: abstract methods, whatever the class is');
+  adds({ 'bags/rate.go': 'package bags\n\nconst (\n\tMaxRetries int = 3\n)\n' }, 'MaxRetries int = 3', 'Go: a constant of a built-in type enumerates nothing');
+  adds({ 'src/size.ts': 'export enum Size {\n  Small = other,\n}\n' }, 'Small = other,', 'TypeScript: an enum member set to a name');
+  adds({ 'src/size.rs': 'pub enum Size {\n    Small = compute(),\n}\n' }, 'Small = compute(),', 'Rust: a discriminant that runs code');
+  none({}, { 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(55, true);\n\n    Size(int width, boolean cabin) {\n        this.width = width;\n        this.cabin = cabin;\n    }\n}\n' }, 'Java: a boolean argument');
+  // Brackets that do not add up (a brace in a regular expression): the added lines are read alone, as before #610.
+  grow('src/sizer.ts', 'export const patterns = {\n  open: /\\{/,\n};\n\nexport interface Sizer {\n  size(origin: string): number;\n}\n', '  size(origin: string): number;\n', '  weigh(origin: string): number;\n', 'TypeScript: an interface after a brace in a regular expression');
+  growBad('bags/bags.go', 'package bags\n\n#if A {\n}\n}\n\ntype Bag struct {\n\tWidth int\n}\n', '\tWidth int\n', '\tHeight int\n', 'a type in a file whose brackets do not add up is not known');
+  grow(JAVA, 'package com.example;\n\npublic class Bag\n        implements Sized {\n    int width;\n}\n', '    int width;\n', '    int height;\n', 'Java: a class header over two lines');
+  grow('app/bags.py', 'class Bag:\n    def label(self):\n        return """\nBag:\n"""\n\n    width: int\n', '    width: int\n', '    height: int\n', 'Python: a field after a string that is not indented');
+  // Lines that were there cost no more for what they hold: 4 MB of unclosed quotes and of spaces, which took the first
+  // version of this 12 s, and it grew with the file.
+  const slow = `package bags\n\n${`x := ${'\\"'.repeat(990)}\n`.repeat(1000)}${`y := 1${' '.repeat(1900)}z\n`.repeat(1000)}\ntype Bag struct {\n\tWidth int\n}\n`;
+  const start = Date.now();
+  one({ 'bags/bags.go': slow }, { 'bags/bags.go': `${slow}launch()\n` }, 'a call after 4 MB of slow lines');
+  assert.ok(Date.now() - start < 8000, `read at once, not in ${Math.round((Date.now() - start) / 1000)} s`);
   // An added line that starts with ++ is not git's line naming the next file.
   adds({ 'src/a.c': 'void f() {\n++ count;\n}\n' }, '++ count;', 'an added line git shows as +++');
   // Runtime code in a stub: commit is still code, and the finding names the commit and the line that made it so.

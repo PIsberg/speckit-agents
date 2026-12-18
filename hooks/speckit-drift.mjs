@@ -240,14 +240,23 @@ const RUST_FIELDS = { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}(struct|unio
 // A literal assigned, returned or exported in TypeScript: its `width: 55,` has the shape of a type's property (#581).
 const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|=>\s*\(|\breturn|\bdefault)$/, value: true };
 TS_VALUE.nested = TS_VALUE;
-const ENUM = new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;]*$`);
-// #610: what an enum member may be set to: a string (a template with nothing in it), a number or a shifted one. A name
-// or a call is computed, and stays code.
-const LITERAL = `(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|\`[^\`$\\\\]*\`|[-~]?\\d[\\w.]*(?:\\s*<<\\s*\\d+)?)`;
+// No parenthesis: `enum status next(enum status s)` is a C function. Kotlin's enum, which may have a constructor, is KT_ENUM.
+const ENUM = new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;()]*$`);
+const KT_ENUM = new RegExp(`^${MODIFIERS}enum\\s+class\\s+\\w[^=;]*$`);
+// #610: what an enum member may be set to: a string (a template with nothing in it, and in Kotlin, whose plain strings
+// are templates, a string with no $), a number or a shifted one, true, false or null. A name or a call is computed, and
+// stays code.
+const literal = (not = '') => `(?:"(?:[^"${not}\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|\`[^\`$\\\\]*\`|(?:[Tt]rue|[Ff]alse|null)\\b|[-~]?\\d[\\w.]*(?:\\s*<<\\s*\\d+)?)`;
+const LITERAL = literal();
 const constants = (set) => `[\\w$]+${set}(?:\\s*,\\s*[\\w$]+${set})*\\s*[,;]?`;
 const WITH_VALUE = constants(`(?:\\s*=\\s*${LITERAL})?`);
-const WITH_ARGS = constants(`(?:\\s*\\(\\s*(?:${LITERAL}(?:\\s*,\\s*${LITERAL})*)?\\s*\\))?`);
+const withArgs = (one) => constants(`(?:\\s*\\(\\s*(?:${one}(?:\\s*,\\s*${one})*)?\\s*\\))?`);
 const PY_MEMBER = 'pass|\\.\\.\\.|(?!(?:else|try|finally)\\b)\\w+\\s*:\\s*[^=()]+';
+// A Python method with no body to signal from, a Protocol's or one under @abstractmethod (#610): its three dots, on the
+// def's line or under it, are none.
+const PROTOCOL = { file: /\.py$/, opens: /^class\s.*[(,]\s*([\w.]+\.)?Protocol\s*[[,)]/, member: new RegExp(`^(?:${PY_MEMBER})$`) };
+const ABSTRACT_DEF = { member: /^(async\s+)?def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:\s*\.\.\.$/ };
+const ABSTRACT_BODY = { member: /^\.\.\.$/ };
 // A Go block in parentheses, whose lines are read one by one: the only ones that hold no code.
 const GO_BLOCK = /^(import|const)\s*\($/;
 const BODIES = [
@@ -255,123 +264,191 @@ const BODIES = [
   { file: /\.go$/, opens: /\binterface$/, member: /^(\w+\s*\([^=]*|[\w.*~|[\],\s]+)$/ },
   RUST_FIELDS,
   { file: /\.go$/, opens: /^import\s*\($/, member: /^([\w.]+\s+)?("[^"\s]*"|`[^`\s]*`)$/ },
-  // A const block that enumerates: iota, the bare names that repeat it, and a literal of a named type. A value with no
-  // type (`Rate = 0.25`) names a number the code works with, not a member.
-  { file: /\.go$/, opens: /^const\s*\($/, member: new RegExp(`^(?:\\w+|\\w+(?:\\s+[\\w.]+)?\\s*=[\\d\\s<+*()-]*\\biota\\b[\\d\\s<+*()-]*|\\w+\\s+[\\w.]+\\s*=\\s*${LITERAL})$`) },
+  // A const block that enumerates: iota, the bare names that repeat it, and a literal of a type the package names. A
+  // value of no type or a built-in one (`Rate = 0.25`, `Max int = 3`) is a number the code works with, not a member.
+  { file: /\.go$/, opens: /^const\s*\($/, member: new RegExp(`^(?:\\w+|\\w+(?:\\s+[\\w.]+)?\\s*=[\\d\\s<+*()-]*\\biota\\b[\\d\\s<+*()-]*|\\w+\\s+(?!(?:u?int\\d*|uintptr|float\\d+|complex\\d+|string|bool|byte|rune|any|error)\\b)\\w+\\s*=\\s*${LITERAL})$`) },
   { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}enum\\s[^;]*$`), member: new RegExp(`^\\w+\\s*(\\([^=]*\\)|\\{[^=]*\\}|=\\s*${LITERAL})?,?$`), nested: RUST_FIELDS },
   { file: /\.py$/, opens: /^class\s.*[(,]\s*([\w.]+\.)?(Enum|IntEnum|StrEnum|Flag|IntFlag)\s*[,)]/, member: new RegExp(`^(?:${PY_MEMBER}|\\w+\\s*=\\s*(?:${LITERAL}|(?:enum\\.)?auto\\(\\)))$`) },
-  // A Protocol's or an abstract class's method has no body to signal from: its three dots are one, on the def's line or under it.
-  { file: /\.py$/, opens: /^class\s.*[(,]\s*(metaclass\s*=\s*)?([\w.]+\.)?(Protocol|ABC|ABCMeta)\s*[[,)]/, member: new RegExp(`^(?:${PY_MEMBER}|(?:async\\s+)?def\\s+\\w+\\s*\\(.*\\)\\s*(?:->\\s*[^:]+)?:\\s*\\.\\.\\.)$`),
-    nested: { header: /^(async\s+)?def\s/, member: /^\.\.\.$/ } },
+  PROTOCOL,
   { file: /\.py$/, opens: /^class\s/, member: new RegExp(`^(?:${PY_MEMBER})$`) },
   TS_VALUE,
   // Constants with arguments need a constructor that stores them, or the enum does not load: its header has no return
   // type, and its lines store a parameter under its own name.
-  { file: /\.java$/, opens: ENUM, member: new RegExp(`^(?:${WITH_ARGS}|[\\w$<>[\\]?,.\\s]+\\s[\\w$]+;)$`),
+  { file: /\.java$/, opens: ENUM, member: new RegExp(`^(?:${withArgs(LITERAL)}|[\\w$<>[\\]?,.\\s]+\\s[\\w$]+;)$`),
     nested: { header: /^(private\s+)?[\w$]+\s*\([^=]*\)$/, member: /^this\.([\w$]+)\s*=\s*\1;$/ } },
-  { file: /\.kts?$/, opens: ENUM, member: new RegExp(`^${WITH_ARGS}$`) },
+  { file: /\.kts?$/, opens: KT_ENUM, member: new RegExp(`^${withArgs(literal('$'))}$`) },
   { file: /./, opens: ENUM, member: new RegExp(`^${WITH_VALUE}$`) },
   { file: /\.(java|cs)$/, opens: new RegExp(`^${MODIFIERS}(class|record|struct)\\s+[\\w$][^=;]*$`), member: /^[\w$<>[\]?,.\s]+\s[\w$]+;$/ },
 ];
-// The stack of blocks the lines of one file sit in, innermost last: read(line, indent) gives the type body the line is
-// in, or null, then moves the stack past it. A block is open between its braces (none counted in a string or a
-// character), in Go's import and const blocks between their parentheses, or in Python while the lines are indented
-// deeper than the one that opened it, a literal's bracket included.
+// #610: the lines of one file without their comments, strings read over as many lines as they hold: line(raw, first)
+// gives the text, and the code, where a string is "" so that nothing in it opens, closes or ends anything. within: the
+// line starts inside a string. first: a string that starts the line is a Python docstring, left out of both. Each
+// character is read once, whatever the line holds.
+const TOKEN = /"""|'''|r#+"|["'`]|\/\*|\/\/|#/g;
+const CHARACTER = /'(?:\\[^']{1,9}|\\'|[^'\\])'/y;
+function scanner(file) {
+  const is = (ext) => new RegExp(`\\.(${ext})$`, 'i').test(file);
+  const py = is('py'); const js = JS_FILE.test(file); const rs = is('rs'); const cs = is('cs');
+  const slashes = !is('py|rb|sh|bash|ya?ml|toml');
+  const hashes = !js && !rs && !cs && !is('go|java|kts?|c|cc|cpp|cxx|h|hpp|swift|scala|dart|groovy');
+  const characters = rs || cs || is('go|java|kts?|c|cc|cpp|cxx|h|hpp|swift|scala');
+  const triples = py || cs || is('java|kts?|swift|scala|dart|groovy');
+  // What closes the string or comment the lines are in, whether a backslash escapes it, and whether it is kept.
+  let close = null; let escapes = false; let kept = false;
+  const end = (s, from) => {
+    for (let at = s.indexOf(close, from); at >= 0; at = s.indexOf(close, at + 1)) {
+      let n = 0; while (escapes && at - n > from && s[at - n - 1] === '\\') n++;
+      if (n % 2 === 0) return at + close.length;
+    }
+    return -1;
+  };
+  const line = (s, first) => {
+    const within = close !== null && kept; let doc = false; let text = ''; let code = ''; let i = 0; let apostrophe = true;
+    const plain = (to) => { text += s.slice(i, to); code += s.slice(i, to); i = to; };
+    while (i < s.length) {
+      if (close) {
+        const to = end(s, i);
+        if (kept) text += s.slice(i, to < 0 ? s.length : to);
+        if (to < 0) break;
+        i = to; close = null;
+        continue;
+      }
+      TOKEN.lastIndex = i;
+      const m = TOKEN.exec(s);
+      plain(m ? m.index : s.length);
+      if (!m) break;
+      const t = m[0]; const before = s[i - 1] ?? ' ';
+      if (t === '//') { if (slashes && /[\s;,{}()]/.test(before)) break; plain(i + 2); continue; }
+      if (t === '#') { if (hashes && (py || /\s/.test(before))) break; plain(i + 1); continue; }
+      if (t === '/*') { if (slashes) { i += 2; close = '*/'; escapes = false; kept = false; } else plain(i + 2); continue; }
+      if (t[0] === "'" && characters) { CHARACTER.lastIndex = i; const c = CHARACTER.exec(s); if (c) { text += c[0]; code += '""'; i += c[0].length; } else plain(i + 1); continue; }
+      const raw = t.startsWith('r#');
+      if (raw && !rs) { plain(i + 1); continue; }
+      const triple = t.length === 3 && !raw && triples;
+      const open = raw || triple ? t : t[0];
+      const verbatim = cs && open === '"' && /@\$?$/.test(s.slice(Math.max(0, i - 2), i));
+      close = raw ? `"${'#'.repeat(t.length - 2)}` : open;
+      escapes = !raw && !verbatim && !(open === '`' && !js);
+      kept = !(first && py && /^\s*[rRuU]?$/.test(text));
+      if (!kept) { doc = true; text = ''; code = ''; }
+      const to = end(s, i + open.length);
+      if (to < 0 && !(triple || raw || verbatim || open === '`' || (rs && open === '"'))) {
+        // No string: an apostrophe, or one that the next line continues, whose rest is no code.
+        close = null; kept = true;
+        if (open === "'" && !py && apostrophe) { apostrophe = false; plain(i + 1); continue; }
+        text += s.slice(i); code += '""';
+        break;
+      }
+      if (kept) { text += s.slice(i, i + open.length); code += '""'; }
+      i += open.length;
+    }
+    return { text: text.trim(), code: code.trim(), within, doc };
+  };
+  return { line, ended: () => close === null };
+}
+// The stack of blocks the lines of one file sit in, innermost last: read(code, indent) gives the type body the line is
+// in, or null, then moves the stack past it. A block is open between its brackets, or in Python while the lines are
+// indented deeper than the one that opened it. Inside parentheses a line is in no type's body: it goes on what opened
+// them, but for the lines of Go's import and const blocks. even() is false when a bracket closed what it did not open, or none.
+const CLOSES = { '}': '{', ')': '(', ']': '[' };
+const CONTINUES = /^(implements|extends|permits|where)\b/;
 function blocks(file) {
   const py = /\.py$/.test(file); const go = /\.go$/.test(file);
-  // A single quote opens a string in JavaScript, a character (or a Rust lifetime) elsewhere.
-  const quoted = JS_FILE.test(file) ? /"(?:\\.|[^"\\])*"|`[^`]*`|'(?:\\.|[^'\\])*'/g : /"(?:\\.|[^"\\])*"|`[^`]*`|'(?:\\.|[^'\\])'/g;
-  const stack = []; let header = null;
-  const nestedIn = (body, l) => (body?.nested && (body.nested.header?.test(l) ?? true) ? body.nested : null);
+  const stack = []; let header = null; let abstract = false; let even = true;
   const bodyOf = (l) => BODIES.find((b) => b.file.test(file) && b.opens.test(l)) ?? null;
-  return (l, indent) => {
+  const nestedIn = (body, l) => (body?.nested && (body.nested.header?.test(l) ?? true) ? body.nested : null);
+  const read = (l, indent) => {
     if (py) while (stack.length && stack.at(-1).indent >= indent) stack.pop();
     const inside = stack.at(-1)?.body ?? null;
-    if (py) { if (/[:{[(]$/.test(l)) stack.push({ indent, body: l.endsWith(':') ? bodyOf(l) ?? nestedIn(inside, l) : null }); return inside; }
-    if (go && GO_BLOCK.test(l)) { stack.push({ paren: true, body: bodyOf(l) }); return inside; }
-    if (l === ')' && stack.at(-1)?.paren) { stack.pop(); return inside; }
-    const bare = l.replace(quoted, '""');
-    const before = bare.replace(/\s*\{$/, '');
-    // A brace on a line of its own opens what the line before it named (C#).
-    const opened = before ? bodyOf(before) ?? nestedIn(inside, before) : header;
-    for (let i = 0; i < bare.length; i++) {
-      if (bare[i] === '{') stack.push({ body: i === bare.length - 1 ? opened : null });
-      else if (bare[i] === '}') stack.pop();
+    if (py) {
+      const none = /^(async\s+)?def\s/.test(l) && (abstract || inside === PROTOCOL);
+      abstract = l.startsWith('@') && (abstract || /^@([\w.]+\.)?abstractmethod$/.test(l));
+      if (/[:{[(]$/.test(l)) stack.push({ indent, body: l.endsWith(':') ? (none ? ABSTRACT_BODY : bodyOf(l)) : null });
+      return none ? ABSTRACT_DEF : inside;
     }
-    header = bare === before ? opened : null;
+    const opens = l.endsWith('{');
+    const before = opens ? l.slice(0, -1).trimEnd() : l;
+    // A brace on a line of its own, or after the rest of a header, opens what the line before it named (C#, Java).
+    const opened = before && !CONTINUES.test(before) ? (before.length > LONG ? null : bodyOf(before) ?? nestedIn(inside, before)) : header;
+    const block = go && GO_BLOCK.test(l);
+    for (let i = 0; i < l.length; i++) {
+      const c = l[i];
+      if (c === '{' || c === '(' || c === '[') stack.push({ c, body: i === l.length - 1 && (c === '{' || block) ? opened : null });
+      else if (CLOSES[c] && stack.pop()?.c !== CLOSES[c]) even = false;
+    }
+    header = opens ? null : opened;
     return inside;
   };
+  return { read, even: () => even && (py || !stack.length) };
 }
 // null when the commit is a stub, or what it adds that is none, worded for the finding: the first added line that is
 // not a stub's, quoted, or that no line of it is.
-// git show gives each file whole (#610), not its changed lines alone: the lines that were there tell which type an added
-// one is in, and only the added ones are judged.
 const LONG = 2000;
-const WHOLE_FILE = '-U100000000';
-function notStub(repo, hash, prodFiles) {
-  const r = spawnSync('git', [...PLAIN_PATHS, 'show', '--format=', WHOLE_FILE, hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) return 'nothing git show could read';
-  const lines = []; let file = ''; let kind = {}; let hunk = false; let read = blocks(''); let open = null; let depth = 0;
-  // Python: the last line of code read, and the quotes that close the docstring the lines are in.
-  let last = ':'; let doc = null;
+// The statements a file's rows (a line, and whether the commit adds it) put in it, one line each where they span several,
+// with the type body each is in. whole: the rows are the whole file (#610), and the lines that were there tell which type
+// an added one is in; otherwise each run of added lines is read alone, in no type but its own. sound: the strings ended
+// and the brackets added up, so the types were read as the language reads them.
+function statements(file, rows, whole) {
+  const kind = { ts: TS_FILE.test(file), js: JS_FILE.test(file), go: /\.go$/.test(file), py: /\.py$/.test(file) };
+  const added = []; let scan = scanner(file); let stack = blocks(file); let open = null; let depth = 0;
+  // The end of the line of code before, and a Python def whose body has not come yet. A line that starts inside a string
+  // has no indentation of its own, so it closes no Python block.
+  let last = whole ? ':' : ''; let def = null;
   const flush = () => {
-    if (open) {
-      // A line not read moves no block, so what follows it is in none that is known.
-      const long = open.l.length > LONG;
-      const body = long ? null : read(open.l, open.indent);
-      if (long) read = blocks(file);
-      if (open.added) lines.push({ ...open, long, body });
-    }
+    if (!open) return;
+    const { l, code, indent } = open; const long = l.length > LONG;
+    const body = stack.read(code, indent);
+    // A def that holds its docstring alone returns None: it signals nothing.
+    if (def && indent <= def.indent) added.push({ ...def, silent: true });
+    def = kind.py && open.added && body !== ABSTRACT_DEF && /^(async\s+)?def\s.*:$/.test(code) ? open : null;
+    // A line that goes on the statement before it is no member.
+    if (open.added) added.push({ ...open, long, body: long || (!kind.py && /[=+*/&|-]$/.test(last)) ? null : body });
+    last = code.slice(-1);
     open = null; depth = 0;
   };
-  // What a Python line holds after the docstring it opens, is in or closes: a string is one only as a block's first line.
-  const pastDocstring = (text) => {
-    let from = 0;
-    if (!doc) {
-      if (!last.endsWith(':')) return text;
-      if (/^[rRuU]?("(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+')$/.test(text)) { last = ''; return ''; }
-      const m = /^[rRuU]?("""|''')/.exec(text);
-      if (!m) return text;
-      doc = m[1]; from = m[0].length; last = '';
-    }
-    const end = text.indexOf(doc, from);
-    if (end < 0) return '';
-    doc = null;
-    return text.slice(end + 3).trim();
-  };
-  const parens = (l) => { const bare = l.replace(/"(?:\\.|[^"\\])*"/g, '""'); return (bare.match(/\(/g) ?? []).length - (bare.match(/\)/g) ?? []).length; };
-  for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
-    if (raw.startsWith('diff --git ')) { flush(); hunk = false; continue; }
-    // git ends a path that has a space with a tab.
-    if (!hunk && raw.startsWith('+++ ')) {
-      file = raw.replace(/\t$/, ''); kind = { ts: TS_FILE.test(file), js: JS_FILE.test(file), go: /\.go$/.test(file), py: /\.py$/.test(file) };
-      read = blocks(file); last = ':'; doc = null;
-      continue;
-    }
-    if (raw.startsWith('@@')) { hunk = true; continue; }
-    if (!hunk || !/^[+ ]/.test(raw)) continue;
-    const added = raw[0] === '+';
-    const text = raw.slice(1).trim();
-    const l = (kind.py ? pastDocstring(text) : text).replace(/\s(\/\/|#).*$/, '').trim();
-    if (!l || /^(\/\/|\/\*|\*|#)/.test(l)) continue;
-    last = l;
+  for (const row of rows) {
+    if (!whole && !row.added) { flush(); scan = scanner(file); stack = blocks(file); def = null; last = ''; continue; }
+    const { text, code, within, doc } = scan.line(row.text, whole && !open && last === ':');
+    if (doc) last = '';
+    if (!text || (!kind.py && text[0] === '#') || (!whole && /^\*/.test(text))) continue;
     // Lines that were there are joined apart from the added ones, so that neither carries the other.
-    if (open && open.added !== added) flush();
-    // No stub line is this long (a minified file, a line of data, joined lines of it): code, and no pattern runs on it, since several are
-    // quadratic on a line they do not match (0.9 MB with an unclosed quote took the string pattern below 5 minutes).
-    if (l.length > LONG) { flush(); open = { l, added }; flush(); continue; }
-    open = open ? { ...open, l: `${open.l} ${l}`, n: open.n + 1 } : { l, ...kind, added, n: 1, indent: raw.slice(1).search(/\S/) };
-    depth = Math.max(0, depth + parens(l));
+    if (open && open.added !== row.added) flush();
+    open = open ? { ...open, l: `${open.l} ${text}`, code: `${open.code} ${code}`, n: open.n + 1 } : { ...kind, l: text, code, within, added: row.added, n: 1, indent: within ? Infinity : row.text.search(/\S/) };
+    for (const c of code) depth += c === '(' ? 1 : c === ')' ? -1 : 0;
+    depth = Math.max(0, depth);
     // A line that opens a block ends the join, so a callback's body is read line by line, as before #606. A join opens
     // only on a line that ends inside its parentheses: a whole statement with a ( in a string stands alone, so a signal
-    // on it does not cover the lines after it.
-    if (!depth || /\{$/.test(l) || open.n >= 8 || (open.n === 1 && (!/[(,]$/.test(l) || (kind.go && GO_BLOCK.test(l))))) flush();
+    // on it does not cover the lines after it. No join grows past LONG.
+    if (!depth || /\{$/.test(code) || open.n >= 8 || open.l.length > LONG || (open.n === 1 && (!/[(,]$/.test(code) || (kind.go && GO_BLOCK.test(code))))) flush();
   }
   flush();
+  if (def && whole) added.push({ ...def, silent: true });
+  return { added, sound: scan.ended() && stack.even() };
+}
+// git show gives each file whole, or its hunks alone when that is more than 64 MB.
+function notStub(repo, hash, prodFiles) {
+  const show = (context) => spawnSync('git', [...PLAIN_PATHS, 'show', '--format=', context, hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  let r = show('-U100000000'); const whole = r.status === 0;
+  if (!whole) r = show('-U0');
+  if (r.status !== 0) return 'nothing git show could read';
+  const files = []; let hunk = false;
+  for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
+    if (raw.startsWith('diff --git ')) hunk = false;
+    // git ends a path that has a space with a tab.
+    else if (!hunk && raw.startsWith('+++ ')) files.push({ file: raw.slice(4).replace(/\t$/, ''), rows: [] });
+    else if (raw.startsWith('@@')) { hunk = true; files.at(-1).rows.push({ text: '', added: false }); }
+    else if (hunk && /^[+ ]/.test(raw)) files.at(-1).rows.push({ text: raw.slice(1), added: raw[0] === '+' });
+  }
+  const lines = files.flatMap(({ file, rows }) => {
+    const read = whole ? statements(file, rows, true) : null;
+    return (read?.sound ? read : statements(file, rows, false)).added;
+  });
   const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
   const structure = ({ l, go }) => /\{$/.test(l) || (go && GO_BLOCK.test(l)) || /^[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('='));
   const declaration = ({ l, ts: t, js: j, body }) => body?.member?.test(l) || (t && !body?.value && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
-  const bad = lines.find((x) => x.long || !(signal(x) || structure(x) || declaration(x)));
+  // No stub line is this long (a minified file, a line of data, joined lines of it): code, and no pattern runs on it,
+  // since several are quadratic on a line they do not match. A line inside a string is data.
+  const bad = lines.find((x) => x.long || x.silent || x.within || !(signal(x) || structure(x) || declaration(x)));
   if (bad) return `"${bad.l.length > 80 ? `${bad.l.slice(0, 77)}...` : bad.l}"`;
   return lines.some((x) => signal(x) || declaration(x)) ? null : 'no not-implemented signal and no declaration';
 }

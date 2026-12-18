@@ -76,9 +76,12 @@ Words this repository uses in a sense of its own. Where a README section explain
   and, inside the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
   class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608), whether the commit adds the
   type or the type was there (#610). So are an enum member set to a literal, `iota` or `auto()`, or given literal
-  arguments, a line of a Go import block, a Python docstring, and the `...` body of a `Protocol`'s or abstract class's
-  method (#610). Runtime code still counts as production code, and so does a field with a value or an enum member whose
-  value is computed.
+  arguments, a Go constant in a `const` block set to a literal of a type the package names, a line of a Go import block,
+  a Python docstring, and the `...` body of a `Protocol`'s method or one under `@abstractmethod` (#610). Runtime code
+  still counts as production code, and so do a field with a value, an enum member whose value is computed, and a Python
+  function that holds its docstring alone. In a file whose brackets do not add up (a brace in a regular expression) or
+  past 64 MB, the added lines are read alone, and a member added to a type that was there is code; so is one added to a
+  Rust type with a `where` clause.
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's
