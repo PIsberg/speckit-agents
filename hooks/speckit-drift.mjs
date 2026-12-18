@@ -5,7 +5,8 @@
 //
 // A ticked task in specs/<feature>/tasks.md that names a test file and cites requirement IDs (FR-001)
 // drifted when that file is gone, or when none of its test files holds a cited ID any more:
-// test-writer puts each ID in a test's name or a comment. Only a task that says it writes tests, before
+// test-writer puts each ID in a test's name or a comment. Its test files are those it names and those that came with its
+// tick (#606; in a shallow clone, where those cannot be told, the ID is reported as unchecked). Only a task that says it writes tests, before
 // the first file it names, counts; a docs task that names a test file to point at it does not. Success
 // criteria (SC-) are not promised there and are not looked for. In a git repo a path git never tracked is an example input or a path
 // inside a subproject, not a file the task built, and is skipped; in a shallow clone, where that cannot be told, the
@@ -133,13 +134,32 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
       if (!present.length) continue;
       const held = present.map((rel) => readOr(path.join(repo, rel), '')).join('\n');
       const heldLines = held.split(/\r?\n/);
+      // #606: read only for an ID the named files do not hold for this feature, once per task.
+      let tick = null;
+      const tickOf = () => {
+        if (!tick) {
+          const w = tickedWith(repo, file, t.id, isTest);
+          const files = w.files.filter((rel) => !present.includes(rel));
+          tick = { ...w, files, lines: files.map((rel) => readOr(path.join(repo, rel), '')).join('\n').split(/\r?\n/) };
+        }
+        return tick;
+      };
+      const forFeature = (l) => { const named = namedIn(l); return !named.length || named.includes(number(feature)); };
       for (const id of ids) {
         const idRe = new RegExp(`\\b${id}\\b`);
-        const holding = heldLines.filter((l) => idRe.test(l));
-        if (!holding.length) problems.push(`${file} ${t.id}: ${id} is in none of ${present.join(', ')}`);
-        else if (!holding.some((l) => { const named = namedIn(l); return !named.length || named.includes(number(feature)); })) {
-          problems.push(`${file} ${t.id}: ${id} is in none of ${present.join(', ')} for ${feature} (only on lines naming another feature)`);
+        let holding = heldLines.filter((l) => idRe.test(l));
+        if (holding.some(forFeature)) continue;
+        // Another feature's line with the same ID number in a named file does not stand in the way of the tick's files.
+        const more = tickOf();
+        holding = [...holding, ...more.lines.filter((l) => idRe.test(l))];
+        if (holding.some(forFeature)) continue;
+        if (more.shallow) {
+          unchecked.push(`${file} ${t.id}: can't tell which test files came with its tick, so whether one holds ${id}: shallow clone, whose history stops at its boundary; run git fetch --unshallow to check it`);
+          continue;
         }
+        const nor = more.files.length ? `, nor in ${more.files.join(', ')}, ${more.committed ? 'committed with its tick' : 'changed with its uncommitted tick'}` : '';
+        problems.push(holding.length ? `${file} ${t.id}: ${id} is in none of ${present.join(', ')}${nor && `${nor},`} for ${feature} (only on lines naming another feature)`
+          : `${file} ${t.id}: ${id} is in none of ${present.join(', ')}${nor}`);
       }
     }
   }
@@ -162,30 +182,86 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
 // added its spec.md) modify production files, a test-only commit must precede the first non-stub production commit.
 const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|adoc|asciidoc)$|^docs\/.*\.txt$|(?:^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|LICENSE|NOTICE|AUTHORS|CONTRIBUTING|COPYING)\.txt$|^\.(gitattributes|gitignore|pre-commit-config\.yaml|gitlab-ci\.yml)$/i;
 // A stub: commit is no production code when every code line it adds is a not-implemented signal, an opening or closing
-// brace, or, in a TypeScript file, a declaration with no runtime body (#581): a type or interface, a declare line, or a
-// property or method signature. A stub pass that only declares types cannot carry the signal, as feature 013's
-// `stub: T001` (types/index.d.ts only) showed. Runtime code, in any file, still counts.
+// brace, or a declaration with no runtime body. In a TypeScript file that is a type or interface, a declare line, or a
+// property or method signature (#581): a stub pass that only declares types cannot carry the signal, as feature 013's
+// `stub: T001` (types/index.d.ts only) showed. In any file (#606) it is an import, package, using, namespace or mod line,
+// an annotation or attribute, a type's or a function's header, a member that leads with an access modifier and has no
+// value and no body (a field, a header whose brace is on the next line), a val, var or let with a type and no value, a
+// C# auto-property, or, outside JavaScript and TypeScript, where a line of that shape is a call, a signature with no
+// body, as a Java, Kotlin, C#, Python, Go or Rust stub pass writes them. A signature or a signal over several lines is
+// read as one line: a line that ends with ( or , inside its parentheses is joined with the next ones until they close
+// (at most 8 lines, never past a line that opens a block, and a parenthesis in a double-quoted string is not counted).
+// Runtime code, in any file, still counts. Not read as a stub, since only the type around them tells them from code
+// (#608): a field of a Go or Rust struct or of a Python class, an enum's constants on lines of their own, a Go
+// interface's methods.
 const TS_FILE = /\.[cm]?tsx?$/;
+const JS_FILE = /\.[cm]?[jt]sx?$/;
 const DECLARATION = [
   /^(export\s+)?(default\s+)?(declare\s+)?(type|interface)\s+[\w$]/,
   /^(export\s+)?declare\s/,
   /^(readonly\s+)?['"\w$]+\??\s*:\s*[^=()]+[;,]?$/,
   /^['"\w$]+\??\s*\([^)]*\)\s*:\s*[^={}]+;?$/,
 ];
-function stubCommit(repo, hash, prodFiles) {
+// The signal each language's stub pass throws, raises or panics with: "not implemented" (also "not yet implemented",
+// NotImplementedError, NotImplementedException, unimplemented!()), Kotlin's TODO(), Rust's todo!() and Java's
+// UnsupportedOperationException.
+const SIGNAL = [/not[\s_-]*(yet[\s_-]*)?implemented|unimplemented/i, /\bTODO\s*\(|\btodo!\s*\(|\bUnsupportedOperationException\b/];
+const MODIFIERS = '(?:(?:public|private|protected|internal|export|default|abstract|final|sealed|static|open|data|partial|inner|async|override|pub(?:\\([\\w:]+\\))?)\\s+)*';
+const ANY_DECLARATION = [
+  /^(pub(\([\w:]+\))?\s+)?(package|import|using|use|namespace|module|mod)\s+[^=()]*;?$/,
+  // One character class, no nested quantifier: a Go import block, linear on any input (CodeQL js/redos, #606).
+  /^import\s*\([\s\w"./;-]*\)$/,
+  /^from\s+[\w.]+\s+import\s+[^=]*$/,
+  /^(@[\w.]+|\[[\w.]+)(\(.*\))?\]?$/,
+  new RegExp(`^${MODIFIERS}(class|interface|enum|record|struct|trait|object|impl)\\s+[\\w$][^=;]*;?$`),
+  /^(async\s+)?def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:$/,
+  new RegExp(`^${MODIFIERS}(fun|func|fn)\\s+[\\w$<>.]+\\s*\\([^=]*\\)(\\s*(:|->)\\s*[^={]+)?;?$`),
+  // A member that leads with an access modifier: no statement of any language starts that way.
+  /^(?=(?:public|private|protected|internal|static|final|abstract|override|virtual|sealed|readonly)\s)([\w$<>[\]?,.@]+\s+)+[\w$]+(\s*\([^=]*\)(\s*throws\s+[\w.,\s]+)?)?;?$/,
+  new RegExp(`^${MODIFIERS}(lateinit\\s+)?(val|var|let)\\s+[\\w$]+\\s*:\\s*[^=(){}\\s][^=(){}]*;?$`),
+  /^[\w$<>[\]?,.\s]+\{\s*(?:(?:(?:public|private|protected|internal)\s+)?(?:get|set|init);\s*)+\}$/,
+];
+// A signature with no body and no modifier (`int size(List<String> bags);`). In JavaScript and TypeScript, which have
+// none in that form, the same shape is a call (`void launch(1);`, `export default createApp(config);`).
+const SIGNATURE = /^(?!(return|throw|new|await|yield|else|case|do|delete|typeof|goto|puts|print|echo|raise|assert|not)\b)([\w$<>[\]?,.@]+\s+)+[\w$]+\s*\([^=]*\)\s*(throws\s+[\w.,\s]+)?;$/;
+// null when the commit is a stub, or what it adds that is none, worded for the finding: the first added line that is
+// not a stub's, quoted, or that no line of it is.
+function notStub(repo, hash, prodFiles) {
   const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
-  if (r.status !== 0) return false;
-  const lines = []; let ts = false;
+  if (r.status !== 0) return 'nothing git show could read';
+  const lines = []; let ts = false; let js = false; let open = null; let depth = 0;
+  const flush = () => { if (open) lines.push(open); open = null; depth = 0; };
+  const parens = (l) => { const bare = l.replace(/"(?:\\.|[^"\\])*"/g, '""'); return (bare.match(/\(/g) ?? []).length - (bare.match(/\)/g) ?? []).length; };
   for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
-    if (raw.startsWith('+++ ')) { ts = TS_FILE.test(raw); continue; }
+    if (raw.startsWith('+++ ')) { flush(); ts = TS_FILE.test(raw); js = JS_FILE.test(raw); continue; }
+    if (raw.startsWith('@@')) { flush(); continue; }
     if (!raw.startsWith('+')) continue;
     const l = raw.slice(1).trim().replace(/\s(\/\/|#).*$/, '').trim();
-    if (l && !/^(\/\/|\/\*|\*|#)/.test(l)) lines.push({ l, ts });
+    if (!l || /^(\/\/|\/\*|\*|#)/.test(l)) continue;
+    // No stub line is this long (a minified file, a line of data): code, and no pattern runs on it, since several are
+    // quadratic on a line they do not match (0.9 MB with an unclosed quote took the string pattern below 5 minutes).
+    if (l.length > 2000) { flush(); lines.push({ l, long: true }); continue; }
+    open = open ? { l: `${open.l} ${l}`, ts, js, n: open.n + 1 } : { l, ts, js, n: 1 };
+    depth = Math.max(0, depth + parens(l));
+    // A line that opens a block ends the join, so a callback's body is read line by line, as before #606. A join opens
+    // only on a line that ends inside its parentheses: a whole statement with a ( in a string stands alone, so a signal
+    // on it does not cover the lines after it.
+    if (!depth || /\{$/.test(l) || open.n >= 8 || (open.n === 1 && !/[(,]$/.test(l))) flush();
   }
-  const signal = ({ l }) => /not implemented/i.test(l);
-  const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l);
-  const declaration = ({ l, ts: t }) => t && DECLARATION.some((re) => re.test(l));
-  return lines.some((x) => signal(x) || declaration(x)) && lines.every((x) => signal(x) || structure(x) || declaration(x));
+  flush();
+  const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
+  const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('='));
+  const declaration = ({ l, ts: t, js: j }) => (t && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
+  const bad = lines.find((x) => x.long || !(signal(x) || structure(x) || declaration(x)));
+  if (bad) return `"${bad.l.length > 80 ? `${bad.l.slice(0, 77)}...` : bad.l}"`;
+  return lines.some((x) => signal(x) || declaration(x)) ? null : 'no not-implemented signal and no declaration';
+}
+// The commits at a shallow clone's boundary, none in a whole clone; null outside a git repo.
+function boundaryOf(repo) {
+  const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository', '--git-path', 'shallow'], { cwd: repo, encoding: 'utf8' });
+  if (rp.status !== 0) return null;
+  const [, isShallow, shallowFile] = (rp.stdout ?? '').split(/\r?\n/).map((l) => l.trim());
+  return new Set(isShallow === 'true' ? readOr(path.resolve(repo, shallowFile ?? ''), '').split(/\s+/).filter(Boolean) : []);
 }
 // { problems }, or { unchecked } when the history it reads reaches a shallow clone's boundary (#578), where the answer
 // would follow the depth (a false finding at depth 2, nothing read at 1), or when no commit adds the feature's spec.md
@@ -193,10 +269,8 @@ function stubCommit(repo, hash, prodFiles) {
 // checked. Only commits descending from the spec's commit are read: a branch merged in that does not hold it is not the
 // feature's (#582).
 function commitOrder(repo, label, isTest) {
-  const rp = spawnSync('git', ['rev-parse', '--git-dir', '--is-shallow-repository', '--git-path', 'shallow'], { cwd: repo, encoding: 'utf8' });
-  if (rp.status !== 0) return { problems: [] };
-  const [, isShallow, shallowFile] = (rp.stdout ?? '').split(/\r?\n/).map((l) => l.trim());
-  const boundary = new Set(isShallow === 'true' ? readOr(path.resolve(repo, shallowFile ?? ''), '').split(/\s+/).filter(Boolean) : []);
+  const boundary = boundaryOf(repo);
+  if (!boundary) return { problems: [] };
   const atBoundary = { unchecked: `${label}: Test-first check: can't tell: the history it reads stops at a shallow clone's boundary; run git fetch --unshallow to check it` };
   // #580: the feature's own commits, from the one that added its spec.md (the oldest such, should it have been deleted
   // and added again; --follow finds it through a renamed feature folder), not the whole history: code committed before
@@ -225,14 +299,41 @@ function commitOrder(repo, label, isTest) {
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
   const commits = (r.stdout ?? '').split('@@').filter(Boolean).map((c) => {
     const [hash, subject, ...files] = c.split(/\r?\n/).filter(Boolean);
-    const stub = /^stub:/i.test(subject ?? '') && files.some(isProd) && stubCommit(repo, hash, files.filter(isProd));
-    return stub ? files.filter((f) => !isProd(f)) : files;
+    const why = /^stub:/i.test(subject ?? '') && files.some(isProd) ? notStub(repo, hash, files.filter(isProd)) : undefined;
+    return { hash, subject: subject ?? '', why, files: why === null ? files.filter((f) => !isProd(f)) : files };
   });
-  const prod = commits.findIndex((fs_) => fs_.some(isProd));
+  const prod = commits.findIndex((c) => c.files.some(isProd));
   if (prod < 0) return { problems: [] };
-  const test = commits.findIndex((fs_) => fs_.some(isTest) && !fs_.some(isProd));
+  const test = commits.findIndex((c) => c.files.some(isTest) && !c.files.some(isProd));
   if (test >= 0 && test < prod) return { problems: [] };
-  return { problems: [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code)`] };
+  // #606: which commit, and for a stub: one, the line that made it code, so the finding says what to look at.
+  const c = commits[prod];
+  const code = c.files.filter(isProd);
+  const at = `${c.hash.slice(0, 7)} "${c.subject}" (${code.slice(0, 3).join(', ')}${code.length > 3 ? ` and ${code.length - 3} more` : ''})`;
+  const stubWhy = typeof c.why === 'string' ? `; its stub: subject was not read as a stub: it adds ${c.why}, and a stub: commit holds only signatures, imports and bodies that signal not implemented` : '';
+  return { problems: [`${label}: Test-first check: ${test < 0 ? 'production code was committed without a test commit apart from it' : 'production code was committed before the first test commit'} (constitution I: commit failing tests before production code): ${at}${stubWhy}`] };
+}
+
+// #606: the test files that came with a task's tick, which may hold its IDs in a file the task does not name (test-writer's
+// new test class): { files, committed } with those of the oldest commit that adds the ticked line, or, while no commit
+// has, the test files changed or added in the working tree; no files outside git. The line is matched as TASK reads it:
+// any space after the box, and the ID whole (T100 is not T1000). --relative keeps names relative to repo when it is a
+// subdirectory, as in trackedOf. { shallow } when that commit is a shallow clone's boundary: git shows it adding every
+// file of the tree, so every test file would count. Three git calls at most, made only for an ID the named files lack.
+function tickedWith(repo, tasksFile, id, isTest) {
+  const opts = { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
+  const log = spawnSync('git', ['log', '--reverse', '--full-diff', '--pickaxe-all', '--relative', '--name-only', '--format=@@%H', '-G', `\\[[xX]\\][[:space:]]+${id}([^0-9A-Za-z_]|$)`, '--', tasksFile], opts);
+  if (log.status !== 0) return { files: [], committed: false };
+  const [hash, ...inCommit] = (log.stdout ?? '').split('@@').filter(Boolean)[0]?.split(/\r?\n/).filter(Boolean) ?? [];
+  let files = inCommit;
+  if (hash) {
+    if (boundaryOf(repo)?.has(hash)) return { files: [], shallow: true };
+  } else {
+    const changed = spawnSync('git', ['diff', '--relative', '--name-only', 'HEAD'], opts);
+    const added = spawnSync('git', ['ls-files', '--others', '--exclude-standard'], opts);
+    files = [changed, added].flatMap((r) => (r.status === 0 ? (r.stdout ?? '').split(/\r?\n/).filter(Boolean) : []));
+  }
+  return { files: [...new Set(files)].filter((rel) => isTest(rel) && fs.existsSync(path.join(repo, rel))).sort(), committed: Boolean(hash) };
 }
 
 // #465: the requirements a feature's spec.md defines that no test task of its tasks.md cites (a task that writes tests and

@@ -1601,7 +1601,8 @@ test("009 T017 T026 FR-008 US3-5 plan D10 research R1: the auditor role's VERDIC
   const r2 = await session(s2, { [MAIN]: [roleSkill('spec-auditor'), say('No findings.\n\nVERDICT: PASS')] }, { prompt: SA_PROMPT });
   assert.equal(verdict(s2), 'PASS', story(r2));
   // #261: a PASS is no Stop of /speckit-team, so that Stop is sent back once and the session goes on.
-  assert.match(shown(r2.requests[MAIN][2]), /the spec-auditor role's report ends VERDICT: PASS, where \/speckit-team has no Stop\. Go on with the next step in this turn\./, story(r2));
+  // #606: and says first that it is no error, since Claude Code labels it a Stop hook blocking error.
+  assert.match(shown(r2.requests[MAIN][2]), /speckit-team: not an error, the hand-on: the spec-auditor role's report ends VERDICT: PASS, where \/speckit-team has no Stop\. Go on with the next step in this turn\./, story(r2));
 });
 
 // #510: in a hybrid request the gate's launch prompt starts with the writer role's word, which the hook reads and

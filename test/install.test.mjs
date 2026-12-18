@@ -2279,7 +2279,7 @@ test('#428: argument-hint and ## Team name --team hybrid; ## Hybrid makes the wr
   const sec = flat(skillSection(skill, '## Hybrid'));
   assert.match(sec, /product-owner, architect, test-writer and implementer run as `## Skill agents` says/);
   assert.match(sec, /one Skill call to `speckit-role-<role>`, one role per response, and you count its RED/);
-  assert.match(sec, /Never launch one of them as an agent: that ends the mode\./);
+  assert.match(sec, /Never launch one of them as an agent: the hook denies it\./);
   assert.match(sec, /spec-auditor, spec-gatekeeper, security-reviewer \(with `--security`\) and load-tester \(with `--load-test`\) are Agent launches in the foreground/);
   assert.match(sec, /with no `Team:` line/);
   assert.match(sec, /`--side-by-side` does not apply/);
@@ -3044,4 +3044,24 @@ test('#464: ## Team defines --team build and --team lite, and /speckit-triage su
   assert.match(team, /2\. Build and verify: test-writer, implementer, spec-gatekeeper\./);
   const tri = fs.readFileSync(path.join(path.dirname(INSTALL), 'skills', 'speckit-triage', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(flat(tri), /suggest `\/speckit-team --team build` for a change that needs no spec questions or plan \(a bug fix or a small addition over the fast track's budget\), `\/speckit-team --team lite` when it needs a spec but one slice/);
+});
+
+// #606: the skill and agent text the six findings of a skill-agents run on a Gradle project changed, each pinned so a
+// later edit that drops it fails here.
+test('#606: skill-agents never launches a role as an agent, a test-first reason goes to the user, a hand-on is no error, and compiled tests stub new files', () => {
+  const skill = teamSkill();
+  assert.match(flat(skillSection(skill, '## Handoffs')), /With `--team skill-agents` or `--team hybrid`, a role that runs as a skill is a Skill call, never an agent: see those sections\./);
+  const sa = flat(skillSection(skill, '## Skill agents'));
+  assert.match(sa, /one Skill call to `speckit-role-<role>`, with `args` the role's Inputs from `## Handoffs`; never an agent, which the hook denies\./);
+  assert.match(sa, /A Stop the hook sends back with `not an error, the hand-on` is the run going on: take the next step, and tell the user nothing failed\./);
+  assert.match(flat(skillSection(skill, '## 6. Verify: spec-gatekeeper')), /A test-first reason \(code committed before its tests\) is history no role can change: hand it to the user\./);
+  const rounds = flat(skillSection(skill, '## 4-5. Red and green, one round at a time'));
+  assert.match(rounds, /or code the tests must compile against, a new file too where the tests compile as one unit: Java, Kotlin, C#, Go, Rust\)/);
+  assert.match(rounds, /round creates being missing \(where the tests compile as one unit, that file is a stub instead\)/);
+  const agent = (n) => flat(fs.readFileSync(path.join(path.dirname(INSTALL), 'agents', `${n}.md`), 'utf8'));
+  const arch = agent('architect');
+  assert.match(arch, /except where the tests compile as one unit \(Java, Kotlin, C#, Go, Rust\): there one missing type stops every test from compiling, so a new file the tests name is a stub too/);
+  assert.match(arch, /A task that states a fact about a file that exists \(a fixture stays byte-identical, a file holds only X\) is checked against that file before it is written: grep it\./);
+  assert.match(arch, /a test failing on its absence being red, except where the tests compile as one unit\)/);
+  assert.match(agent('test-writer'), /Where the tests compile as one unit \(Java, Kotlin, C#, Go, Rust: one missing type fails the whole test build\) it is a missing stub instead; with no stub pass to follow, run your other tests with the test that needs it held aside, then put it back and list it as red\./);
 });
