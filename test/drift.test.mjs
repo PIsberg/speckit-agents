@@ -850,6 +850,24 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   none({}, { 'src/main/kotlin/Bags.kt': '/* outer /* inner */ still a comment */\nfun size(): Int = TODO()\n', 'src/bags.rs': '/* outer\n/* inner */\nlaunch(); */\npub fn size() -> u32 {\n    todo!()\n}\n' }, 'Kotlin and Rust: a comment in a comment');
   const HELP = 'def helper(origin):\n    """Helps."""\n';
   for (const after of ['', '\n\nclass Bag:\n    width: int\n']) none({ 'app/help.py': HELP + after }, { 'app/help.py': HELP.replace('(origin)', '(origin, limit)') + after }, 'Python: a parameter added to a function that did nothing before');
+  // #611: an object literal passed to a call, or in an array, holds values, but for a decorator's; a signal in the call
+  // covers what is passed with it, as a stub that throws an HTTP error writes it.
+  const APP = 'export function start() {\n  createApp({\n    width: 55,\n  });\n}\n';
+  growBad('src/app.ts', APP, '    width: 55,\n', '    height: 40,\n', 'TypeScript: a value added to an object a call is given');
+  adds({ 'src/app.ts': 'export function start() {\n  createApp(root, {\n    width: 55,\n  });\n  throw new Error("not implemented");\n}\n' }, 'width: 55,', 'TypeScript: a later argument; a signal after the call covers nothing in it');
+  adds({ 'src/app.ts': 'createApp(\n  {\n    width: 55,\n  },\n);\n' }, 'width: 55,', 'TypeScript: an argument on a line of its own');
+  growBad('src/sizes.ts', 'register([\n  {\n    nested: {\n      width: 55,\n    },\n  },\n]);\n', '      width: 55,\n', '      height: 40,\n', 'TypeScript: an object in an array');
+  swap('src/sizes.ts', 'export const sizes = [\n  {\n    name,\n  },\n  {\n    width: 55,\n  },\n];\n', '    width: 55,\n', '    width: 40,\n', 'TypeScript: a later object of an array');
+  adds({ 'src/bag.ts': 'export class Bag {\n  @Input() size = {\n    width: 55,\n  };\n}\n' }, 'width: 55,', 'TypeScript: a decorated property with a value');
+  none({}, { 'src/http.ts': 'export function size(opts: {\n  width: number;\n}, more: Record<string, {\n  height: number;\n}>): number {\n  throw new HttpException({\n    status: 501,\n    message: "not implemented",\n  });\n}\n\nexport function weigh(res: Response): void {\n  res.status(501).json({\n    code: 501,\n    error: { message: "not implemented" },\n  });\n}\n\nexport function fit(): void {\n  throw new Error("not implemented", {\n    cause: undefined,\n  });\n}\n' }, 'TypeScript: what a stub passes with its signal, and inline types');
+  none({}, { 'src/bag.component.ts': "@Component({\n  selector: 'app-bag',\n  providers: [\n    {\n      provide: SIZER,\n      useClass: Sizer,\n    },\n  ],\n})\nexport class BagComponent {}\n" }, "TypeScript: a decorator's object");
+  // #612: a Rust header goes on through its where clause, whose bounds hold no code.
+  const WHERE = 'pub struct Bag<T>\nwhere\n    T: Copy,\n    for<\'a> &\'a T: Into<u32>,\n{\n    width: T,\n}\n';
+  grow('src/bag.rs', WHERE, '    width: T,\n', '    height: T,\n', 'Rust: a field added to a struct with a where clause');
+  none({}, { 'src/bag.rs': WHERE + '\npub enum Size<T>\nwhere\n    T: Copy,\n{\n    Small,\n    Custom(T),\n}\n\npub struct Pair<T>(T)\nwhere\n    T: Copy;\n\npub fn size<T>(bag: T) -> u32\nwhere\n    T: Copy,\n{\n    todo!()\n}\n' }, 'Rust: a struct, an enum, a tuple struct and a function with a where clause');
+  adds({ 'src/bag.rs': 'pub fn make<T>(w: T) -> Bag<T>\nwhere\n    T: Copy,\n{\n    width: w,\n}\n' }, 'width: w,', 'Rust: a function with a where clause opens no type');
+  adds({ 'src/bag.rs': 'pub struct Pair<T>(T)\nwhere\n    T: Copy;\n\nfn run() {\n    launch(1);\n}\n' }, 'launch(1);', 'Rust: code after a where clause that ends in a semicolon');
+  adds({ 'src/bag.rs': 'pub struct Pair<T>(T)\nwhere\n    T: Copy;\n\nstatic SIZE: u32 = compute();\n' }, 'static SIZE: u32 = compute();', 'Rust: a computed static after one');
   // A brace in a regular expression is none. Where the brackets do not add up, the added lines are read alone, as before #610.
   grow('src/sizer.ts', 'export const patterns = {\n  open: /\\{/,\n};\n\nexport interface Sizer {\n  size(origin: string): number;\n}\n', '  size(origin: string): number;\n', '  weigh(origin: string): number;\n', 'TypeScript: an interface after a brace in a regular expression');
   growBad('bags/bags.go', 'package bags\n\n#if A {\n}\n}\n\ntype Bag struct {\n\tWidth int\n}\n', '\tWidth int\n', '\tHeight int\n', 'a type in a file whose brackets do not add up is not known');

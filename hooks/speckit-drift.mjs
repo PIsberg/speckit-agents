@@ -238,8 +238,13 @@ const SIGNATURE = /^(?!(return|throw|new|await|yield|else|case|do|delete|typeof|
 const RUST_PUB = '(?:pub(?:\\([\\w:]+\\))?\\s+)?';
 const RUST_FIELDS = { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}(struct|union)\\s[^;]*$`), member: new RegExp(`^${RUST_PUB}(r#)?\\w+\\s*:.+$`) };
 // A literal assigned, returned or exported in TypeScript: its `width: 55,` has the shape of a type's property (#581).
-const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|=>\s*\(|\breturn|\bdefault)$/, value: true };
+// ARGUMENT: one passed to a call or in an array (#611), where each call has a record of whether it holds a signal, which
+// covers what is passed with it. DECORATOR: what a decorator is given, which describes the class under it.
+const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|\breturn|\bdefault)$/, value: true };
 TS_VALUE.nested = TS_VALUE;
+const ARGUMENT = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*([([]|\([^()<]*,)$/, value: true, argument: true };
+ARGUMENT.nested = ARGUMENT;
+const DECORATOR = { file: TS_FILE, opens: /^@[\w.]+\((\[|[^()<]*,)?$/, all: true };
 // No parenthesis: `enum status next(enum status s)` is a C function. Kotlin's enum, which may have a constructor, is KT_ENUM.
 const ENUM = new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;()]*$`);
 const KT_ENUM = new RegExp(`^${MODIFIERS}enum\\s+class\\s+\\w[^=;]*$`);
@@ -271,7 +276,9 @@ const BODIES = [
   { file: /\.py$/, opens: /^class\s.*[(,]\s*([\w.]+\.)?(Enum|IntEnum|StrEnum|Flag|IntFlag)\s*[,)]/, member: new RegExp(`^(?:${PY_MEMBER}|\\w+\\s*=\\s*(?:${LITERAL}|(?:enum\\.)?auto\\(\\)))$`) },
   PROTOCOL,
   { file: /\.py$/, opens: /^class\s/, member: new RegExp(`^(?:${PY_MEMBER})$`) },
+  DECORATOR,
   TS_VALUE,
+  ARGUMENT,
   // Constants with arguments need a constructor that stores them, or the enum does not load: its header has no return
   // type, and its lines store a parameter under its own name.
   { file: /\.java$/, opens: ENUM, member: new RegExp(`^(?:${withArgs(LITERAL)}|[\\w$<>[\\]?,.\\s]+\\s[\\w$]+;)$`),
@@ -388,12 +395,20 @@ function scanner(file) {
 // them, but for the lines of Go's import and const blocks. even() is false when a bracket closed what it did not open, or none.
 const CLOSES = { '}': '{', ')': '(', ']': '[' };
 const CONTINUES = /^(implements|extends|permits|where)\s/;
+const BOUNDS = { member: /./ };
 function blocks(file) {
-  const py = /\.py$/.test(file); const go = /\.go$/.test(file);
-  const stack = []; let header = null; let abstract = false; let even = true;
+  const py = /\.py$/.test(file); const go = /\.go$/.test(file); const rs = /\.rs$/.test(file);
+  const stack = []; let header = null; let abstract = false; let even = true; let bounds = false;
   const bodyOf = (l) => BODIES.find((b) => b.file.test(file) && b.opens.test(l)) ?? null;
   const nestedIn = (body, l) => (body?.nested && (body.nested.header?.test(l) ?? true) ? body.nested : null);
-  const read = (l, indent) => {
+  // What a line opens: all it holds in a decorator is the decorator's, and the literals of one call share its record.
+  const openedBy = (before, inside, signals) => {
+    if (inside?.all) return inside;
+    const body = bodyOf(before) ?? nestedIn(inside, before);
+    const own = inside?.value && !body?.value ? inside : body;
+    return own?.argument ? { ...own, call: inside?.call ?? { signals } } : own;
+  };
+  const read = (l, indent, signals = false) => {
     if (py) while (stack.length && stack.at(-1).indent >= indent) stack.pop();
     const inside = stack.at(-1)?.body ?? null;
     if (py) {
@@ -402,10 +417,14 @@ function blocks(file) {
       if (/[:{[(]$/.test(l)) stack.push({ indent, body: l.endsWith(':') ? (none ? ABSTRACT_BODY : bodyOf(l)) : null });
       return none ? ABSTRACT_DEF : inside;
     }
+    if (signals && inside?.call) inside.call.signals = true;
     const opens = l.endsWith('{');
     const before = opens ? l.slice(0, -1).trimEnd() : l;
     // A brace on a line of its own, or after the rest of a header, opens what the line before it named (C#, Java).
-    const opened = before && !CONTINUES.test(before) ? (before.length > LONG ? null : bodyOf(before) ?? nestedIn(inside, before)) : header;
+    // A Rust header goes on through its where clause, up to the brace or the semicolon after the bounds (#612).
+    const bound = bounds || (rs && /^where\b/.test(before));
+    bounds = bound && !/[{;]$/.test(l);
+    const opened = before && !bound && !CONTINUES.test(before) ? (before.length > LONG ? null : openedBy(before, inside, signals)) : header;
     const block = go && GO_BLOCK.test(l);
     for (let i = 0; i < l.length; i++) {
       const c = l[i];
@@ -413,7 +432,7 @@ function blocks(file) {
       else if (CLOSES[c] && stack.pop()?.c !== CLOSES[c]) even = false;
     }
     header = opens ? null : opened;
-    return inside;
+    return bound ? BOUNDS : inside;
   };
   return { read, even: () => even && (py || !stack.length) };
 }
@@ -433,13 +452,14 @@ function statements(file, rows, whole) {
   const flush = () => {
     if (!open) return;
     const { l, code, indent } = open; const long = l.length > LONG;
-    const body = stack.read(code, indent);
+    const body = stack.read(code, indent, !long && SIGNAL.some((re) => re.test(l)));
     // A def given a docstring and nothing else returns None: it signals nothing.
     if (def?.hollow && indent <= def.indent) added.push({ ...def, silent: true });
     def = kind.py && open.added && body !== ABSTRACT_DEF && /^(async\s+)?def\s.*:$/.test(code) ? { ...open } : null;
-    // A line that goes on the statement before it is no member, but for a Go constraint's (`~int |`).
+    // A line that goes on the statement before it is no member, but for a Go constraint's (`~int |`) and the bounds of a
+    // Rust header, which may end in a >.
     const goesOn = !kind.py && /[=+*/&|<>?:%^!~.-]$/.test(last) && !(kind.go && last === '|');
-    if (open.added) added.push({ ...open, long, body: long || goesOn ? null : body });
+    if (open.added) added.push({ ...open, long, body: long || (goesOn && body !== BOUNDS) ? null : body });
     last = code.slice(-1);
     open = null; depth = 0;
   };
@@ -482,7 +502,7 @@ function notStub(repo, hash, prodFiles) {
   });
   const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
   const structure = ({ l, go }) => /\{$/.test(l) || (go && GO_BLOCK.test(l)) || /^[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('='));
-  const declaration = ({ l, ts: t, js: j, body }) => body?.member?.test(l) || (t && !body?.value && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
+  const declaration = ({ l, ts: t, js: j, body }) => body?.member?.test(l) || (t && (!body?.value || body.call?.signals) && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
   // No stub line is this long (a minified file, a line of data, joined lines of it): code, and no pattern runs on it,
   // since several are quadratic on a line they do not match. A line inside a string is data.
   const bad = lines.find((x) => x.long || x.silent || x.within || !(signal(x) || structure(x) || declaration(x)));
