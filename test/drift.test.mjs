@@ -726,6 +726,12 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   none({}, { 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL,\n    MEDIUM, LARGE;\n\n    int width() {\n        throw new UnsupportedOperationException();\n    }\n}\n', 'src/main/java/com/example/Bag.java': 'package com.example;\n\nclass Bag {\n    int width;\n    List<String> tags;\n}\n' }, 'Java: enum constants on their own lines, package-private fields');
   none({}, { 'src/main/kotlin/Size.kt': 'enum class Size {\n    SMALL,\n    LARGE\n}\n', 'src/Size.cs': 'public enum Size\n{\n    Small,\n    Large\n}\n', 'src/size.ts': 'export const enum Size {\n  Small,\n  Large,\n}\n' }, 'Kotlin, C# with its brace on the next line and TypeScript: enum constants');
   none({}, { 'my bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n}\n' }, 'a path with a space, which git ends with a tab');
+  // Review of #608: what else a type's body holds, and what closes a block.
+  none({}, { 'src/main/java/com/example/Bag.java': 'package com.example;\n\nclass Bag {\n    enum Size {\n        SMALL,\n        LARGE;\n\n        int rank;\n    }\n\n    int size() {\n        throw new UnsupportedOperationException("not implemented }");\n    }\n\n    int width;\n}\n', 'src/Point.cs': 'public struct Point\n{\n    int x;\n}\n' }, 'Java and C#: a field after a nested enum, after its constants and after a brace in a string');
+  none({}, { 'src/job.rs': 'pub struct Job {\n    fut: Pin<Box<dyn Future<Output = ()> + Send>>,\n}\n\npub union Raw {\n    word: u32,\n}\n\npub enum Shape {\n    Point { x: u32, y: u32 },\n}\n' }, 'Rust: a type that binds an associated type, a union, a variant on one line');
+  none({}, { 'src/b\u{e4}gs/bags.go': 'package bags\n\ntype Size int\n\ntype Option func(*Bag) error\n\ntype Bag struct {\n\tWidth int `json:"}"`\n\tHeight int\n}\n' }, 'Go: a path git would quote, named types, a brace in a tag');
+  none({}, { 'app/sizer.py': 'class Sizer:\n    ...\n' }, 'Python: a class with an empty body');
+  none({}, { 'src/make.ts': 'export const make = (opts: {\n  width: number;\n}) => {\n  throw new Error("not implemented");\n};\n' }, 'TypeScript: an inline type of a parameter');
   const adds = (files, line, why) => { const p = one({}, files, why); assert.ok(p.includes(`it adds "${line}"`), `${why}: ${p}`); };
   adds({ 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n}\n\nfunc Size(b Bag) {\n\tlaunch(b)\n}\n' }, 'launch(b)', 'Go: a call in a function after a struct');
   adds({ 'bags/bags.go': 'package bags\n\ntype Sizer interface {\n\tSize() int\n}\n\nfunc Run() {\n\tlaunch()\n}\n' }, 'launch()', 'Go: a call after an interface');
@@ -736,6 +742,12 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'app/bags.py': 'def size(origin):\n    pass\n' }, 'pass', 'Python: a function that silently does nothing signals nothing');
   adds({ 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(compute()),\n}\n' }, 'SMALL(compute()),', 'Java: an enum constant that runs code');
   adds({ 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL;\n\n    static String label(char c) {\n        if (c == \'}\') {\n        }\n        counter;\n    }\n}\n' }, 'counter;', 'Java: a brace in a character closes no block');
+  // Review of #608: the values of a literal in a type's body, or assigned in TypeScript, are no members.
+  adds({ 'app/bags.py': 'class Bag:\n    LIMITS = {\n        1: 55,\n        2: 40,\n    }\n' }, '1: 55,', 'Python: a dict in a class body');
+  adds({ 'app/bags.py': 'class Bag:\n    LIMITS: dict[str, int] = {\n        "cabin": {\n            small: launch,\n        },\n    }\n' }, 'small: launch,', 'Python: a nested dict in a class body');
+  adds({ 'src/config.ts': 'export const config = {\n  inner: {\n    width: 55,\n  },\n};\n' }, 'width: 55,', 'TypeScript: an object literal');
+  const hunks = { 'bags/bags.go': 'package bags\n\ntype Old struct {\n\tWidth int\n}\n\nfunc Run() int {\n\tprepare()\n\treturn 1\n}\n' };
+  assert.match(one(hunks, { 'bags/bags.go': hunks['bags/bags.go'].replace('type Old', 'type Bag').replace('return 1', 'return total') }, 'Go: a later hunk of the file'), /it adds "return total"/, 'a hunk starts outside every block');
   // A member added to a type that exists comes in a hunk with nothing around it, and stays code.
   one({ 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n}\n' }, { 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n\tHeight int\n}\n' }, 'Go: a field added to a struct that exists');
   // Runtime code in a stub: commit is still code, and the finding names the commit and the line that made it so.
@@ -764,6 +776,9 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   // output past 1 MB is not read at all, and the commit is then code).
   const began = Date.now();
   one({}, { 'src/min.js': `"${'\\"'.repeat(450000)}\n` }, 'a 0.9 MB line is code');
+  // Review of #608: so is a statement whose joined lines pass that length, though none of them does alone.
+  const quotes = '\\"'.repeat(600);
+  one({}, { 'bags/data.go': `f("${quotes}(\n${`${quotes},\n`.repeat(7)}`.repeat(60) }, 'joined lines past the length are code');
   assert.ok(Date.now() - began < 60000, `read at once, not in ${Math.round((Date.now() - began) / 1000)} s`);
   // A stub: commit that adds no line the check reads says so, not that it adds one.
   const bare = one({ 'src/a.js': 'a();\nb();\n' }, { 'src/a.js': 'a();\n' }, 'a stub: commit that only removes lines');

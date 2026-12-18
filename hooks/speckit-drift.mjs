@@ -194,6 +194,8 @@ const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|
 // Runtime code, in any file, still counts. A member that only the type around it tells from code is read by that type's
 // body (#608, BODIES below). Not read as a stub: such a member added to a type that exists, since its hunk shows no line
 // around it, and a field or an enum constant with a value or an argument.
+// Paths as they are, where git would quote one that is not ASCII ("src/b\303\244gs.go"), which names no file.
+const PLAIN_PATHS = ['-c', 'core.quotePath=false'];
 const TS_FILE = /\.[cm]?tsx?$/;
 const JS_FILE = /\.[cm]?[jt]sx?$/;
 const DECLARATION = [
@@ -212,6 +214,8 @@ const ANY_DECLARATION = [
   // One character class, no nested quantifier: a Go import block, linear on any input (CodeQL js/redos, #606).
   /^import\s*\([\s\w"./;-]*\)$/,
   /^from\s+[\w.]+\s+import\s+[^=]*$/,
+  // Go: `type Size int`, `type Option func(*Bag) error`.
+  /^type\s+\w+(\[[^=]*\])?\s+[^={]+$/,
   /^(@[\w.]+|\[[\w.]+)(\(.*\))?\]?$/,
   new RegExp(`^${MODIFIERS}(class|interface|enum|record|struct|trait|object|impl)\\s+[\\w$][^=;]*;?$`),
   /^(async\s+)?def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:$/,
@@ -227,21 +231,27 @@ const SIGNATURE = /^(?!(return|throw|new|await|yield|else|case|do|delete|typeof|
 // #608: the type bodies whose members look like code outside them (`width: w,` is a line of a Rust struct literal,
 // `launch(x)` a call in Go, `SMALL,` an array element): the files, the line that opens the body, without its brace, and
 // the members. nested is the body an opening line inside this one starts when it opens no type of its own (the fields of
-// a Rust enum's variant). The first entry that fits is taken.
+// a Rust enum's variant). value: no type but a literal, whose lines are no members. The first entry that fits is taken.
 const RUST_PUB = '(?:pub(?:\\([\\w:]+\\))?\\s+)?';
-const RUST_FIELDS = { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}(struct|union)\\s[^;]*$`), member: new RegExp(`^${RUST_PUB}(r#)?\\w+\\s*:\\s*[^=]+$`) };
+const RUST_FIELDS = { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}(struct|union)\\s[^;]*$`), member: new RegExp(`^${RUST_PUB}(r#)?\\w+\\s*:.+$`) };
+// A literal assigned, returned or exported in TypeScript: its `width: 55,` has the shape of a type's property (#581).
+const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|=>\s*\(|\breturn|\bdefault)$/, value: true };
+TS_VALUE.nested = TS_VALUE;
+const ENUM = new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;]*$`);
 const BODIES = [
   { file: /\.go$/, opens: /\bstruct$/, member: /^[\w.*,[\]{}<>\s-]+(\bfunc\s*\([^=]*)?(`[^`]*`|"[^"]*")?$/ },
   { file: /\.go$/, opens: /\binterface$/, member: /^(\w+\s*\([^=]*|[\w.*~|[\],\s]+)$/ },
   RUST_FIELDS,
   { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}enum\\s[^;]*$`), member: /^\w+\s*(\([^=]*\)|\{[^=]*\})?,?$/, nested: RUST_FIELDS },
   { file: /\.py$/, opens: /^class\s/, member: /^(pass|\.\.\.|(?!(else|try|finally)\b)\w+\s*:\s*[^=()]+)$/ },
-  { file: /./, opens: new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;]*$`), member: /^[\w$]+(\s*,\s*[\w$]+)*\s*[,;]?$/ },
+  TS_VALUE,
+  { file: /\.(java|cs)$/, opens: ENUM, member: /^([\w$]+(\s*,\s*[\w$]+)*\s*[,;]?|[\w$<>[\]?,.\s]+\s[\w$]+;)$/ },
+  { file: /./, opens: ENUM, member: /^[\w$]+(\s*,\s*[\w$]+)*\s*[,;]?$/ },
   { file: /\.(java|cs)$/, opens: new RegExp(`^${MODIFIERS}(class|record|struct)\\s+[\\w$][^=;]*$`), member: /^[\w$<>[\]?,.\s]+\s[\w$]+;$/ },
 ];
 // The stack of blocks the lines of one hunk sit in, innermost last: read(line, indent) gives the type body the line is
 // in, or null, then moves the stack past it. A block is open between its braces (none counted in a string or a
-// character), or in Python while the lines are indented deeper than the one that opened it.
+// character), or in Python while the lines are indented deeper than the one that opened it, a literal's bracket included.
 function blocks(file) {
   const py = /\.py$/.test(file);
   const stack = []; let header = null;
@@ -249,14 +259,14 @@ function blocks(file) {
   return (l, indent) => {
     if (py) while (stack.length && stack.at(-1).indent >= indent) stack.pop();
     const inside = stack.at(-1)?.body ?? null;
-    if (py) { if (l.endsWith(':')) stack.push({ indent, body: bodyOf(l) }); return inside; }
+    if (py) { if (/[:{[(]$/.test(l)) stack.push({ indent, body: l.endsWith(':') ? bodyOf(l) : null }); return inside; }
     const bare = l.replace(/"(?:\\.|[^"\\])*"|`[^`]*`|'(?:\\.|[^'\\])'/g, '""');
     const before = bare.replace(/\s*\{$/, '');
     // A brace on a line of its own opens what the line before it named (C#).
     const opened = before ? bodyOf(before) ?? inside?.nested ?? null : header;
-    for (const [i, c] of [...bare].entries()) {
-      if (c === '{') stack.push({ body: i === bare.length - 1 ? opened : null });
-      else if (c === '}') stack.pop();
+    for (let i = 0; i < bare.length; i++) {
+      if (bare[i] === '{') stack.push({ body: i === bare.length - 1 ? opened : null });
+      else if (bare[i] === '}') stack.pop();
     }
     header = bare === before ? opened : null;
     return inside;
@@ -264,22 +274,23 @@ function blocks(file) {
 }
 // null when the commit is a stub, or what it adds that is none, worded for the finding: the first added line that is
 // not a stub's, quoted, or that no line of it is.
+const LONG = 2000;
 function notStub(repo, hash, prodFiles) {
-  const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
+  const r = spawnSync('git', [...PLAIN_PATHS, 'show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
   if (r.status !== 0) return 'nothing git show could read';
   const lines = []; let file = ''; let ts = false; let js = false; let read = blocks(''); let open = null; let depth = 0;
-  const flush = () => { if (open) lines.push({ ...open, body: read(open.l, open.indent) }); open = null; depth = 0; };
+  const flush = () => { if (open) lines.push(open.l.length > LONG ? { l: open.l, long: true } : { ...open, body: read(open.l, open.indent) }); open = null; depth = 0; };
   const parens = (l) => { const bare = l.replace(/"(?:\\.|[^"\\])*"/g, '""'); return (bare.match(/\(/g) ?? []).length - (bare.match(/\)/g) ?? []).length; };
   for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
-    // git ends a path that has a space with a tab, and quotes one that is not ASCII.
-    if (raw.startsWith('+++ ')) { flush(); file = raw.replace(/["\t]+$/, ''); ts = TS_FILE.test(file); js = JS_FILE.test(file); continue; }
+    // git ends a path that has a space with a tab.
+    if (raw.startsWith('+++ ')) { flush(); file = raw.replace(/\t$/, ''); ts = TS_FILE.test(file); js = JS_FILE.test(file); continue; }
     if (raw.startsWith('@@')) { flush(); read = blocks(file); continue; }
     if (!raw.startsWith('+')) continue;
     const l = raw.slice(1).trim().replace(/\s(\/\/|#).*$/, '').trim();
     if (!l || /^(\/\/|\/\*|\*|#)/.test(l)) continue;
-    // No stub line is this long (a minified file, a line of data): code, and no pattern runs on it, since several are
+    // No stub line is this long (a minified file, a line of data, joined lines of it): code, and no pattern runs on it, since several are
     // quadratic on a line they do not match (0.9 MB with an unclosed quote took the string pattern below 5 minutes).
-    if (l.length > 2000) { flush(); lines.push({ l, long: true }); continue; }
+    if (l.length > LONG) { flush(); lines.push({ l, long: true }); continue; }
     open = open ? { ...open, l: `${open.l} ${l}`, n: open.n + 1 } : { l, ts, js, n: 1, indent: raw.slice(1).search(/\S/) };
     depth = Math.max(0, depth + parens(l));
     // A line that opens a block ends the join, so a callback's body is read line by line, as before #606. A join opens
@@ -290,7 +301,7 @@ function notStub(repo, hash, prodFiles) {
   flush();
   const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
   const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('='));
-  const declaration = ({ l, ts: t, js: j, body }) => body?.member.test(l) || (t && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
+  const declaration = ({ l, ts: t, js: j, body }) => body?.member?.test(l) || (t && !body?.value && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
   const bad = lines.find((x) => x.long || !(signal(x) || structure(x) || declaration(x)));
   if (bad) return `"${bad.l.length > 80 ? `${bad.l.slice(0, 77)}...` : bad.l}"`;
   return lines.some((x) => signal(x) || declaration(x)) ? null : 'no not-implemented signal and no declaration';
@@ -333,7 +344,7 @@ function commitOrder(repo, label, isTest) {
   // its spec (main, for a fix), or the feature merged into main, brings commits that do not, and they are left out; a
   // branch cut from the feature, as an implementer's worktree is, descends from it and counts. One git call, however
   // many merges; --ancestry-path=<commit> needs git 2.38.
-  const r = spawnSync('git', ['log', '--reverse', '--no-merges', '--name-only', '--format=@@%H%n%s', `--ancestry-path=${start}`, range], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync('git', [...PLAIN_PATHS, 'log', '--reverse', '--no-merges', '--name-only', '--format=@@%H%n%s', `--ancestry-path=${start}`, range], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) return cantTell(`git log failed (${(r.stderr ?? r.error?.message ?? '').trim().split(/\r?\n/)[0]}); --ancestry-path=<commit> needs git 2.38`);
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
   const commits = (r.stdout ?? '').split('@@').filter(Boolean).map((c) => {
@@ -361,15 +372,15 @@ function commitOrder(repo, label, isTest) {
 // file of the tree, so every test file would count. Three git calls at most, made only for an ID the named files lack.
 function tickedWith(repo, tasksFile, id, isTest) {
   const opts = { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
-  const log = spawnSync('git', ['log', '--reverse', '--full-diff', '--pickaxe-all', '--relative', '--name-only', '--format=@@%H', '-G', `\\[[xX]\\][[:space:]]+${id}([^0-9A-Za-z_]|$)`, '--', tasksFile], opts);
+  const log = spawnSync('git', [...PLAIN_PATHS, 'log', '--reverse', '--full-diff', '--pickaxe-all', '--relative', '--name-only', '--format=@@%H', '-G', `\\[[xX]\\][[:space:]]+${id}([^0-9A-Za-z_]|$)`, '--', tasksFile], opts);
   if (log.status !== 0) return { files: [], committed: false };
   const [hash, ...inCommit] = (log.stdout ?? '').split('@@').filter(Boolean)[0]?.split(/\r?\n/).filter(Boolean) ?? [];
   let files = inCommit;
   if (hash) {
     if (boundaryOf(repo)?.has(hash)) return { files: [], shallow: true };
   } else {
-    const changed = spawnSync('git', ['diff', '--relative', '--name-only', 'HEAD'], opts);
-    const added = spawnSync('git', ['ls-files', '--others', '--exclude-standard'], opts);
+    const changed = spawnSync('git', [...PLAIN_PATHS, 'diff', '--relative', '--name-only', 'HEAD'], opts);
+    const added = spawnSync('git', [...PLAIN_PATHS, 'ls-files', '--others', '--exclude-standard'], opts);
     files = [changed, added].flatMap((r) => (r.status === 0 ? (r.stdout ?? '').split(/\r?\n/).filter(Boolean) : []));
   }
   return { files: [...new Set(files)].filter((rel) => isTest(rel) && fs.existsSync(path.join(repo, rel))).sort(), committed: Boolean(hash) };
