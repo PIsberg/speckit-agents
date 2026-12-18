@@ -940,24 +940,30 @@ test("implementer's RED is counted at its Stop, and the third in a row stops the
 // from the last commit, so the skill commits test-writer's tests in the message that launches the
 // implementers, and the Agent result names the worktree's branch, which the main session merges. The
 // hook there reads the audit the main tree recorded (one state dir per repository, not per worktree).
+// #596: launched with the tests uncommitted, implementer is refused; the commit and the launch in one message go through.
 test("an implementer in a worktree is gated by the main tree's audit, starts from the last commit, and its result names its branch (#40)", { skip: noClaude, timeout: 180_000 }, async () => {
   const s = setup();
   s.write('tests/red.test.js', 'written by test-writer, not committed yet\n');
+  s.write('notes.txt', 'never committed\n');
+  const launch = call('Agent', { description: 'implementer', subagent_type: 'implementer', prompt: 'e2e worktree implementer: go', run_in_background: false, isolation: 'worktree' });
+  const commit = call('Bash', { command: 'git add tests && git -c user.name=t -c user.email=t@example.invalid commit -qm "test: failing tests"', description: 'Commit the tests' });
   const script = {
-    [MAIN]: [call('Agent', { description: 'implementer', subagent_type: 'implementer', prompt: 'e2e worktree implementer: go', run_in_background: false, isolation: 'worktree' })],
+    [MAIN]: [launch],
     'e2e worktree implementer': [
-      call('Bash', { command: 'git rev-parse --abbrev-ref HEAD; ls tests 2>/dev/null || echo "no tests folder"', description: 'Look at the worktree' }),
+      call('Bash', { command: 'git rev-parse --abbrev-ref HEAD; ls tests; ls notes.txt 2>/dev/null || echo "no uncommitted file"', description: 'Look at the worktree' }),
       call('Bash', { command: 'echo "export const left = 1;" > left.js && git add left.js && git -c user.name=t -c user.email=t@example.invalid commit -qm "e2e slice built"', description: 'Commit the slice' }),
       say('T001 passes.\nRESULT: GREEN'),
     ],
   };
-  const before = await session(s, script);
+  const before = await session(s, { ...script, [MAIN]: [launch, [commit, launch]] });
+  assert.match(lastResult(before.requests[MAIN][1]), /test files are not committed: tests\/red\.test\.js\. [^]*launch implementer again/, story(before));
   assert.match(lastResult(before.requests['e2e worktree implementer'][1]), /Implementation gate: spec-auditor has not passed specs\/001-x/, story(before));
   recordPass(s);
   const after = await session(s, script);
   const seen = lastResult(after.requests['e2e worktree implementer'][1]);
   assert.match(seen, /^worktree-agent-\S+$/m, `not on a worktree branch: ${seen}\n${story(after)}`);
-  assert.match(seen, /no tests folder/, `the worktree has the uncommitted test: ${seen}\n${story(after)}`);
+  assert.match(seen, /red\.test\.js/, `the worktree lacks the committed test: ${seen}\n${story(after)}`);
+  assert.match(seen, /no uncommitted file/, `the worktree has an uncommitted file: ${seen}\n${story(after)}`);
   const branch = /worktreeBranch: (\S+)/.exec(lastResult(after.requests[MAIN][1]))?.[1];
   assert.ok(branch, `the Agent result names no branch:\n${story(after)}`);
   assert.equal(execFileSync('git', ['log', '-1', '--format=%s', branch], { cwd: s.repo, encoding: 'utf8' }).trim(), 'e2e slice built', story(after));

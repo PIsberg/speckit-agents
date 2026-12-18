@@ -5313,6 +5313,53 @@ test('#353: a spec-auditor role call is held like the agent launch: two FAILs in
   assert.ok(!denied(skillCall(r.dir, 'speckit-role-architect', { transcript_path: t2 })), 'the architect can still settle them');
 });
 
+// #596: in 2 of 4 team sessions on Haiku nobody committed test-writer's tests before implementer started, so tests and
+// code went into one commit and the test-first check refused the finished run, a history no role can change.
+test('#596: an implementer launch is refused once while the test files are uncommitted, and goes once they are committed', () => {
+  const launch = (dir, prompt, id) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', tool_use_id: id, tool_input: { subagent_type: 'implementer', prompt } });
+  const heldFile = (dir) => path.join(stateDir(dir), 'tests-held', 's1.json');
+  // A launch made after the model has read the refusal, not a sibling of the refused one.
+  const later = (dir) => putJson(heldFile(dir), { ...JSON.parse(fs.readFileSync(heldFile(dir), 'utf8')), at: new Date(Date.now() - 60_000).toISOString() });
+  const r = repo();
+  const { dir } = r;
+  assert.ok(!denied(launch(dir, 'T002: go', 'toolu_0')), 'a clean tree: the launch goes');
+  r.write('test/new.test.js', 'test("001 FR-001");\n');
+  r.write('src/app.js', '// the user\'s\n');
+  assert.ok(!denied(launch(dir, 'stub T002', 'toolu_1')), 'a stub pass comes before the tests');
+  const first = launch(dir, 'T002: go', 'toolu_2');
+  assert.ok(denied(first), JSON.stringify(first));
+  assert.match(whyDenied(first), /test files are not committed: test\/new\.test\.js\. /, 'the test file, not the production file');
+  assert.match(whyDenied(first), /Commit them[^]*launch implementer again/);
+  assert.ok(denied(launch(dir, 'T002: go', 'toolu_2')), 'a second install judging the same launch refuses it too (#304)');
+  assert.ok(denied(launch(dir, 'T003: go', 'toolu_3')), 'and so is a sibling launched in the same message');
+  later(dir);
+  assert.ok(!denied(launch(dir, 'T002: go', 'toolu_4')), 'launched again, it goes: a file of the user\'s own never locks the run');
+  // The next round's new test file is asked about, with the file let through before still there.
+  r.write('test/round2.test.js', 'test("001 FR-002");\n');
+  assert.ok(denied(launch(dir, 'T004: go', 'toolu_5')), 'a test file not named before is refused');
+  r.g('add', 'test'); r.g('commit', '-qm', 'test: failing tests');
+  assert.ok(!denied(launch(dir, 'T004: go', 'toolu_6')), 'committed: the launch goes at once, the production file still uncommitted');
+  // The same file changed in a later round, after a launch on a clean tree, is asked about again.
+  r.write('test/new.test.js', 'test("001 FR-003");\n');
+  assert.ok(denied(launch(dir, 'T005: go', 'toolu_7')), 'a committed test file changed again');
+  // A team without test-writer commits as it likes.
+  const solo = repo();
+  solo.write('test/new.test.js', 'test("x");\n');
+  assert.ok(!denied(launch(solo.dir, 'T002: go\nTeam: implementer, spec-gatekeeper', 'toolu_8')), 'no test-writer in the team');
+  // The implementer role skill is held the same way.
+  const s = repo();
+  skillAgentsTeam(s.dir);
+  pass(s.dir);
+  const t = transcriptIn(s.dir, [userRow('typed')]);
+  s.write('test/new.test.js', 'test("001 FR-001");\n');
+  const call = (id, args) => skillCall(s.dir, 'speckit-role-implementer', { transcript_path: t, tool_use_id: id, tool_input: { skill_name: 'speckit-role-implementer', args } });
+  const role = call('toolu_9', 'T002');
+  assert.ok(denied(role), JSON.stringify(role));
+  assert.match(whyDenied(role), /test files are not committed: test\/new\.test\.js\. [^]*call the Skill speckit-role-implementer again/);
+  s.g('add', 'test'); s.g('commit', '-qm', 'test: failing tests');
+  assert.ok(!denied(call('toolu_10', 'T002')), 'committed: the role starts');
+});
+
 // #351: a role closed by the next Skill call skipped two checks the Stop (and the agent) has: the gatekeeper's
 // drifted APPROVED was recorded as REJECTED with only a note, and a report with no end word was never sent
 // back. Both are now refused once there too, as #316 refuses the test-writer role's RED: the call is denied,

@@ -14,7 +14,8 @@
 //                           spec-auditor has passed the current spec, plan, tasks, constitution; skipped in a
 //                           subagent whose session's team (recorded at the main session's launch of a team
 //                           role from its `Team:` line, never a decision) lacks spec-auditor, and for the main
-//                           session after the user typed /speckit-team --team noagents
+//                           session after the user typed /speckit-team --team noagents. Also refuses, once per file, the
+//                           main session's implementer launch while test files are uncommitted (#596)
 //   gate retries            the same, and also block implementer after MAX_RED REDs in a row
 //   gate [retries] scope <rule>  the same, then on a write or Bash call the scope rule, in one process (#337)
 //   verdict                 SubagentStop of spec-auditor: record its VERDICT line
@@ -1225,6 +1226,10 @@ const projectFile = (sessionId) => path.join(stateDir, 'project', `${sessionId}.
 const parseProject = (prompt) => /^Project: ?([A-Za-z0-9][A-Za-z0-9_-]{0,63})[ \t]*$/m.exec(prompt)?.[1] ?? null;
 // The modules of a session's launches (feature 014, contracts/module.md C6): names, never content.
 const moduleFile = (sessionId) => path.join(stateDir, 'module', `${sessionId}.json`);
+// #596: the uncommitted test files an implementer launch was refused for, and how soon a launch after it is one of the
+// same message (holdTests).
+const testsHeldFile = (sessionId) => path.join(stateDir, 'tests-held', `${sessionId}.json`);
+const SAME_MESSAGE_MS = 2000;
 // The names of the Module line, in the order given, each once; [] without one.
 const parseModules = (prompt) => [...new Set((/^Module: ?([A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:, ?[A-Za-z0-9][A-Za-z0-9_-]{0,63})*)[ \t]*$/m
   .exec(prompt)?.[1] ?? '').split(',').map((w) => w.trim()).filter(Boolean))];
@@ -2289,6 +2294,10 @@ if (mode === 'gate') {
     if (role === 'architect' || role === 'spec-auditor') holdQuestions(feature());
     if (role === 'architect') holdSecuritySpec(feature());
     if (role === 'spec-auditor') holdAudit(feature(), str(input.tool_use_id));
+    const line = parseTeam(input.tool_input.prompt);
+    if (role === 'implementer' && (!line || 'bad' in line || line.roles.includes('test-writer'))) {
+      holdTests(id, input.tool_input.prompt, str(input.tool_use_id), 'launch implementer again');
+    }
     // The project for the agents this launch starts (feature 007): set from the Project line, or removed.
     // #331: every notice is collected and said once at the end, after the record is written.
     const named = parseProject(input.tool_input.prompt);
@@ -2413,6 +2422,7 @@ if (mode === 'gate') {
       if (roleSkill === 'architect' || roleSkill === 'spec-auditor') holdQuestions(feature());
       if (roleSkill === 'architect') holdSecuritySpec(feature());
       if (roleSkill === 'spec-auditor') holdAudit(feature(), str(input.tool_use_id));
+      if (roleSkill === 'implementer') holdTests(id, str(input.tool_input?.args) ?? '', str(input.tool_use_id), 'call the Skill speckit-role-implementer again');
       const start = roleSkill === 'spec-gatekeeper' ? gateStartRecord() : startRecord();
       if (start) {
         const transcript = str(input.transcript_path);
@@ -3001,6 +3011,30 @@ function holdAudit(feat, launch) {
     + `Ask the user (AskUserQuestion): audit again, or stop and fix the spec first. Only on a yes, run node "${process.argv[1]}" audit --approve, then launch the audit again. A PASS clears the count.`);
 }
 
+// #596: implementer does not start while test files are uncommitted: its commit would hold tests and code together, and the
+// test-first check would refuse the finished run for a history no role can change. Refused once per file, so a test file
+// that is the user's own never locks a run. A stub pass comes before the tests, so it is let through. The record names the
+// files already said; it goes when a launch finds none, so a file changed again in a later round is said again. Refused
+// too while the record is fresh: a second install's process judging the same launch (#304), or a sibling launched in the
+// same message, which comes before the model has read the refusal.
+function holdTests(id, prompt, launch, again) {
+  if (launchOf(prompt).stub) return;
+  const f = testsHeldFile(id);
+  const files = git(root, 'rev-parse', 'HEAD') ? changedSince('HEAD').filter(isTest).sort() : [];
+  if (!files.length) { fs.rmSync(f, { force: true }); return; }
+  const had = readState(f);
+  const said = Array.isArray(had?.files) ? had.files : [];
+  const fresh = Boolean(had?.at) && ((launch && had.launch === launch) || Date.now() - Date.parse(had.at) < SAME_MESSAGE_MS);
+  const held = fresh || files.some((rel) => !said.includes(rel));
+  // Without a record the refusal would come at every launch, so a state folder that cannot be written holds nothing.
+  try { writeJson(f, held ? { files, launch: launch ?? null, at: fresh ? had.at : new Date().toISOString() } : { files }); } catch { return; }
+  if (!held) return;
+  deny(`speckit-team: test files are not committed: ${listed(files)}. Implementer's commit would hold them with its code, and the test-first `
+    + "check at spec-gatekeeper's APPROVED refuses that history, which no role can change afterwards. Commit them, with tasks.md if its ticks "
+    + 'changed, by path, in a commit of their own on the feature branch (never main or master): `test: failing tests for <feature> (<task IDs>)`. '
+    + `Then ${again}. A file that is not this run's stays as it is: the same launch made again goes through.`);
+}
+
 const auditStartFile = (key) => path.join(stateDir, 'agents', `${key}.audit-start.json`);
 if (mode === 'verdict') {
   // The auditor's start (`start` at SubagentStart, #445) records the files it starts from: a verdict is about the files
@@ -3266,7 +3300,7 @@ if (mode === 'ends') {
 // settings.json entry records it here, at SubagentStart, for the lane check at their Stop (#88, #412). Never a decision.
 // The same entry starts every team agent with its session's project, if the launch named one (feature
 // 007): the block goes to the agent as additionalContext. Never a decision.
-// #380: per-agent markers (agents/), per-session records (team/, project/, choice/) and the fast track's start records
+// #380: per-agent markers (agents/), per-session records (team/, project/, choice/, tests-held/) and the fast track's start records
 // (patch/) are kept only while a run may still read them. The SubagentStart entry, one process per launch, removes those
 // older than PRUNE_DAYS, at most once a day (a .pruned stamp). Never verdicts/, retries/, ends/ or audit/: they hold a
 // feature's standing. Nothing here may throw, since a hook that crashes fails open.
@@ -3277,7 +3311,7 @@ function pruneState(now = Date.now()) {
   const stamp = path.join(stateDir, '.pruned');
   try { if (now - fs.statSync(stamp).mtimeMs < DAY_MS) return; } catch { /* never pruned here */ }
   const cutoff = now - PRUNE_DAYS * DAY_MS;
-  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'reports']) {
+  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'reports', 'tests-held']) {
     let names;
     try { names = fs.readdirSync(path.join(stateDir, d)); } catch { continue; }
     for (const n of names) {
