@@ -71,8 +71,10 @@ Words this repository uses in a sense of its own. Where a README section explain
 - **stub commit**: implementer's commit of signature stubs, subject `stub: <task IDs>`, every added line a
   not-implemented signal, made before the tests; the test-first check does not count it as production code. In a
   TypeScript file, declaration lines (a type, an interface, a `declare` line, a property or method signature) need no
-  signal: they have no body to throw from (#581). In any language, so are imports, package lines, annotations, a
-  type's or a function's header and a signature with no body (#606). Runtime code still counts as production code.
+  signal: they have no body to throw from (#581). In any language, so are imports, package and `mod` lines, annotations,
+  a type's or a function's header, a signature with no body and a field or property with a type and no value (#606).
+  Runtime code still counts as production code, and so, until #608, do a field of a Go or Rust struct or of a Python
+  class, an enum constant on a line of its own and a Go interface's method.
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's
