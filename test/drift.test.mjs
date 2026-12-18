@@ -868,6 +868,27 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'src/bag.rs': 'pub fn make<T>(w: T) -> Bag<T>\nwhere\n    T: Copy,\n{\n    width: w,\n}\n' }, 'width: w,', 'Rust: a function with a where clause opens no type');
   adds({ 'src/bag.rs': 'pub struct Pair<T>(T)\nwhere\n    T: Copy;\n\nfn run() {\n    launch(1);\n}\n' }, 'launch(1);', 'Rust: code after a where clause that ends in a semicolon');
   adds({ 'src/bag.rs': 'pub struct Pair<T>(T)\nwhere\n    T: Copy;\n\nstatic SIZE: u32 = compute();\n' }, 'static SIZE: u32 = compute();', 'Rust: a computed static after one');
+  // Third review of #610 to #612.
+  const UNIT = 'pub struct Bag<T>(T);\nimpl<T> Marker for Bag<T>\nwhere\n    T: Copy,\n{}\n';
+  growBad('src/bag.rs', UNIT, '{}\n', 'pub const LIMIT: u32 = compute(3);\n', 'Rust: code after a where clause that ends in {}');
+  adds({ 'src/bag.rs': 'pub fn zero<T>() -> T\nwhere T: Default { T::default() }\n' }, 'where T: Default { T::default() }', 'Rust: a body on the line of the where clause');
+  adds({ 'src/config.ts': "export const defaults = () => ({\n  port: 8080,\n  banner: 'not implemented',\n});\n" }, 'port: 8080,', 'TypeScript: a signal in data covers no literal an arrow returns');
+  adds({ 'src/config.ts': "export const config = {\n  server: makeServer({\n    port: 8080,\n    banner: 'not implemented',\n  }),\n};\n" }, 'port: 8080,', 'TypeScript: nor one in an assigned literal');
+  adds({ 'src/app.ts': 'register(getApp(), new Map<string, number>(), {\n  width: 55,\n});\n' }, 'width: 55,', 'TypeScript: an argument after calls and types');
+  none({}, { 'src/app.module.ts': '@Module({\n  imports: [\n    ConfigModule.forRoot({\n      isGlobal: true,\n    }),\n  ],\n  controllers: [BagController],\n})\nexport class AppModule {}\n' }, 'TypeScript: a call in an array of a decorator');
+  none({}, { 'src/bag.controller.ts': "export class BagController {\n  @UseInterceptors(FileInterceptor('file', {\n    dest: './uploads',\n  }))\n  create(\n    @Body({\n      transform: true,\n    })\n    dto: Dto,\n  ): Promise<Bag> {\n    throw new Error('not implemented');\n  }\n}\n" }, 'TypeScript: a call in a decorator, and a decorated parameter');
+  adds({ 'src/bag.ts': "export class Bag {\n  @Input('size') size = make({\n    width: 55,\n  });\n}\n" }, 'width: 55,', 'TypeScript: a call after a decorator that closed');
+  none({}, { 'src/http.ts': "export function size(): number {\n  throw new HttpException(\n    {\n      status: 501,\n      error: 'later',\n    },\n    HttpStatus.NOT_IMPLEMENTED,\n  );\n}\n" }, 'TypeScript: the signal after the literal, in the same call');
+  none({}, { 'src/http.ts': "export function size(): number {\n  throw failure(501, {\n    error: 'later',\n  },\n  HttpStatus.NOT_IMPLEMENTED);\n}\n" }, 'TypeScript: and after a later argument');
+  grow('src/bag.ts', 'export interface Bag {\n  sizes: [\n    {\n      width: number;\n    },\n  ];\n}\n', '      width: number;\n', '      height: number;\n', 'TypeScript: an object type in a tuple');
+  grow('src/bag.ts', 'export function size(\n  width: number,\n): number {\n  return width;\n}\n', '  width: number,\n', '  opts: {\n    height: number;\n  },\n', 'TypeScript: a parameter added to a signature');
+  for (const text of ['`{"a": ${a}}`', '`query { bag(id: ${id}) {`', "'${'"]) growBad('src/config.ts', `const t = ${text};\nexport const config = {\n  width: 55,\n};\n`, '  width: 55,\n', '  height: 40,\n', `TypeScript: a literal after the string ${text}`);
+  grow('src/Bag.cs', 'class Bag\n{\n    string open = "{";\n    string both = $"{{{open}";\n    int width;\n}\n', '    int width;\n', '    int height;\n', 'C#: a field after strings with a brace');
+  // A minified line that was there: each slash cost a read of the line so far, 8 s for this one.
+  const MIN = 'a=b/c;'.repeat(80000);
+  const from = Date.now();
+  one({ 'src/min.js': `${MIN}\n` }, { 'src/min.js': `${MIN}\nlaunch();\n` }, 'a call after a minified line');
+  assert.ok(Date.now() - from < 4000, `read at once, not in ${Math.round((Date.now() - from) / 1000)} s`);
   // A brace in a regular expression is none. Where the brackets do not add up, the added lines are read alone, as before #610.
   grow('src/sizer.ts', 'export const patterns = {\n  open: /\\{/,\n};\n\nexport interface Sizer {\n  size(origin: string): number;\n}\n', '  size(origin: string): number;\n', '  weigh(origin: string): number;\n', 'TypeScript: an interface after a brace in a regular expression');
   growBad('bags/bags.go', 'package bags\n\n#if A {\n}\n}\n\ntype Bag struct {\n\tWidth int\n}\n', '\tWidth int\n', '\tHeight int\n', 'a type in a file whose brackets do not add up is not known');

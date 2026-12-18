@@ -238,13 +238,26 @@ const SIGNATURE = /^(?!(return|throw|new|await|yield|else|case|do|delete|typeof|
 const RUST_PUB = '(?:pub(?:\\([\\w:]+\\))?\\s+)?';
 const RUST_FIELDS = { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}(struct|union)\\s[^;]*$`), member: new RegExp(`^${RUST_PUB}(r#)?\\w+\\s*:.+$`) };
 // A literal assigned, returned or exported in TypeScript: its `width: 55,` has the shape of a type's property (#581).
-// ARGUMENT: one passed to a call or in an array (#611), where each call has a record of whether it holds a signal, which
-// covers what is passed with it. DECORATOR: what a decorator is given, which describes the class under it.
-const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|\breturn|\bdefault)$/, value: true };
+// ARGUMENT: one passed to a call or in an array (#611), where a record, shared with the calls inside it, says whether it
+// holds a signal, which covers what is passed with it. One opened otherwise (after ||, in JSX) is not seen. DECORATOR:
+// what a decorator is given, which describes what is under it.
+const unclosed = (l) => {
+  const at = [];
+  for (let i = 0; i < l.length; i++) { if (l[i] === '(') at.push(i); else if (l[i] === ')') at.pop(); }
+  return at;
+};
+// A comma inside < > separates types (Record<string, {), any other one in parentheses arguments.
+const laterArgument = (l) => {
+  const from = l.endsWith(',') ? unclosed(l).at(-1) : undefined;
+  if (from === undefined) return false;
+  const rest = l.slice(from).replace(/=>/g, '');
+  return rest.split('<').length <= rest.split('>').length;
+};
+const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|=>\s?\(|\breturn|\bdefault)$/, value: true };
 TS_VALUE.nested = TS_VALUE;
-const ARGUMENT = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*([([]|\([^()<]*,)$/, value: true, argument: true };
+const ARGUMENT = { file: TS_FILE, opens: { test: (l) => !/^(export\s+)?(declare\s+)?type\s/.test(l) && (/(\(|(?<!:\s?)\[)$/.test(l) || laterArgument(l)) }, value: true, argument: true };
 ARGUMENT.nested = ARGUMENT;
-const DECORATOR = { file: TS_FILE, opens: /^@[\w.]+\((\[|[^()<]*,)?$/, all: true };
+const DECORATOR = { file: TS_FILE, opens: { test: (l) => l.includes('@') && unclosed(l).some((i) => /@[\w.]+(<[^()]*>)?$/.test(l.slice(Math.max(0, i - 80), i))) }, all: true };
 // No parenthesis: `enum status next(enum status s)` is a C function. Kotlin's enum, which may have a constructor, is KT_ENUM.
 const ENUM = new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;()]*$`);
 const KT_ENUM = new RegExp(`^${MODIFIERS}enum\\s+class\\s+\\w[^=;]*$`);
@@ -326,18 +339,20 @@ function scanner(file) {
     }
     return -1;
   };
-  // The brackets open in the string's interpolations, null before the first.
-  let held = null;
+  // The brackets open in the interpolation the string is in, 0 outside one: a brace of the text itself is none.
+  let held = 0; let inserts = false;
   const hold = (part) => {
-    if (!interpolates) return;
-    const at = held === null ? part.indexOf(starts) : 0;
-    if (at < 0) return;
-    held ??= 0;
-    for (let k = at; k < part.length; k++) held += part[k] === opener ? 1 : part[k] === closer ? -1 : 0;
+    if (!inserts) return;
+    for (let k = 0; k < part.length; k++) {
+      if (held) held += part[k] === opener ? 1 : part[k] === closer ? -1 : 0;
+      else if (cs && part.startsWith('{{', k)) k++;
+      else if (part.startsWith(starts, k)) { held = 1; k += starts.length - 1; }
+    }
   };
   const line = (s, first) => {
-    const within = close !== null && kept; let doc = false; let text = ''; let code = ''; let i = 0; let apostrophe = true; let regexp = js;
-    const plain = (to) => { text += s.slice(i, to); code += s.slice(i, to); i = to; };
+    const within = close !== null && kept; let doc = false; let text = ''; let code = ''; let i = 0; let apostrophe = true; let regexp = js; let tail = '';
+    const plain = (to) => { text += s.slice(i, to); code += s.slice(i, to); tail = (tail + s.slice(Math.max(i, to - 40), to)).slice(-40); i = to; };
+    const string = () => { code += '""'; tail = '""'; };
     while (i < s.length) {
       if (close) {
         const to = close === '*/' ? endComment(s, i) : end(s, i);
@@ -345,7 +360,7 @@ function scanner(file) {
         if (kept) { text += part; hold(to < 0 ? part : part.slice(0, -close.length)); }
         if (to < 0) break;
         if (held) cut = true;
-        held = null;
+        held = 0;
         i = to; close = null;
         continue;
       }
@@ -354,17 +369,17 @@ function scanner(file) {
       plain(m ? m.index : s.length);
       if (!m) break;
       const t = m[0]; const before = s[i - 1] ?? ' ';
-      if (t[0] === '/' && regexp && BEFORE_REGEXP.test(code.slice(-40))) {
+      if (t[0] === '/' && regexp && BEFORE_REGEXP.test(tail)) {
         REGEXP.lastIndex = i;
         const m = REGEXP.exec(s);
-        if (m) { text += m[0]; code += '""'; i += m[0].length; continue; }
+        if (m) { text += m[0]; string(); i += m[0].length; continue; }
         regexp = t.length > 1;
       }
       if (t === '/') { plain(i + 1); continue; }
       if (t === '//') { if (slashes && /[\s;,{}()]/.test(before)) break; plain(i + 2); continue; }
       if (t === '#') { if (hashes && (py || /\s/.test(before))) break; plain(i + 1); continue; }
       if (t === '/*') { if (slashes) { i += 2; close = '*/'; level = 1; escapes = false; kept = false; } else plain(i + 2); continue; }
-      if (t[0] === "'" && characters) { CHARACTER.lastIndex = i; const c = CHARACTER.exec(s); if (c) { text += c[0]; code += '""'; i += c[0].length; } else plain(i + 1); continue; }
+      if (t[0] === "'" && characters) { CHARACTER.lastIndex = i; const c = CHARACTER.exec(s); if (c) { text += c[0]; string(); i += c[0].length; } else plain(i + 1); continue; }
       const raw = t.startsWith('r#');
       if (raw && !rs) { plain(i + 1); continue; }
       const triple = t.length === 3 && !raw && triples;
@@ -372,6 +387,8 @@ function scanner(file) {
       const verbatim = cs && open === '"' && /@\$?$/.test(s.slice(Math.max(0, i - 2), i));
       close = raw ? `"${'#'.repeat(t.length - 2)}` : open;
       escapes = !raw && !verbatim && !(open === '`' && !js);
+      held = 0;
+      inserts = interpolates && (js ? open === '`' : !cs || /\$@?$/.test(s.slice(Math.max(0, i - 2), i)));
       kept = !(first && py && /^\s*[rRuU]?$/.test(text));
       if (!kept) { doc = true; text = ''; code = ''; }
       const to = end(s, i + open.length);
@@ -379,10 +396,10 @@ function scanner(file) {
         // No string: an apostrophe, or one that the next line continues, whose rest is no code.
         close = null; kept = true;
         if (open === "'" && !py && apostrophe) { apostrophe = false; plain(i + 1); continue; }
-        text += s.slice(i); code += '""';
+        text += s.slice(i); string();
         break;
       }
-      if (kept) { text += s.slice(i, i + open.length); code += '""'; }
+      if (kept) { text += s.slice(i, i + open.length); string(); }
       i += open.length;
     }
     return { text: text.trim(), code: code.trim(), within, doc };
@@ -395,17 +412,20 @@ function scanner(file) {
 // them, but for the lines of Go's import and const blocks. even() is false when a bracket closed what it did not open, or none.
 const CLOSES = { '}': '{', ')': '(', ']': '[' };
 const CONTINUES = /^(implements|extends|permits|where)\s/;
-const BOUNDS = { member: /./ };
+const BOUNDS = { member: /^[^{};]*[{;]?$/ };
 function blocks(file) {
   const py = /\.py$/.test(file); const go = /\.go$/.test(file); const rs = /\.rs$/.test(file);
   const stack = []; let header = null; let abstract = false; let even = true; let bounds = false;
   const bodyOf = (l) => BODIES.find((b) => b.file.test(file) && b.opens.test(l)) ?? null;
   const nestedIn = (body, l) => (body?.nested && (body.nested.header?.test(l) ?? true) ? body.nested : null);
+  // What a ( or a [ that ends a line holds: values in a value, and in a call its record alone, since a signature's
+  // parameters start the same way.
+  const within = (body) => (body?.all || (body?.value && !body.argument) ? body : body?.call ? { call: body.call } : null);
   // What a line opens: all it holds in a decorator is the decorator's, and the literals of one call share its record.
   const openedBy = (before, inside, signals) => {
     if (inside?.all) return inside;
     const body = bodyOf(before) ?? nestedIn(inside, before);
-    const own = inside?.value && !body?.value ? inside : body;
+    const own = inside?.value && (!inside.argument || !body?.value) ? inside : body;
     return own?.argument ? { ...own, call: inside?.call ?? { signals } } : own;
   };
   const read = (l, indent, signals = false) => {
@@ -423,14 +443,17 @@ function blocks(file) {
     // A brace on a line of its own, or after the rest of a header, opens what the line before it named (C#, Java).
     // A Rust header goes on through its where clause, up to the brace or the semicolon after the bounds (#612).
     const bound = bounds || (rs && /^where\b/.test(before));
-    bounds = bound && !/[{;]$/.test(l);
+    bounds = bound && !l.includes('{') && !l.endsWith(';');
     const opened = before && !bound && !CONTINUES.test(before) ? (before.length > LONG ? null : openedBy(before, inside, signals)) : header;
     const block = go && GO_BLOCK.test(l);
     for (let i = 0; i < l.length; i++) {
       const c = l[i];
-      if (c === '{' || c === '(' || c === '[') stack.push({ c, body: i === l.length - 1 && (c === '{' || block) ? opened : null });
+      if (c === '{' || c === '(' || c === '[') stack.push({ c, body: i < l.length - 1 ? null : c === '{' || block ? opened : within(opened) });
       else if (CLOSES[c] && stack.pop()?.c !== CLOSES[c]) even = false;
     }
+    // The parenthesis the call's literal is in, when it is not the line's last bracket: a signal may follow the literal.
+    const call = opened?.call && stack.at(/[{([]$/.test(l) ? -2 : -1);
+    if (call?.c === '(' && !call.body) call.body = { call: opened.call };
     header = opens ? null : opened;
     return bound ? BOUNDS : inside;
   };
