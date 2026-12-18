@@ -43,7 +43,7 @@ against the modes the script runs.
 | Mode | Runs at | Does |
 |---|---|---|
 | `scope` | PreToolUse of a write (agent frontmatter, role skills) | lets a role write only inside its lane |
-| `gate` | PreToolUse, and `UserPromptExpansion` of the typed commands | holds implementation back until spec-auditor passed; with `retries`, the retry limit; with `scope <rule>`, the scope rule in the same process |
+| `gate` | PreToolUse, and `UserPromptExpansion` of the typed commands | holds implementation back until spec-auditor passed, and an implementer launch, once, while test files are uncommitted (#596); with `retries`, the retry limit; with `scope <rule>`, the scope rule in the same process |
 | `verdict` | spec-auditor's handback and Stop | records its `VERDICT:` line |
 | `result` | implementer's handback and Stop | counts its `RESULT:` line, and sends back a `GREEN` that leaves a named task unticked |
 | `ends` | a role's handback and Stop | sends back a report whose last line is not one of the role's words; `--record` keeps spec-gatekeeper's, and the drift check and the uncommitted-tree check (#573) run at `APPROVED` |

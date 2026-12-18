@@ -72,9 +72,10 @@ Words this repository uses in a sense of its own. Where a README section explain
   not-implemented signal, made before the tests; the test-first check does not count it as production code. In a
   TypeScript file, declaration lines (a type, an interface, a `declare` line, a property or method signature) need no
   signal: they have no body to throw from (#581). In any language, so are imports, package and `mod` lines, annotations,
-  a type's or a function's header, a signature with no body and a field or property with a type and no value (#606).
-  Runtime code still counts as production code, and so, until #608, do a field of a Go or Rust struct or of a Python
-  class, an enum constant on a line of its own and a Go interface's method.
+  a type's or a function's header, a signature with no body and a field or property with a type and no value (#606),
+  and, where the commit adds the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
+  class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608). Runtime code still counts as production code, and so does such a member
+  added to a type that exists, or one with a value or an argument.
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's
