@@ -676,18 +676,30 @@ test('drift (#581): type declarations in a stub: commit are no production code; 
 test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is no production code; runtime code in it still is', () => {
   const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
   const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
+  // One git fast-import writes each repo's five commits: with a git process for each step the cases took 3 minutes.
+  const EMPTY = initRepo(fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-empty-')), '-b', 'main', '--template=');
   const mk = (base, stubFiles) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-jvm-'));
+    fs.cpSync(EMPTY, dir, { recursive: true });
+    let stream = ''; let at = 1700000000;
+    const data = (text) => `data ${Buffer.byteLength(text)}\n${text}\n`;
     const commit = (m, files) => {
-      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
-      git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
+      stream += `commit refs/heads/main\ncommitter t <t@example.invalid> ${at++} +0000\n${data(m)}`;
+      for (const [rel, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text);
+        stream += `M 100644 inline ${rel}\n${data(text)}`;
+      }
+      stream += '\n';
     };
-    initRepo(dir, '-b', 'main');
     commit('root', { 'README.md': '# app\n', ...base });
     commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
     commit('stub: T002', stubFiles);
     commit('test: failing', { 'src/test/java/com/example/BagRulesTest.java': TEST_BODY });
-    commit('feat: sum', Object.fromEntries(Object.keys(stubFiles).map((rel) => [rel, `${fs.readFileSync(path.join(dir, rel), 'utf8')}// built\n`])));
+    commit('feat: sum', Object.fromEntries(Object.entries(stubFiles).map(([rel, text]) => [rel, `${text}// built\n`])));
+    for (const [args, input] of [[['fast-import', '--quiet'], stream], [['read-tree', 'HEAD'], '']]) {
+      const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', input });
+      assert.equal(r.status, 0, r.stderr);
+    }
     return drift(dir, opts);
   };
   const JAVA = 'src/main/java/com/example/BagRules.java';
@@ -822,7 +834,23 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'src/size.ts': 'export enum Size {\n  Small = other,\n}\n' }, 'Small = other,', 'TypeScript: an enum member set to a name');
   adds({ 'src/size.rs': 'pub enum Size {\n    Small = compute(),\n}\n' }, 'Small = compute(),', 'Rust: a discriminant that runs code');
   none({}, { 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(55, true);\n\n    Size(int width, boolean cabin) {\n        this.width = width;\n        this.cabin = cabin;\n    }\n}\n' }, 'Java: a boolean argument');
-  // Brackets that do not add up (a brace in a regular expression): the added lines are read alone, as before #610.
+  // Second review of #610: what the scanner and the block stack took for something else.
+  adds({ 'src/query.ts': 'export const query = {\n  where: {\n    width: 55,\n  },\n};\n' }, 'width: 55,', 'TypeScript: an object under a key named where');
+  growBad('src/query.ts', 'export default {\n  extends: {\n    width: 55,\n  },\n};\n', '    width: 55,\n', '    height: 40,\n', 'TypeScript: a value added under a key named extends');
+  const PATHS = (re) => `const SLASHES = ${re};\n\n/** Sizes a bag. */\nexport function size(origin: string): number {\n  throw new Error('not implemented');\n}\n`;
+  for (const re of ['/\\/*$/', '/[/*]/', '{ trailing: /\\/*$/ }']) {
+    const at = `${PATHS(re).split('\n')[0]}\n`;
+    const p = one({ 'src/paths.ts': PATHS(re) }, { 'src/paths.ts': PATHS(re).replace(at, () => `${at}export function norm(p: string): string {\n  return launch(p);\n}\n`) }, `TypeScript: a function after ${re}`);
+    assert.ok(p.includes('it adds "return launch(p);"'), p);
+    grow('src/paths.ts', PATHS(re), at, "export function norm(p: string): string {\n  throw new Error('not implemented');\n}\n", `TypeScript: a stub after ${re}`);
+  }
+  swap('src/main/kotlin/Size.kt', 'enum class Size {\n    SMALL, LARGE;\n\n    fun render(open: Boolean): String {\n        val close = "${if (open) "" else "}"}"\n        TODO()\n        val start = "${if (open) "{" else ""}"\n        return start + close\n    }\n}\n', '        TODO()\n', '        launch()\n', 'Kotlin: a call between strings nested in templates');
+  for (const [from, to] of [['BIG = WIDTH >\n        limit(5);', 'compute(5);'], ['BIG = DEBUG ?\n        1 :\n        limit(5);', 'compute(5);']]) swap('src/main/java/com/example/Size.java', `package com.example;\n\npublic enum Size {\n    SMALL;\n\n    private static final boolean ${from}\n}\n`, '        limit(5);\n', `        ${to}\n`, 'Java: a line that goes on after an operator');
+  none({}, { 'bags/num.go': 'package bags\n\ntype Number interface {\n\t~int | ~int64 |\n\t\t~float64\n}\n' }, 'Go: a constraint over two lines');
+  none({}, { 'src/main/kotlin/Bags.kt': '/* outer /* inner */ still a comment */\nfun size(): Int = TODO()\n', 'src/bags.rs': '/* outer\n/* inner */\nlaunch(); */\npub fn size() -> u32 {\n    todo!()\n}\n' }, 'Kotlin and Rust: a comment in a comment');
+  const HELP = 'def helper(origin):\n    """Helps."""\n';
+  for (const after of ['', '\n\nclass Bag:\n    width: int\n']) none({ 'app/help.py': HELP + after }, { 'app/help.py': HELP.replace('(origin)', '(origin, limit)') + after }, 'Python: a parameter added to a function that did nothing before');
+  // A brace in a regular expression is none. Where the brackets do not add up, the added lines are read alone, as before #610.
   grow('src/sizer.ts', 'export const patterns = {\n  open: /\\{/,\n};\n\nexport interface Sizer {\n  size(origin: string): number;\n}\n', '  size(origin: string): number;\n', '  weigh(origin: string): number;\n', 'TypeScript: an interface after a brace in a regular expression');
   growBad('bags/bags.go', 'package bags\n\n#if A {\n}\n}\n\ntype Bag struct {\n\tWidth int\n}\n', '\tWidth int\n', '\tHeight int\n', 'a type in a file whose brackets do not add up is not known');
   grow(JAVA, 'package com.example;\n\npublic class Bag\n        implements Sized {\n    int width;\n}\n', '    int width;\n', '    int height;\n', 'Java: a class header over two lines');

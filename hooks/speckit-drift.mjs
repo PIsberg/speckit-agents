@@ -282,9 +282,13 @@ const BODIES = [
 ];
 // #610: the lines of one file without their comments, strings read over as many lines as they hold: line(raw, first)
 // gives the text, and the code, where a string is "" so that nothing in it opens, closes or ends anything. within: the
-// line starts inside a string. first: a string that starts the line is a Python docstring, left out of both. Each
-// character is read once, whatever the line holds.
-const TOKEN = /"""|'''|r#+"|["'`]|\/\*|\/\/|#/g;
+// line starts inside a string. first: a string that starts the line is a Python docstring, left out of both. No line is
+// read more than a fixed number of times, whatever it holds. ended() is false when a string or a comment did not end, or
+// when one ended inside what it interpolates (`"${if (open) "}" else ""}"`), whose quotes are not followed.
+const TOKEN = /"""|'''|r#+"|["'`]|\/\*|\/\/|\/|#/g;
+// A regular expression in JavaScript, and the end of the code it can follow (after a value, / divides).
+const REGEXP = /\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\/[a-z]*/y;
+const BEFORE_REGEXP = /(?:^|[(,=:[!&|?{;]|=>|\b(?:return|typeof|case))\s*$/;
 const CHARACTER = /'(?:\\[^']{1,9}|\\'|[^'\\])'/y;
 function scanner(file) {
   const is = (ext) => new RegExp(`\\.(${ext})$`, 'i').test(file);
@@ -293,6 +297,11 @@ function scanner(file) {
   const hashes = !js && !rs && !cs && !is('go|java|kts?|c|cc|cpp|cxx|h|hpp|swift|scala|dart|groovy');
   const characters = rs || cs || is('go|java|kts?|c|cc|cpp|cxx|h|hpp|swift|scala');
   const triples = py || cs || is('java|kts?|swift|scala|dart|groovy');
+  const nests = rs || is('kts?|swift|scala');
+  // What starts an interpolation in a string, and the brackets it is between.
+  const [starts, opener, closer] = is('swift') ? ['\\(', '(', ')'] : cs ? ['{', '{', '}'] : ['${', '{', '}'];
+  const interpolates = js || cs || is('kts?|swift|scala|dart|groovy');
+  let level = 0; let cut = false;
   // What closes the string or comment the lines are in, whether a backslash escapes it, and whether it is kept.
   let close = null; let escapes = false; let kept = false;
   const end = (s, from) => {
@@ -302,14 +311,34 @@ function scanner(file) {
     }
     return -1;
   };
+  // Where the comment the lines are in ends: in some languages one holds others.
+  const endComment = (s, from) => {
+    const marks = /\/\*|\*\//g; marks.lastIndex = from;
+    for (let m = marks.exec(s); m; m = marks.exec(s)) {
+      if (m[0] === '*/') { if (--level === 0) return marks.lastIndex; } else if (nests) level++;
+    }
+    return -1;
+  };
+  // The brackets open in the string's interpolations, null before the first.
+  let held = null;
+  const hold = (part) => {
+    if (!interpolates) return;
+    const at = held === null ? part.indexOf(starts) : 0;
+    if (at < 0) return;
+    held ??= 0;
+    for (let k = at; k < part.length; k++) held += part[k] === opener ? 1 : part[k] === closer ? -1 : 0;
+  };
   const line = (s, first) => {
-    const within = close !== null && kept; let doc = false; let text = ''; let code = ''; let i = 0; let apostrophe = true;
+    const within = close !== null && kept; let doc = false; let text = ''; let code = ''; let i = 0; let apostrophe = true; let regexp = js;
     const plain = (to) => { text += s.slice(i, to); code += s.slice(i, to); i = to; };
     while (i < s.length) {
       if (close) {
-        const to = end(s, i);
-        if (kept) text += s.slice(i, to < 0 ? s.length : to);
+        const to = close === '*/' ? endComment(s, i) : end(s, i);
+        const part = s.slice(i, to < 0 ? s.length : to);
+        if (kept) { text += part; hold(to < 0 ? part : part.slice(0, -close.length)); }
         if (to < 0) break;
+        if (held) cut = true;
+        held = null;
         i = to; close = null;
         continue;
       }
@@ -318,9 +347,16 @@ function scanner(file) {
       plain(m ? m.index : s.length);
       if (!m) break;
       const t = m[0]; const before = s[i - 1] ?? ' ';
+      if (t[0] === '/' && regexp && BEFORE_REGEXP.test(code.slice(-40))) {
+        REGEXP.lastIndex = i;
+        const m = REGEXP.exec(s);
+        if (m) { text += m[0]; code += '""'; i += m[0].length; continue; }
+        regexp = t.length > 1;
+      }
+      if (t === '/') { plain(i + 1); continue; }
       if (t === '//') { if (slashes && /[\s;,{}()]/.test(before)) break; plain(i + 2); continue; }
       if (t === '#') { if (hashes && (py || /\s/.test(before))) break; plain(i + 1); continue; }
-      if (t === '/*') { if (slashes) { i += 2; close = '*/'; escapes = false; kept = false; } else plain(i + 2); continue; }
+      if (t === '/*') { if (slashes) { i += 2; close = '*/'; level = 1; escapes = false; kept = false; } else plain(i + 2); continue; }
       if (t[0] === "'" && characters) { CHARACTER.lastIndex = i; const c = CHARACTER.exec(s); if (c) { text += c[0]; code += '""'; i += c[0].length; } else plain(i + 1); continue; }
       const raw = t.startsWith('r#');
       if (raw && !rs) { plain(i + 1); continue; }
@@ -344,14 +380,14 @@ function scanner(file) {
     }
     return { text: text.trim(), code: code.trim(), within, doc };
   };
-  return { line, ended: () => close === null };
+  return { line, ended: () => close === null && !cut };
 }
 // The stack of blocks the lines of one file sit in, innermost last: read(code, indent) gives the type body the line is
 // in, or null, then moves the stack past it. A block is open between its brackets, or in Python while the lines are
 // indented deeper than the one that opened it. Inside parentheses a line is in no type's body: it goes on what opened
 // them, but for the lines of Go's import and const blocks. even() is false when a bracket closed what it did not open, or none.
 const CLOSES = { '}': '{', ')': '(', ']': '[' };
-const CONTINUES = /^(implements|extends|permits|where)\b/;
+const CONTINUES = /^(implements|extends|permits|where)\s/;
 function blocks(file) {
   const py = /\.py$/.test(file); const go = /\.go$/.test(file);
   const stack = []; let header = null; let abstract = false; let even = true;
@@ -398,18 +434,19 @@ function statements(file, rows, whole) {
     if (!open) return;
     const { l, code, indent } = open; const long = l.length > LONG;
     const body = stack.read(code, indent);
-    // A def that holds its docstring alone returns None: it signals nothing.
-    if (def && indent <= def.indent) added.push({ ...def, silent: true });
-    def = kind.py && open.added && body !== ABSTRACT_DEF && /^(async\s+)?def\s.*:$/.test(code) ? open : null;
-    // A line that goes on the statement before it is no member.
-    if (open.added) added.push({ ...open, long, body: long || (!kind.py && /[=+*/&|-]$/.test(last)) ? null : body });
+    // A def given a docstring and nothing else returns None: it signals nothing.
+    if (def?.hollow && indent <= def.indent) added.push({ ...def, silent: true });
+    def = kind.py && open.added && body !== ABSTRACT_DEF && /^(async\s+)?def\s.*:$/.test(code) ? { ...open } : null;
+    // A line that goes on the statement before it is no member, but for a Go constraint's (`~int |`).
+    const goesOn = !kind.py && /[=+*/&|<>?:%^!~.-]$/.test(last) && !(kind.go && last === '|');
+    if (open.added) added.push({ ...open, long, body: long || goesOn ? null : body });
     last = code.slice(-1);
     open = null; depth = 0;
   };
   for (const row of rows) {
     if (!whole && !row.added) { flush(); scan = scanner(file); stack = blocks(file); def = null; last = ''; continue; }
     const { text, code, within, doc } = scan.line(row.text, whole && !open && last === ':');
-    if (doc) last = '';
+    if (doc) { last = ''; if (def && row.added) def.hollow = true; }
     if (!text || (!kind.py && text[0] === '#') || (!whole && /^\*/.test(text))) continue;
     // Lines that were there are joined apart from the added ones, so that neither carries the other.
     if (open && open.added !== row.added) flush();
@@ -422,7 +459,7 @@ function statements(file, rows, whole) {
     if (!depth || /\{$/.test(code) || open.n >= 8 || open.l.length > LONG || (open.n === 1 && (!/[(,]$/.test(code) || (kind.go && GO_BLOCK.test(code))))) flush();
   }
   flush();
-  if (def && whole) added.push({ ...def, silent: true });
+  if (def?.hollow && whole) added.push({ ...def, silent: true });
   return { added, sound: scan.ended() && stack.even() };
 }
 // git show gives each file whole, or its hunks alone when that is more than 64 MB.
