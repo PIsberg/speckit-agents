@@ -81,7 +81,7 @@ function commitsAfterBase(repo) {
 // Every production line the commit adds is blank, a comment, an opening line (a signature ending in `{`),
 // closing brackets, or carries "not implemented" outside a trailing comment, and at least one does: a
 // commit labelled stub that writes a real statement is production code.
-// The gate's own rule (stubCommit in hooks/speckit-drift.mjs) also takes TypeScript declaration lines as stubs (#581).
+// The gate's own rule (notStub in hooks/speckit-drift.mjs) also takes TypeScript declaration lines as stubs (#581).
 // This scorer keeps the signal rule alone on purpose: the eval's scratch repo is src/math.js, with no TypeScript.
 function stubOnly(repo, hash) {
   const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', 'src/'], { cwd: repo, encoding: 'utf8' });

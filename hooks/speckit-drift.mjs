@@ -191,9 +191,9 @@ const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|
 // body, as a Java, Kotlin, C#, Python, Go or Rust stub pass writes them. A signature or a signal over several lines is
 // read as one line: a line that ends with ( or , inside its parentheses is joined with the next ones until they close
 // (at most 8 lines, never past a line that opens a block, and a parenthesis in a double-quoted string is not counted).
-// Runtime code, in any file, still counts. Not read as a stub, since only the type around them tells them from code
-// (#608): a field of a Go or Rust struct or of a Python class, an enum's constants on lines of their own, a Go
-// interface's methods.
+// Runtime code, in any file, still counts. A member that only the type around it tells from code is read by that type's
+// body (#608, BODIES below). Not read as a stub: such a member added to a type that exists, since its hunk shows no line
+// around it, and a field or an enum constant with a value or an argument.
 const TS_FILE = /\.[cm]?tsx?$/;
 const JS_FILE = /\.[cm]?[jt]sx?$/;
 const DECLARATION = [
@@ -224,24 +224,63 @@ const ANY_DECLARATION = [
 // A signature with no body and no modifier (`int size(List<String> bags);`). In JavaScript and TypeScript, which have
 // none in that form, the same shape is a call (`void launch(1);`, `export default createApp(config);`).
 const SIGNATURE = /^(?!(return|throw|new|await|yield|else|case|do|delete|typeof|goto|puts|print|echo|raise|assert|not)\b)([\w$<>[\]?,.@]+\s+)+[\w$]+\s*\([^=]*\)\s*(throws\s+[\w.,\s]+)?;$/;
+// #608: the type bodies whose members look like code outside them (`width: w,` is a line of a Rust struct literal,
+// `launch(x)` a call in Go, `SMALL,` an array element): the files, the line that opens the body, without its brace, and
+// the members. nested is the body an opening line inside this one starts when it opens no type of its own (the fields of
+// a Rust enum's variant). The first entry that fits is taken.
+const RUST_PUB = '(?:pub(?:\\([\\w:]+\\))?\\s+)?';
+const RUST_FIELDS = { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}(struct|union)\\s[^;]*$`), member: new RegExp(`^${RUST_PUB}(r#)?\\w+\\s*:\\s*[^=]+$`) };
+const BODIES = [
+  { file: /\.go$/, opens: /\bstruct$/, member: /^[\w.*,[\]{}<>\s-]+(\bfunc\s*\([^=]*)?(`[^`]*`|"[^"]*")?$/ },
+  { file: /\.go$/, opens: /\binterface$/, member: /^(\w+\s*\([^=]*|[\w.*~|[\],\s]+)$/ },
+  RUST_FIELDS,
+  { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}enum\\s[^;]*$`), member: /^\w+\s*(\([^=]*\)|\{[^=]*\})?,?$/, nested: RUST_FIELDS },
+  { file: /\.py$/, opens: /^class\s/, member: /^(pass|\.\.\.|(?!(else|try|finally)\b)\w+\s*:\s*[^=()]+)$/ },
+  { file: /./, opens: new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;]*$`), member: /^[\w$]+(\s*,\s*[\w$]+)*\s*[,;]?$/ },
+  { file: /\.(java|cs)$/, opens: new RegExp(`^${MODIFIERS}(class|record|struct)\\s+[\\w$][^=;]*$`), member: /^[\w$<>[\]?,.\s]+\s[\w$]+;$/ },
+];
+// The stack of blocks the lines of one hunk sit in, innermost last: read(line, indent) gives the type body the line is
+// in, or null, then moves the stack past it. A block is open between its braces (none counted in a string or a
+// character), or in Python while the lines are indented deeper than the one that opened it.
+function blocks(file) {
+  const py = /\.py$/.test(file);
+  const stack = []; let header = null;
+  const bodyOf = (l) => BODIES.find((b) => b.file.test(file) && b.opens.test(l)) ?? null;
+  return (l, indent) => {
+    if (py) while (stack.length && stack.at(-1).indent >= indent) stack.pop();
+    const inside = stack.at(-1)?.body ?? null;
+    if (py) { if (l.endsWith(':')) stack.push({ indent, body: bodyOf(l) }); return inside; }
+    const bare = l.replace(/"(?:\\.|[^"\\])*"|`[^`]*`|'(?:\\.|[^'\\])'/g, '""');
+    const before = bare.replace(/\s*\{$/, '');
+    // A brace on a line of its own opens what the line before it named (C#).
+    const opened = before ? bodyOf(before) ?? inside?.nested ?? null : header;
+    for (const [i, c] of [...bare].entries()) {
+      if (c === '{') stack.push({ body: i === bare.length - 1 ? opened : null });
+      else if (c === '}') stack.pop();
+    }
+    header = bare === before ? opened : null;
+    return inside;
+  };
+}
 // null when the commit is a stub, or what it adds that is none, worded for the finding: the first added line that is
 // not a stub's, quoted, or that no line of it is.
 function notStub(repo, hash, prodFiles) {
   const r = spawnSync('git', ['show', '--format=', '-U0', hash, '--', ...prodFiles], { cwd: repo, encoding: 'utf8' });
   if (r.status !== 0) return 'nothing git show could read';
-  const lines = []; let ts = false; let js = false; let open = null; let depth = 0;
-  const flush = () => { if (open) lines.push(open); open = null; depth = 0; };
+  const lines = []; let file = ''; let ts = false; let js = false; let read = blocks(''); let open = null; let depth = 0;
+  const flush = () => { if (open) lines.push({ ...open, body: read(open.l, open.indent) }); open = null; depth = 0; };
   const parens = (l) => { const bare = l.replace(/"(?:\\.|[^"\\])*"/g, '""'); return (bare.match(/\(/g) ?? []).length - (bare.match(/\)/g) ?? []).length; };
   for (const raw of (r.stdout ?? '').split(/\r?\n/)) {
-    if (raw.startsWith('+++ ')) { flush(); ts = TS_FILE.test(raw); js = JS_FILE.test(raw); continue; }
-    if (raw.startsWith('@@')) { flush(); continue; }
+    // git ends a path that has a space with a tab, and quotes one that is not ASCII.
+    if (raw.startsWith('+++ ')) { flush(); file = raw.replace(/["\t]+$/, ''); ts = TS_FILE.test(file); js = JS_FILE.test(file); continue; }
+    if (raw.startsWith('@@')) { flush(); read = blocks(file); continue; }
     if (!raw.startsWith('+')) continue;
     const l = raw.slice(1).trim().replace(/\s(\/\/|#).*$/, '').trim();
     if (!l || /^(\/\/|\/\*|\*|#)/.test(l)) continue;
     // No stub line is this long (a minified file, a line of data): code, and no pattern runs on it, since several are
     // quadratic on a line they do not match (0.9 MB with an unclosed quote took the string pattern below 5 minutes).
     if (l.length > 2000) { flush(); lines.push({ l, long: true }); continue; }
-    open = open ? { l: `${open.l} ${l}`, ts, js, n: open.n + 1 } : { l, ts, js, n: 1 };
+    open = open ? { ...open, l: `${open.l} ${l}`, n: open.n + 1 } : { l, ts, js, n: 1, indent: raw.slice(1).search(/\S/) };
     depth = Math.max(0, depth + parens(l));
     // A line that opens a block ends the join, so a callback's body is read line by line, as before #606. A join opens
     // only on a line that ends inside its parentheses: a whole statement with a ( in a string stands alone, so a signal
@@ -251,7 +290,7 @@ function notStub(repo, hash, prodFiles) {
   flush();
   const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
   const structure = ({ l }) => /\{$/.test(l) || /^[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('='));
-  const declaration = ({ l, ts: t, js: j }) => (t && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
+  const declaration = ({ l, ts: t, js: j, body }) => body?.member.test(l) || (t && DECLARATION.some((re) => re.test(l))) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
   const bad = lines.find((x) => x.long || !(signal(x) || structure(x) || declaration(x)));
   if (bad) return `"${bad.l.length > 80 ? `${bad.l.slice(0, 77)}...` : bad.l}"`;
   return lines.some((x) => signal(x) || declaration(x)) ? null : 'no not-implemented signal and no declaration';

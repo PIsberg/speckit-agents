@@ -60,9 +60,10 @@ Traps already met:
   interfaces, `declare`, signatures) count as stubs (#581), and so in any language do imports, package lines,
   annotations, type and function headers, bodyless signatures, members with no value and each language's
   not-implemented signal (`NotImplementedError`, `UnsupportedOperationException`, `TODO()`, `unimplemented!()`);
-  runtime code does not (#606). A finding names the commit, and for a `stub:` one the line it read as code. Still read
-  as code: a field of a Go or Rust struct or of a Python class, an enum constant on a line of its own and a Go
-  interface's method (#608), so a scratch repo's stub that needs one gets the finding.
+  runtime code does not (#606). A finding names the commit, and for a `stub:` one the line it read as code. A field of a
+  Go or Rust struct or of a Python class, an enum constant and a Go interface's method count as stubs inside a type
+  the commit adds (#608); added to a type that exists they are still read as code, since the hunk does not show the
+  type, so a scratch repo's stub that needs one gets the finding.
 - A fresh `CODEX_HOME` syncs OpenAI's curated plugins with a `git fetch` from github.com, which can hold
   `codex exec`'s exit until it ends: 14 s of a 15 s session unloaded, past the 150 s limit with four suites at once
   (measured 2026-12-13, Codex 0.166.0). `test/e2e-codex.test.mjs` sets `[features] plugins = false` and fails a
