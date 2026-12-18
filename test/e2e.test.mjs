@@ -196,6 +196,10 @@ const unseenWrite = (rel, text = '1', append = false) => call('Bash', {
 const agent = (type, marker) => call('Agent', { description: type, subagent_type: type, prompt: `${marker}: go`, run_in_background: false });
 
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p?.type === 'text').map((p) => p.text).join('\n') : '');
+// A sender's first message without its system reminders: from about 2.1.352, auto mode copies the launching session's
+// prompt into a subagent's first message as one ("Background recorded in the coordinator session"), so every agent
+// would read as the main session.
+const ownWords = (text) => text.replace(/<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder\b[^>]*>/g, '');
 // Every string a request shows the model, tool results and hook feedback included.
 const strings = (v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
 const shown = (req) => strings(req?.messages ?? []).join('\n');
@@ -266,7 +270,7 @@ async function session({ repo, cfg }, script, { permissionMode = 'bypassPermissi
       let b = {};
       try { b = JSON.parse(body); } catch { /* answered like an unknown sender */ }
       let next = say('done');
-      const first = textOf((b.messages ?? []).find((m) => m.role === 'user')?.content);
+      const first = ownWords(textOf((b.messages ?? []).find((m) => m.role === 'user')?.content));
       const who = senders.find((k) => first.includes(k));
       if (textOf(b.system).includes('security monitor')) next = say('<severity>0</severity>');
       else if (compacting(b)) { compactions++; next = say(`<summary>${who ?? 'a session'}: earlier turns compacted</summary>`); }

@@ -53,6 +53,10 @@ Traps already met:
   `test/`, `tools/` or `docs/media/` that names no `core.hooksPath` on its line or the next (#574).
 - The session inherits the test runner's environment. `fakeEnv` drops `CLAUDE*`, `ANTHROPIC_*`, `AI_AGENT` and
   `NODE_TEST_CONTEXT`; with the last one set, a `node --test` inside the session runs no test file and passes.
+- The fake API tells the senders apart by a marker in their first message, read without its system reminders: since
+  a release of December 2026, Claude Code's auto mode copies the launching session's prompt into a subagent's first message as one, and
+  every agent was taken for the main session (7 cases red, 2026-12-18). The agent's transcript holds that copy as an
+  `attachment` entry, so its first `user` entry, which the hook reads, is still its own prompt.
 - A scripted shell command runs on Linux, macOS and Windows. BSD sed reads `sed -i 's/../../' file` as a backup
   suffix and changes nothing; edit files with Read and Edit, or with `node -e`.
 - spec-gatekeeper's test-first check refuses a stub committed with the tests, or without a `stub:` subject: the
