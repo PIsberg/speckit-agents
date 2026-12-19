@@ -36,7 +36,7 @@ many tests it has: README, [Test suite](../README.md#test-suite). How to write a
 
 - README, [Live check](../README.md#live-check): after changing a hook's command, event or matcher.
 - `node tools/live-board.mjs [pane|memory|breakdown] [<work folder>]`: after changing what the board draws or what its buttons
-  do. Needs vhs, ffmpeg, git and `claude` on `PATH`, and on Windows a vhs 0.x release with ttyd (vhs 2 is refused
+  do. Needs vhs, ffmpeg, git and `claude` on `PATH`, and on Windows vhs 2.0.1 or later (2.0.0 is refused
   there, #568); about 70 s; no model calls.
 - `node tools/drift.mjs`: finished features' test tasks against the tests as they are now, no model
   ([Checking old features for drift](../README.md#checking-old-features-for-drift)).
@@ -54,7 +54,7 @@ many tests it has: README, [Test suite](../README.md#test-suite). How to write a
 - `.github/workflows/test.yml`: `npm test` on Linux, macOS and Windows, from a checkout with the whole history
   (`fetch-depth: 0`, which the drift check's run on this repository needs, #572), with the oldest supported Claude Code
   (`package.json` `config.claudeCode`, moved by hand) and the Codex CLI of `config.codex`, both required; then
-  the lint on Linux; and a `live-board` job on Linux (macOS off for now, #605), with the mod's type-check on Linux.
+  the lint on Linux; and a `live-board` job on Linux and macOS, with the mod's type-check on Linux.
 - `.github/workflows/latest.yml`: the same jobs weekly on the newest Claude Code and Node (#381).
 - `.github/workflows/full-run.yml`: a whole run with real models; manual, weekly, or on the `e2e` label, and
   skipped until `FULL_RUN_ENABLED` and the key are set.

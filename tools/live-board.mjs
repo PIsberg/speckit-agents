@@ -25,11 +25,11 @@
 //     [SHARED] or [US<n>]; the tape opens `/speckit-board`, ticks a task from Claude Code's own `!` shell and refreshes.
 //     B1: the pane lists the epic, Shared work and the stories by priority; B2: each group's count; B3: the next task,
 //     and no phase heading of tasks.md; B4: the tick and a refresh raise the story's count.
-// Needs vhs, git and claude on PATH, and ffmpeg (vhs 2 refuses to start without it); vhs runs pwsh on Windows. On
-// Windows use a vhs 0.x release with ttyd: vhs 2.0.0 there leaves stale cells on the screen, so L4 fails on a status
-// line the session drew, and the tool refuses vhs 2 there (#568). Exits 1 if a check fails.
+// Needs vhs, git and claude on PATH, and ffmpeg (vhs 2 refuses to start without it); vhs runs pwsh on Windows. vhs
+// 2.0.0 leaves stale cells on the screen there, so L4 fails on a status line the session drew: the tool refuses it on
+// Windows, and 2.0.1 has the fix (#568, #592). Exits 1 if a check fails.
 // Last run 2026-12-13 against Claude Code 2.1.346, with vhs 0.12.1 on Windows and 2.0.0 on Linux; CI's live-board job
-// runs it on Linux with the versions .github/workflows/test.yml pins (macOS off for now, #605).
+// runs it on Linux and macOS with the versions .github/workflows/test.yml pins.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -69,7 +69,8 @@ export const probeColumns = (text) => {
 const TYPED = 'remember the milk';
 const SEEDED = 60;
 // Only the pane's rows count: its edge is the │ before them, and the command's answer in the transcript lists the same prompts.
-const MEMORY_ID = /│\s*[○✓–]\s+(p\d+)\b/g;
+// [^\S\r\n] and not \s: a blank pane row is a bare │, and \s would read on into the transcript's row on the next line (#592).
+const MEMORY_ID = /│[^\S\r\n]*[○✓–][^\S\r\n]+(p\d+)\b/g;
 const idsOf = (screen) => new Set([...screen.matchAll(MEMORY_ID)].map((m) => m[1]));
 
 // The resume row (013 FR-008): open count, newest open prompt, feature and its next step.
@@ -81,8 +82,8 @@ const RESUMED = `seeded prompt ${SEEDED}`;
 // screen that still draws the band draws the row, since a prompt was sent (#545).
 function memoryVerdicts(all) {
   const typed = all.findIndex((s) => s.includes(`❯ ${TYPED}`));
-  const panes = all.map((s, i) => [s, i]).filter(([s, i]) => typed >= 0 && i > typed && /│\s*MEMORY/.test(s));
-  const open = new RegExp(`│\\s*○\\s+p\\d+\\b.*${TYPED}`);
+  const panes = all.map((s, i) => [s, i]).filter(([s, i]) => typed >= 0 && i > typed && /│[^\S\r\n]*MEMORY/.test(s));
+  const open = new RegExp(`│[^\\S\\r\\n]*○[^\\S\\r\\n]+p\\d+\\b.*${TYPED}`);
   const first = panes[0]?.[0];
   const last = panes.at(-1)?.[0];
   const rows = typed >= 0 ? all.slice(0, typed + 1).map((s) => RESUME_ROW.exec(s)).filter(Boolean) : [];
@@ -316,13 +317,13 @@ function vhs(tapeFile, work, env) {
 // pixels that gives COLUMNS columns. 1692 pixels gave 140 on Windows 11. A probe that shows no typed line is
 // run again; when none gives COLUMNS the run fails with the readings, never with a width it did not probe (#408).
 // #568: vhs 2.0.0 on Windows drew stale cells over the status line (L4 "status line: none") where 0.12.1, and 2.0.0
-// on Linux, passed L3 to L6 on the same Claude Code (2.1.346, 2026-12-13). Any vhs 2 or later is refused on Windows
-// until one is seen to pass there; an unreadable version is let through. docs/media/record.mjs refuses it too (#592),
-// so the message names no check of this tool's.
+// on Linux, passed L3 to L6 on the same Claude Code (2.1.346, 2026-12-13). It misread the window title `✳ Claude Code`;
+// 2.0.1 reads it and passes L4 and B4 on Windows, where 2.0.0 failed both beside it (2.1.353, 2026-12-19, #592). An
+// unreadable version is let through. docs/media/record.mjs refuses it too, so the message names no check of this tool's.
 export function vhsProblem(versionText, platform) {
   const m = /v(\d+)\.(\d+)\.(\d+)/.exec(versionText ?? '');
-  if (platform !== 'win32' || !m || Number(m[1]) < 2) return null;
-  return `vhs ${m[1]}.${m[2]}.${m[3]} on Windows leaves stale cells on the screen (drawn over the status line, among others); use a vhs 0.x release with ttyd there (#568)`;
+  if (platform !== 'win32' || m?.[0] !== 'v2.0.0') return null;
+  return 'vhs 2.0.0 on Windows leaves stale cells on the screen (drawn over the status line, among others); use vhs 2.0.1 or later there (#568)';
 }
 
 export async function widthFor(work, env, start = 1692, run = vhs) {
