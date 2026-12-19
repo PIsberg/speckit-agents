@@ -73,9 +73,18 @@ Words this repository uses in a sense of its own. Where a README section explain
   TypeScript file, declaration lines (a type, an interface, a `declare` line, a property or method signature) need no
   signal: they have no body to throw from (#581). In any language, so are imports, package and `mod` lines, annotations,
   a type's or a function's header, a signature with no body and a field or property with a type and no value (#606),
-  and, where the commit adds the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
-  class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608). Runtime code still counts as production code, and so does such a member
-  added to a type that exists, or one with a value or an argument.
+  and, inside the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
+  class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608), whether the commit adds the
+  type or the type was there (#610). So are an enum member set to a literal, `iota` or `auto()`, or given literal
+  arguments, a Go constant in a `const` block set to a literal of a type the package names, a line of a Go import block,
+  a Python docstring, and the `...` body of a `Protocol`'s method or one under `@abstractmethod` (#610). Runtime code
+  still counts as production code, and so do a field with a value, an enum member whose value is computed, and a Python
+  function that holds its docstring alone. In a file whose brackets do not add up (C code under an `#if`), that has a
+  string inside another's interpolation (a template in a template) or
+  past 64 MB, the added lines are read alone, and a member added to a type that was there is code. A line of a
+  TypeScript object literal that is assigned, returned, exported, or opened right after a `(`, a `[` or an argument is
+  code too, unless the call or array holds the not-implemented signal or the literal is a decorator's (#611); one opened
+  after `||` or `?`, or in JSX, is not seen.
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's

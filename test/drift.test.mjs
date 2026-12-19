@@ -676,18 +676,30 @@ test('drift (#581): type declarations in a stub: commit are no production code; 
 test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is no production code; runtime code in it still is', () => {
   const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
   const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
+  // One git fast-import writes each repo's five commits: with a git process for each step the cases took 3 minutes.
+  const EMPTY = initRepo(fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-empty-')), '-b', 'main', '--template=');
   const mk = (base, stubFiles) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-jvm-'));
+    fs.cpSync(EMPTY, dir, { recursive: true });
+    let stream = ''; let at = 1700000000;
+    const data = (text) => `data ${Buffer.byteLength(text)}\n${text}\n`;
     const commit = (m, files) => {
-      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
-      git(dir, 'add', '-A'); git(dir, 'commit', '-qm', m);
+      stream += `commit refs/heads/main\ncommitter t <t@example.invalid> ${at++} +0000\n${data(m)}`;
+      for (const [rel, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text);
+        stream += `M 100644 inline ${rel}\n${data(text)}`;
+      }
+      stream += '\n';
     };
-    initRepo(dir, '-b', 'main');
     commit('root', { 'README.md': '# app\n', ...base });
     commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
     commit('stub: T002', stubFiles);
     commit('test: failing', { 'src/test/java/com/example/BagRulesTest.java': TEST_BODY });
-    commit('feat: sum', Object.fromEntries(Object.keys(stubFiles).map((rel) => [rel, `${fs.readFileSync(path.join(dir, rel), 'utf8')}// built\n`])));
+    commit('feat: sum', Object.fromEntries(Object.entries(stubFiles).map(([rel, text]) => [rel, `${text}// built\n`])));
+    for (const [args, input] of [[['fast-import', '--quiet'], stream], [['read-tree', 'HEAD'], '']]) {
+      const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', input });
+      assert.equal(r.status, 0, r.stderr);
+    }
     return drift(dir, opts);
   };
   const JAVA = 'src/main/java/com/example/BagRules.java';
@@ -747,9 +759,149 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'app/bags.py': 'class Bag:\n    LIMITS: dict[str, int] = {\n        "cabin": {\n            small: launch,\n        },\n    }\n' }, 'small: launch,', 'Python: a nested dict in a class body');
   adds({ 'src/config.ts': 'export const config = {\n  inner: {\n    width: 55,\n  },\n};\n' }, 'width: 55,', 'TypeScript: an object literal');
   const hunks = { 'bags/bags.go': 'package bags\n\ntype Old struct {\n\tWidth int\n}\n\nfunc Run() int {\n\tprepare()\n\treturn 1\n}\n' };
-  assert.match(one(hunks, { 'bags/bags.go': hunks['bags/bags.go'].replace('type Old', 'type Bag').replace('return 1', 'return total') }, 'Go: a later hunk of the file'), /it adds "return total"/, 'a hunk starts outside every block');
-  // A member added to a type that exists comes in a hunk with nothing around it, and stays code.
-  one({ 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n}\n' }, { 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n\tHeight int\n}\n' }, 'Go: a field added to a struct that exists');
+  assert.match(one(hunks, { 'bags/bags.go': hunks['bags/bags.go'].replace('type Old', 'type Bag').replace('return 1', 'return total') }, 'Go: a later hunk of the file'), /it adds "return total"/, 'a line added to a function is in no type');
+  // #610: a member added to a type that exists: the type around it is in the file, not among the added lines.
+  const grow = (rel, from, at, line, why) => none({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
+  const growBad = (rel, from, at, line, why) => {
+    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
+    assert.ok(p.includes(`it adds "${line.trim()}"`), `${why}: ${p}`);
+  };
+  const GO = 'package bags\n\nimport (\n\t"fmt"\n)\n\ntype Bag struct {\n\tWidth int\n}\n\nfunc (b Bag) Print() {\n\tfmt.Println(b.Width)\n}\n';
+  grow('bags/bags.go', GO, '\tWidth int\n', '\tHeight int\n', 'Go: a field added to a struct that exists');
+  grow('bags/bags.go', GO, '\t"fmt"\n', '\t"errors"\n', 'Go: an import added to a block that exists');
+  growBad('bags/bags.go', GO, '\tfmt.Println(b.Width)\n', '\tlaunch(b)\n', 'Go: a call added to a function that exists');
+  const PY = 'class Bag:\n    width: int\n\n    def size(self) -> int:\n        total = 1\n        return total\n';
+  grow('app/bags.py', PY, '    width: int\n', '    height: int\n', 'Python: a field added to a class that exists');
+  growBad('app/bags.py', PY, '        total = 1\n', '        height: int\n', 'Python: a line added to a method that exists');
+  growBad('app/bags.py', PY, '    width: int\n', '    height: int = compute()\n', 'Python: a field with a computed value added to a class that exists');
+  grow('src/bags.rs', 'pub struct Bag {\n    width: u32,\n}\n', '    width: u32,\n', '    height: u32,\n', 'Rust: a field added to a struct that exists');
+  growBad('src/bags.rs', 'fn make() -> Bag {\n    Bag {\n        width: 1,\n    }\n}\n', '        width: 1,\n', '        height: h,\n', 'Rust: a line added to a struct literal that exists');
+  grow('src/main/java/com/example/Size.java', 'package com.example;\n\npublic enum Size {\n    SMALL,\n    LARGE\n}\n', '    SMALL,\n', '    MEDIUM,\n', 'Java: a constant added to an enum that exists');
+  growBad('src/config.ts', 'export const limits = {\n  width: 55,\n};\n', '  width: 55,\n', '  height: 40,\n', 'TypeScript: a value added to an object literal that exists');
+  growBad('src/labels.ts', "export const labels = {\n  close: 'a } b',\n  width: 55,\n};\n", '  width: 55,\n', '  height: 40,\n', 'TypeScript: a brace in a single-quoted string closes no literal');
+  // A file with more text than git show's default buffer holds is read too, and a line too long to read is no reason.
+  const big = `package bags\n\n${'// filler filler filler filler filler\n'.repeat(60000)}var data = "${'x'.repeat(5000)}"\n\ntype Bag struct {\n\tWidth int\n}\n`;
+  grow('bags/bags.go', big, '\tWidth int\n', '\tHeight int\n', 'Go: a field added in a file of 2 MB with a long line');
+  // #610: an enum member whose value is a literal, which no code computes.
+  none({}, { 'src/size.ts': 'export enum Size {\n  Small = \'small\',\n  Large = "large",\n  Other = 3,\n  Flag = 1 << 4,\n}\n', 'src/Size.cs': 'public enum Size\n{\n    Small = 1,\n    Large = 0x10\n}\n', 'src/size.rs': 'pub enum Size {\n    Small = 1,\n    Large = -2,\n}\n' }, 'TypeScript, C# and Rust: enum members with a literal value');
+  none({}, { 'app/size.py': 'import enum\nfrom enum import Enum, auto\n\n\nclass Size(Enum):\n    SMALL = "small"\n    LARGE = 2\n    OTHER = auto()\n\n\nclass Flag(str, enum.Enum):\n    ON = \'on\'\n\n\nclass Bits(enum.IntFlag):\n    A = enum.auto()\n' }, 'Python: Enum members');
+  none({}, { 'bags/size.go': 'package bags\n\ntype Size int\n\nconst (\n\tSmall Size = iota + 1\n\tMedium\n\tLarge\n\t_\n)\n\nconst (\n\tKB = 1 << (10 * (iota + 1))\n\tMB\n)\n\ntype Color string\n\nconst (\n\tRed Color = "red"\n\tBlue Color = "blue"\n\tA Color = "a"\n\tB Color = "b"\n\tC Color = "c"\n\tD Color = "d"\n\tE Color = "e"\n\tF Color = "f"\n\tG Color = "g"\n)\n' }, 'Go: const blocks that enumerate a type, one longer than a join');
+  none({}, { 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(55, "s"),\n    LARGE(\n        70,\n        "l");\n\n    private final int width;\n    private final String label;\n\n    Size(int width, String label) {\n        this.width = width;\n        this.label = label;\n    }\n}\n', 'src/main/kotlin/Size.kt': 'enum class Size(val width: Int) {\n    SMALL(55),\n    LARGE(70)\n}\n' }, 'Java and Kotlin: enum constants with literal arguments, and the constructor that stores them');
+  adds({ 'src/size.ts': 'export enum Size {\n  Small = compute(),\n}\n' }, 'Small = compute(),', 'TypeScript: an enum member that runs code');
+  adds({ 'src/size.ts': 'export enum Size {\n  Small = `a${compute()}`,\n}\n' }, 'Small = `a${compute()}`,', 'TypeScript: an enum member whose template runs code');
+  adds({ 'app/size.py': 'class Size(Enum):\n    SMALL = compute()\n' }, 'SMALL = compute()', 'Python: an Enum member that runs code');
+  adds({ 'app/size.py': 'class Size(Base):\n    SMALL = 2\n' }, 'SMALL = 2', 'Python: a class attribute with a value is no Enum member');
+  adds({ 'app/size.py': 'class Size(Enum):\n    def rank(self):\n        rank = 2\n' }, 'rank = 2', 'Python: a line of an Enum\'s method');
+  adds({ 'bags/rate.go': 'package bags\n\nconst (\n\tRate = 0.25\n)\n' }, 'Rate = 0.25', 'Go: a constant with a value and no type enumerates nothing');
+  adds({ 'bags/rate.go': 'package bags\n\nfunc F() {\n\tcount = iota\n}\n' }, 'count = iota', 'Go: the same shape outside a const block');
+  adds({ 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(55);\n\n    Size(int width) {\n        this.width = width * 2;\n    }\n}\n' }, 'this.width = width * 2;', 'Java: an enum constructor that computes');
+  adds({ 'src/main/java/com/example/Bag.java': 'package com.example;\n\npublic class Bag {\n    void widen(int width) {\n        this.width = width;\n    }\n}\n' }, 'this.width = width;', 'Java: a setter is no enum constructor');
+  adds({ 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL;\n\n    void widen(int width) {\n        this.width = width;\n    }\n}\n' }, 'this.width = width;', 'Java: nor is a setter in an enum');
+  // #610: a Python Protocol's or abstract class's method, whose body is the three dots, and docstrings.
+  none({}, { 'app/sizer.py': '"""Sizes of bags.\n\nreturn nothing: see # 5\n"""\nfrom abc import ABC, abstractmethod\nfrom typing import Protocol\n\n\nclass Sizer(Protocol):\n    """Sizes a bag."""\n\n    def size(self, origin: str) -> int: ...\n\n    def weigh(\n        self,\n        origin: str,\n    ) -> int:\n        """Weighs it. # not a comment"""\n        ...\n\n\nclass Base(ABC):\n    r\'\'\'A base.\n    It has = two lines.\n    \'\'\'\n\n    @abstractmethod\n    def size(self) -> int:\n        "One line."\n        ...\n\n\nclass Meta(metaclass=abc.ABCMeta):\n    @abc.abstractmethod\n    async def size(self) -> int:\n        ...\n' }, 'Python: Protocol and abstract methods, docstrings');
+  grow('app/sizer.py', 'class Sizer(Protocol):\n    def size(self) -> int: ...\n', '    def size(self) -> int: ...\n', '    def weigh(self) -> int: ...\n', 'Python: a method added to a Protocol that exists');
+  adds({ 'app/sizer.py': 'class Sizer:\n    def size(self) -> int:\n        ...\n' }, '...', 'Python: a method of an ordinary class that silently returns None');
+  adds({ 'app/sizer.py': 'class Sizer(Protocol):\n    def size(self) -> int:\n        if x:\n            ...\n' }, 'if x:', 'Python: code in a Protocol\'s method');
+  adds({ 'app/sizer.py': 'class Sizer(Protocol):\n    """Sizes."""; launch()\n' }, '; launch()', 'Python: code after a docstring');
+  adds({ 'app/sizer.py': 'class Sizer:\n    width: int\n    """Sizes."""\n' }, '"""Sizes."""', 'Python: a string that opens no block is no docstring');
+  // Review of #610: a line that was there and is misread moves no added line into a type it is not in.
+  const swap = (rel, from, at, line, why, bad = line.trim()) => {
+    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => line) }, why);
+    assert.ok(p.includes(`it adds "${bad}"`), `${why}: ${p}`);
+  };
+  const PROMPT = 'PROMPT = """Summarise the bag.\nAnswer:\n"""\n\n\nclass Bag:\n    width: int\n';
+  growBad('app/prompts.py', PROMPT, '    width: int\n', '    total = launch(width)\n', 'Python: code after a string whose line ends in a colon');
+  grow('app/prompts.py', PROMPT, '    width: int\n', '\n\ndef size(origin):\n    raise NotImplementedError\n', 'Python: a stub after such a string');
+  swap('app/prompts.py', PROMPT, 'Answer:\n', 'Result: str\n', 'Python: a line of a string that is no docstring');
+  swap('src/query.ts', 'export const query = `\nwidth\n`;\n', 'width\n', 'height: number;\n', 'TypeScript: a line of a template is data, whatever its shape');
+  adds({ 'app/bags.py': 'def size(origin):\n    """Size of the bag."""\n' }, 'def size(origin):', 'Python: a function that holds its docstring alone returns None');
+  adds({ 'app/bags.py': 'class Bag:\n    def size(self):\n        """Size.\n\n        Of the bag.\n        """\n\n    width: int\n' }, 'def size(self):', 'Python: so does a method');
+  const PARSE = (cond) => `package com.example;\n\npublic class Bag {\n    private int total;\n\n    int parse(String line) {\n        if (${cond}) {\n            return 0;\n        }\n        throw new UnsupportedOperationException();\n    }\n}\n`;
+  for (const cond of ['line.contains(" // ")', 'line.contains("Bag #")', 'line.equals(" /* ")', "line.charAt(0) == '\"'"]) swap(JAVA, PARSE(cond), '        throw new UnsupportedOperationException();\n', '        return total;\n', `Java: a line after ${cond}`);
+  for (const text of ['String close = "x"; /* matches } */', '/* an unmatched\n           } in a comment */', 'String close = """\n            }\n            """;']) swap(JAVA, PARSE('done').replace('        if', () => `        ${text}\n        if`), '        throw new UnsupportedOperationException();\n', '        return total;\n', `Java: a line after ${text}`);
+  swap('src/main/kotlin/Size.kt', 'enum class Size {\n    SMALL;\n\n    fun label(): String {\n        if (name == "Bag #1") {\n            return "x"\n        }\n        TODO()\n    }\n}\n', '        TODO()\n', '        launch()\n', 'Kotlin: a call after a string with a #');
+  for (const param of ['sep=" # "', 'n=10 // 2']) swap('app/size.py', `class Size(Enum):\n    SMALL = 1\n\n    def half(self, ${param}):\n        raise NotImplementedError\n`, '        raise NotImplementedError\n', '        total = 5\n', `Python: a line of an Enum's method with ${param}`);
+  swap('src/main/java/com/example/Size.java', 'package com.example;\n\npublic enum Size {\n    SMALL(\n        55,\n        "s");\n}\n', '        55,\n', '        compute(),\n', 'Java: a line added inside a constant\'s arguments');
+  swap('src/main/java/com/example/Size.java', 'package com.example;\n\npublic enum Size {\n    SMALL;\n\n    private static final int LIMIT =\n        55;\n}\n', '        55;\n', '        compute(5);\n', 'Java: a line that goes on after an =');
+  swap(JAVA, 'package com.example;\n\npublic class Bag {\n    void run() {\n        log(\n            "not implemented",\n            a);\n    }\n}\n', '            a);\n', '            compute());\n', 'Java: a signal that was there does not cover a line added to it');
+  adds({ 'src/main/kotlin/Size.kt': 'enum class Size(val label: String) {\n    SMALL("${compute()}")\n}\n' }, 'SMALL("${compute()}")', 'Kotlin: a string that runs code');
+  adds({ 'src/state.c': 'enum status next(enum status s) {\n    ready = 1;\n}\n' }, 'ready = 1;', 'C: a function that returns an enum is no enum');
+  adds({ 'src/a.go': 'package a\n\nfunc F(count *int) {\n\t*count = 5\n}\n' }, '*count = 5', 'Go: a line that starts with a star is a comment only in one');
+  adds({ 'app/sizer.py': 'class Sizer(ABC):\n    def ready(self) -> bool: ...\n' }, 'def ready(self) -> bool: ...', 'Python: a method of an abstract class that is not abstract itself');
+  adds({ 'app/sizer.py': 'class Sizer:\n    def ready(self) -> bool: ...\n' }, 'def ready(self) -> bool: ...', 'Python: nor of an ordinary one');
+  none({}, { 'app/sizer.py': 'class Sizer(BaseSizer):\n    @property\n    @abc.abstractmethod\n    def size(self) -> int:\n        """Sizes it."""\n\n    @abstractmethod\n    def ready(self, sep=" # ") -> bool: ...\n' }, 'Python: abstract methods, whatever the class is');
+  adds({ 'bags/rate.go': 'package bags\n\nconst (\n\tMaxRetries int = 3\n)\n' }, 'MaxRetries int = 3', 'Go: a constant of a built-in type enumerates nothing');
+  adds({ 'src/size.ts': 'export enum Size {\n  Small = other,\n}\n' }, 'Small = other,', 'TypeScript: an enum member set to a name');
+  adds({ 'src/size.rs': 'pub enum Size {\n    Small = compute(),\n}\n' }, 'Small = compute(),', 'Rust: a discriminant that runs code');
+  none({}, { 'src/main/java/com/example/Size.java': 'package com.example;\n\npublic enum Size {\n    SMALL(55, true);\n\n    Size(int width, boolean cabin) {\n        this.width = width;\n        this.cabin = cabin;\n    }\n}\n' }, 'Java: a boolean argument');
+  // Second review of #610: what the scanner and the block stack took for something else.
+  adds({ 'src/query.ts': 'export const query = {\n  where: {\n    width: 55,\n  },\n};\n' }, 'width: 55,', 'TypeScript: an object under a key named where');
+  growBad('src/query.ts', 'export default {\n  extends: {\n    width: 55,\n  },\n};\n', '    width: 55,\n', '    height: 40,\n', 'TypeScript: a value added under a key named extends');
+  const PATHS = (re) => `const SLASHES = ${re};\n\n/** Sizes a bag. */\nexport function size(origin: string): number {\n  throw new Error('not implemented');\n}\n`;
+  for (const re of ['/\\/*$/', '/[/*]/', '{ trailing: /\\/*$/ }']) {
+    const at = `${PATHS(re).split('\n')[0]}\n`;
+    const p = one({ 'src/paths.ts': PATHS(re) }, { 'src/paths.ts': PATHS(re).replace(at, () => `${at}export function norm(p: string): string {\n  return launch(p);\n}\n`) }, `TypeScript: a function after ${re}`);
+    assert.ok(p.includes('it adds "return launch(p);"'), p);
+    grow('src/paths.ts', PATHS(re), at, "export function norm(p: string): string {\n  throw new Error('not implemented');\n}\n", `TypeScript: a stub after ${re}`);
+  }
+  swap('src/main/kotlin/Size.kt', 'enum class Size {\n    SMALL, LARGE;\n\n    fun render(open: Boolean): String {\n        val close = "${if (open) "" else "}"}"\n        TODO()\n        val start = "${if (open) "{" else ""}"\n        return start + close\n    }\n}\n', '        TODO()\n', '        launch()\n', 'Kotlin: a call between strings nested in templates');
+  for (const [from, to] of [['BIG = WIDTH >\n        limit(5);', 'compute(5);'], ['BIG = DEBUG ?\n        1 :\n        limit(5);', 'compute(5);']]) swap('src/main/java/com/example/Size.java', `package com.example;\n\npublic enum Size {\n    SMALL;\n\n    private static final boolean ${from}\n}\n`, '        limit(5);\n', `        ${to}\n`, 'Java: a line that goes on after an operator');
+  none({}, { 'bags/num.go': 'package bags\n\ntype Number interface {\n\t~int | ~int64 |\n\t\t~float64\n}\n' }, 'Go: a constraint over two lines');
+  none({}, { 'src/main/kotlin/Bags.kt': '/* outer /* inner */ still a comment */\nfun size(): Int = TODO()\n', 'src/bags.rs': '/* outer\n/* inner */\nlaunch(); */\npub fn size() -> u32 {\n    todo!()\n}\n' }, 'Kotlin and Rust: a comment in a comment');
+  const HELP = 'def helper(origin):\n    """Helps."""\n';
+  for (const after of ['', '\n\nclass Bag:\n    width: int\n']) none({ 'app/help.py': HELP + after }, { 'app/help.py': HELP.replace('(origin)', '(origin, limit)') + after }, 'Python: a parameter added to a function that did nothing before');
+  // #611: an object literal passed to a call, or in an array, holds values, but for a decorator's; a signal in the call
+  // covers what is passed with it, as a stub that throws an HTTP error writes it.
+  const APP = 'export function start() {\n  createApp({\n    width: 55,\n  });\n}\n';
+  growBad('src/app.ts', APP, '    width: 55,\n', '    height: 40,\n', 'TypeScript: a value added to an object a call is given');
+  adds({ 'src/app.ts': 'export function start() {\n  createApp(root, {\n    width: 55,\n  });\n  throw new Error("not implemented");\n}\n' }, 'width: 55,', 'TypeScript: a later argument; a signal after the call covers nothing in it');
+  adds({ 'src/app.ts': 'createApp(\n  {\n    width: 55,\n  },\n);\n' }, 'width: 55,', 'TypeScript: an argument on a line of its own');
+  growBad('src/sizes.ts', 'register([\n  {\n    nested: {\n      width: 55,\n    },\n  },\n]);\n', '      width: 55,\n', '      height: 40,\n', 'TypeScript: an object in an array');
+  swap('src/sizes.ts', 'export const sizes = [\n  {\n    name,\n  },\n  {\n    width: 55,\n  },\n];\n', '    width: 55,\n', '    width: 40,\n', 'TypeScript: a later object of an array');
+  adds({ 'src/bag.ts': 'export class Bag {\n  @Input() size = {\n    width: 55,\n  };\n}\n' }, 'width: 55,', 'TypeScript: a decorated property with a value');
+  none({}, { 'src/http.ts': 'export function size(opts: {\n  width: number;\n}, more: Record<string, {\n  height: number;\n}>): number {\n  throw new HttpException({\n    status: 501,\n    message: "not implemented",\n  });\n}\n\nexport function weigh(res: Response): void {\n  res.status(501).json({\n    code: 501,\n    error: { message: "not implemented" },\n  });\n}\n\nexport function fit(): void {\n  throw new Error("not implemented", {\n    cause: undefined,\n  });\n}\n' }, 'TypeScript: what a stub passes with its signal, and inline types');
+  none({}, { 'src/bag.component.ts': "@Component({\n  selector: 'app-bag',\n  providers: [\n    {\n      provide: SIZER,\n      useClass: Sizer,\n    },\n  ],\n})\nexport class BagComponent {}\n" }, "TypeScript: a decorator's object");
+  // #612: a Rust header goes on through its where clause, whose bounds hold no code.
+  const WHERE = 'pub struct Bag<T>\nwhere\n    T: Copy,\n    for<\'a> &\'a T: Into<u32>,\n{\n    width: T,\n}\n';
+  grow('src/bag.rs', WHERE, '    width: T,\n', '    height: T,\n', 'Rust: a field added to a struct with a where clause');
+  none({}, { 'src/bag.rs': WHERE + '\npub enum Size<T>\nwhere\n    T: Copy,\n{\n    Small,\n    Custom(T),\n}\n\npub struct Pair<T>(T)\nwhere\n    T: Copy;\n\npub fn size<T>(bag: T) -> u32\nwhere\n    T: Copy,\n{\n    todo!()\n}\n' }, 'Rust: a struct, an enum, a tuple struct and a function with a where clause');
+  adds({ 'src/bag.rs': 'pub fn make<T>(w: T) -> Bag<T>\nwhere\n    T: Copy,\n{\n    width: w,\n}\n' }, 'width: w,', 'Rust: a function with a where clause opens no type');
+  adds({ 'src/bag.rs': 'pub struct Pair<T>(T)\nwhere\n    T: Copy;\n\nfn run() {\n    launch(1);\n}\n' }, 'launch(1);', 'Rust: code after a where clause that ends in a semicolon');
+  adds({ 'src/bag.rs': 'pub struct Pair<T>(T)\nwhere\n    T: Copy;\n\nstatic SIZE: u32 = compute();\n' }, 'static SIZE: u32 = compute();', 'Rust: a computed static after one');
+  // Third review of #610 to #612.
+  const UNIT = 'pub struct Bag<T>(T);\nimpl<T> Marker for Bag<T>\nwhere\n    T: Copy,\n{}\n';
+  growBad('src/bag.rs', UNIT, '{}\n', 'pub const LIMIT: u32 = compute(3);\n', 'Rust: code after a where clause that ends in {}');
+  adds({ 'src/bag.rs': 'pub fn zero<T>() -> T\nwhere T: Default { T::default() }\n' }, 'where T: Default { T::default() }', 'Rust: a body on the line of the where clause');
+  adds({ 'src/config.ts': "export const defaults = () => ({\n  port: 8080,\n  banner: 'not implemented',\n});\n" }, 'port: 8080,', 'TypeScript: a signal in data covers no literal an arrow returns');
+  adds({ 'src/config.ts': "export const config = {\n  server: makeServer({\n    port: 8080,\n    banner: 'not implemented',\n  }),\n};\n" }, 'port: 8080,', 'TypeScript: nor one in an assigned literal');
+  adds({ 'src/app.ts': 'register(getApp(), new Map<string, number>(), {\n  width: 55,\n});\n' }, 'width: 55,', 'TypeScript: an argument after calls and types');
+  none({}, { 'src/app.module.ts': '@Module({\n  imports: [\n    ConfigModule.forRoot({\n      isGlobal: true,\n    }),\n  ],\n  controllers: [BagController],\n})\nexport class AppModule {}\n' }, 'TypeScript: a call in an array of a decorator');
+  none({}, { 'src/bag.controller.ts': "export class BagController {\n  @UseInterceptors(FileInterceptor('file', {\n    dest: './uploads',\n  }))\n  create(\n    @Body({\n      transform: true,\n    })\n    dto: Dto,\n  ): Promise<Bag> {\n    throw new Error('not implemented');\n  }\n}\n" }, 'TypeScript: a call in a decorator, and a decorated parameter');
+  adds({ 'src/bag.ts': "export class Bag {\n  @Input('size') size = make({\n    width: 55,\n  });\n}\n" }, 'width: 55,', 'TypeScript: a call after a decorator that closed');
+  none({}, { 'src/http.ts': "export function size(): number {\n  throw new HttpException(\n    {\n      status: 501,\n      error: 'later',\n    },\n    HttpStatus.NOT_IMPLEMENTED,\n  );\n}\n" }, 'TypeScript: the signal after the literal, in the same call');
+  none({}, { 'src/http.ts': "export function size(): number {\n  throw failure(501, {\n    error: 'later',\n  },\n  HttpStatus.NOT_IMPLEMENTED);\n}\n" }, 'TypeScript: and after a later argument');
+  grow('src/bag.ts', 'export interface Bag {\n  sizes: [\n    {\n      width: number;\n    },\n  ];\n}\n', '      width: number;\n', '      height: number;\n', 'TypeScript: an object type in a tuple');
+  grow('src/bag.ts', 'export function size(\n  width: number,\n): number {\n  return width;\n}\n', '  width: number,\n', '  opts: {\n    height: number;\n  },\n', 'TypeScript: a parameter added to a signature');
+  for (const text of ['`{"a": ${a}}`', '`query { bag(id: ${id}) {`', "'${'"]) growBad('src/config.ts', `const t = ${text};\nexport const config = {\n  width: 55,\n};\n`, '  width: 55,\n', '  height: 40,\n', `TypeScript: a literal after the string ${text}`);
+  grow('src/Bag.cs', 'class Bag\n{\n    string open = "{";\n    string both = $"{{{open}";\n    int width;\n}\n', '    int width;\n', '    int height;\n', 'C#: a field after strings with a brace');
+  // A minified line that was there: each slash cost a read of the line so far, 8 s for this one.
+  const MIN = 'a=b/c;'.repeat(80000);
+  const from = Date.now();
+  one({ 'src/min.js': `${MIN}\n` }, { 'src/min.js': `${MIN}\nlaunch();\n` }, 'a call after a minified line');
+  assert.ok(Date.now() - from < 4000, `read at once, not in ${Math.round((Date.now() - from) / 1000)} s`);
+  // A brace in a regular expression is none. Where the brackets do not add up, the added lines are read alone, as before #610.
+  grow('src/sizer.ts', 'export const patterns = {\n  open: /\\{/,\n};\n\nexport interface Sizer {\n  size(origin: string): number;\n}\n', '  size(origin: string): number;\n', '  weigh(origin: string): number;\n', 'TypeScript: an interface after a brace in a regular expression');
+  growBad('bags/bags.go', 'package bags\n\n#if A {\n}\n}\n\ntype Bag struct {\n\tWidth int\n}\n', '\tWidth int\n', '\tHeight int\n', 'a type in a file whose brackets do not add up is not known');
+  grow(JAVA, 'package com.example;\n\npublic class Bag\n        implements Sized {\n    int width;\n}\n', '    int width;\n', '    int height;\n', 'Java: a class header over two lines');
+  grow('app/bags.py', 'class Bag:\n    def label(self):\n        return """\nBag:\n"""\n\n    width: int\n', '    width: int\n', '    height: int\n', 'Python: a field after a string that is not indented');
+  // Lines that were there cost no more for what they hold: 4 MB of unclosed quotes and of spaces, which took the first
+  // version of this 12 s, and it grew with the file.
+  const slow = `package bags\n\n${`x := ${'\\"'.repeat(990)}\n`.repeat(1000)}${`y := 1${' '.repeat(1900)}z\n`.repeat(1000)}\ntype Bag struct {\n\tWidth int\n}\n`;
+  const start = Date.now();
+  one({ 'bags/bags.go': slow }, { 'bags/bags.go': `${slow}launch()\n` }, 'a call after 4 MB of slow lines');
+  assert.ok(Date.now() - start < 8000, `read at once, not in ${Math.round((Date.now() - start) / 1000)} s`);
+  // An added line that starts with ++ is not git's line naming the next file.
+  adds({ 'src/a.c': 'void f() {\n++ count;\n}\n' }, '++ count;', 'an added line git shows as +++');
   // Runtime code in a stub: commit is still code, and the finding names the commit and the line that made it so.
   const logic = one({ [JAVA]: OLD }, { [JAVA]: withMethod('    public int cabinBagSize(String origin) {\n        return origin.length() * 2;\n    }\n') }, 'Java: a real body');
   assert.match(logic, /"stub: T002" \(src\/main\/java\/com\/example\/BagRules\.java\)/, 'the finding names the commit and its files');
@@ -773,7 +925,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   one({}, { 'src/main/kotlin/Bag.kt': 'class Bag {\n    val width: Int = compute()\n}\n' }, 'a property with a value is code');
   // A line no stub holds (a minified file, a line of data) is code, with no pattern run on it: several are quadratic
   // on a line they do not match, the string one on an unclosed quote, and 0.9 MB of those took minutes (git show's
-  // output past 1 MB is not read at all, and the commit is then code).
+  // output past 64 MB is not read at all, and the commit is then code).
   const began = Date.now();
   one({}, { 'src/min.js': `"${'\\"'.repeat(450000)}\n` }, 'a 0.9 MB line is code');
   // Review of #608: so is a statement whose joined lines pass that length, though none of them does alone.
