@@ -602,8 +602,8 @@ if (uninstall) {
 }
 
 const [major] = process.versions.node.split('.').map(Number);
-if (major < 22) {
-  console.error(`ERROR: Node ${process.versions.node} found; the hooks need Node 22 or newer.`);
+if (major < 26) {
+  console.error(`ERROR: Node ${process.versions.node} found; the hooks need Node 26 or newer.`);
   process.exit(1);
 }
 
@@ -934,8 +934,8 @@ function installHost() {
   }
 
   const [nodeMajor] = process.versions.node.split('.').map(Number);
-  if (nodeMajor < 22) {
-    console.error(`ERROR: Node ${process.versions.node} found; the hooks need Node 22 or newer.`);
+  if (nodeMajor < 26) {
+    console.error(`ERROR: Node ${process.versions.node} found; the hooks need Node 26 or newer.`);
     process.exit(1);
   }
   // Rendered before anything is written, so a source that cannot be rendered writes nothing.

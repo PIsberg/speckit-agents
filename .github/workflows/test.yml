@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   # latest.yml runs the same jobs weekly on the newest Claude Code and the current Node (#381). Left empty, as on a
-  # push or a pull request, the inputs keep the pinned versions: package.json's config.claudeCode and Node 22.
+  # push or a pull request, the inputs keep the pinned versions: package.json's config.claudeCode and Node 26.
   workflow_call:
     inputs:
       claude-code:
@@ -44,7 +44,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ inputs.node-version || 22 }}
+          node-version: ${{ inputs.node-version || 26 }}
+          check-latest: ${{ inputs.node-version != '' }}
       # The board mod's plugin API and `claude plugin test` start at the version package.json's
       # config.claudeCode names, the oldest the team supports; Dependabot leaves it alone. No login is
       # needed: the tests only validate, test and install plugins in throwaway config dirs.
@@ -114,7 +115,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ inputs.node-version || 22 }}
+          node-version: ${{ inputs.node-version || 26 }}
+          check-latest: ${{ inputs.node-version != '' }}
       - name: Install Claude Code
         env:
           CLAUDE_CODE_TAG: ${{ inputs.claude-code }}
