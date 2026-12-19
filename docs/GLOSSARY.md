@@ -82,9 +82,9 @@ Words this repository uses in a sense of its own. Where a README section explain
   function that holds its docstring alone. In a file whose brackets do not add up (C code under an `#if`), that has a
   string inside another's interpolation (a template in a template) or
   past 64 MB, the added lines are read alone, and a member added to a type that was there is code. A line of a
-  TypeScript object literal that is assigned, returned, exported, or opened right after a `(`, a `[` or an argument is
-  code too, unless the call or array holds the not-implemented signal or the literal is a decorator's (#611); one opened
-  after `||` or `?`, or in JSX, is not seen.
+  TypeScript object literal that is assigned, returned, yielded, exported, or opened right after a `(`, a `[` or an
+  argument is code too, unless the call or array holds the not-implemented signal or the literal is a decorator's (#611).
+  So is one after `||`, `&&` or `??`, in a branch of a conditional, or given to a JSX attribute (#614).
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's

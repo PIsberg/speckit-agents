@@ -884,6 +884,27 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   grow('src/bag.ts', 'export function size(\n  width: number,\n): number {\n  return width;\n}\n', '  width: number,\n', '  opts: {\n    height: number;\n  },\n', 'TypeScript: a parameter added to a signature');
   for (const text of ['`{"a": ${a}}`', '`query { bag(id: ${id}) {`', "'${'"]) growBad('src/config.ts', `const t = ${text};\nexport const config = {\n  width: 55,\n};\n`, '  width: 55,\n', '  height: 40,\n', `TypeScript: a literal after the string ${text}`);
   grow('src/Bag.cs', 'class Bag\n{\n    string open = "{";\n    string both = $"{{{open}";\n    int width;\n}\n', '    int width;\n', '    int height;\n', 'C#: a field after strings with a brace');
+  // #614: so does one after an operator no type has, in a branch of a conditional, or given to a JSX attribute.
+  for (const given of ['given ??', 'given ||', 'given &&', 'given ? null :']) growBad('src/settings.ts', `export const settings = ${given} {\n  retries: 3,\n};\n`, '  retries: 3,\n', '  timeout: 40,\n', `TypeScript: a value in a literal after ${given}`);
+  const PICK = 'export const size = big\n  ? {\n      width: 55,\n    }\n  : {\n      width: 40,\n    };\n';
+  for (const [at, branch] of [['      width: 55,\n', 'first'], ['      width: 40,\n', 'second']]) growBad('src/settings.ts', PICK, at, '      height: 30,\n', `TypeScript: a value in the ${branch} branch of a conditional`);
+  growBad('src/settings.ts', 'export function size(big: boolean) {\n  return big\n    ? base\n    : {\n        width: 55,\n      };\n}\n', '        width: 55,\n', '        height: 30,\n', 'TypeScript: a branch after one that is no literal');
+  growBad('src/settings.ts', 'export const size = big ? {\n  width: 55,\n} : {\n  width: 40,\n};\n', '  width: 40,\n', '  height: 30,\n', 'TypeScript: branches on the lines of their braces');
+  growBad('src/settings.ts', 'export const pick = <T extends Map<string, Bag>>(bag: T) => bag.size ? {\n  width: 55,\n} : null;\n', '  width: 55,\n', '  height: 30,\n', 'TypeScript: a conditional in a generic function');
+  growBad('src/settings.ts', 'createApp(given ?? {\n  width: 55,\n});\n', '  width: 55,\n', '  height: 30,\n', 'TypeScript: an argument after an operator');
+  growBad('src/settings.ts', 'export const size = pick(big\n  ? {\n      width: 55,\n    }\n  : null);\n', '      width: 55,\n', '      height: 30,\n', 'TypeScript: a conditional that starts inside a call');
+  growBad('src/settings.ts', 'export function* sizes() {\n  yield {\n    width: 55,\n  };\n}\n', '    width: 55,\n', '    height: 30,\n', 'TypeScript: a literal a generator yields');
+  growBad('src/Bag.tsx', 'export const Bag = () => (\n  <Box\n    style={{\n      width: 55,\n    }}\n  />\n);\n', '      width: 55,\n', '      height: 30,\n', 'TypeScript: a literal given to a JSX attribute');
+  none({}, { 'src/http.ts': "export function size(given?: Body): number {\n  throw failure(given ?? {\n    error: 'later',\n  }, HttpStatus.NOT_IMPLEMENTED);\n}\n\nexport function weigh(late: boolean): number {\n  throw failure(late ? {\n    error: 'later',\n  } : {\n    error: 'never',\n  }, HttpStatus.NOT_IMPLEMENTED);\n}\n" }, 'TypeScript: a chosen argument beside the signal');
+  // A conditional type holds types in its branches, and so does what follows a parameter list or a pattern.
+  for (const type of [
+    'export type Size<T> = T extends string ? {\n  width: number;\n} : {\n  height: number;\n};\n',
+    'export type Size<T> = T extends string\n  ? {\n      width: number;\n    }\n  : T extends number\n    ? {\n        depth: number;\n      }\n    : {\n        height: number;\n      };\n',
+    'export type Size<T> =\n  T extends {\n    open: boolean;\n  }\n    ? string\n    : {\n        width: number;\n      };\n',
+    'export interface Bag<T> {\n  size: T extends string\n    ? {\n        width: number;\n      }\n    : null;\n}\n',
+    "export function Bag({\n  width,\n}: {\n  width: number;\n}): number {\n  throw new Error('not implemented');\n}\n",
+    "export function size(big: boolean)\n  : {\n    width: number;\n  } {\n  throw new Error('not implemented');\n}\n",
+  ]) grow('src/size.ts', type, /^ *width: number;\n/m.exec(type)[0], '  length: number;\n', `TypeScript: a member added to a type in ${type}`);
   // A minified line that was there: each slash cost a read of the line so far, 8 s for this one.
   const MIN = 'a=b/c;'.repeat(80000);
   const from = Date.now();

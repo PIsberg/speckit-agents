@@ -239,8 +239,8 @@ const RUST_PUB = '(?:pub(?:\\([\\w:]+\\))?\\s+)?';
 const RUST_FIELDS = { file: /\.rs$/, opens: new RegExp(`^${RUST_PUB}(struct|union)\\s[^;]*$`), member: new RegExp(`^${RUST_PUB}(r#)?\\w+\\s*:.+$`) };
 // A literal assigned, returned or exported in TypeScript: its `width: 55,` has the shape of a type's property (#581).
 // ARGUMENT: one passed to a call or in an array (#611), where a record, shared with the calls inside it, says whether it
-// holds a signal, which covers what is passed with it. One opened otherwise (after ||, in JSX) is not seen. DECORATOR:
-// what a decorator is given, which describes what is under it.
+// holds a signal, which covers what is passed with it. DECORATOR: what a decorator is given, which describes what is under
+// it. CHOSEN: what ends a line before a literal and before no type, an operator or a JSX attribute's brace (#614).
 const unclosed = (l) => {
   const at = [];
   for (let i = 0; i < l.length; i++) { if (l[i] === '(') at.push(i); else if (l[i] === ')') at.pop(); }
@@ -253,10 +253,18 @@ const laterArgument = (l) => {
   const rest = l.slice(from).replace(/=>/g, '');
   return rest.split('<').length <= rest.split('>').length;
 };
-const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|=>\s?\(|\breturn|\bdefault)$/, value: true };
+const TS_VALUE = { file: TS_FILE, opens: /^(?!(export\s+)?(declare\s+)?type\s).*(=|=>\s?\(|\breturn|\byield|\bdefault)$/, value: true };
 TS_VALUE.nested = TS_VALUE;
 const ARGUMENT = { file: TS_FILE, opens: { test: (l) => !/^(export\s+)?(declare\s+)?type\s/.test(l) && (/(\(|(?<!:\s?)\[)$/.test(l) || laterArgument(l)) }, value: true, argument: true };
 ARGUMENT.nested = ARGUMENT;
+const CHOSEN = /(\|\||&&|\?\?|=\{)$/;
+// A conditional type's condition: an extends that bounds no type parameter (`<T extends Bag>`).
+const conditionalType = (l) => {
+  if (!/\bextends\b/.test(l)) return false;
+  let rest = l.replace(/=>/g, '');
+  for (let i = 0; i < 4; i++) rest = rest.replace(/<[^<>]*>/g, '');
+  return /\bextends\b/.test(rest);
+};
 const DECORATOR = { file: TS_FILE, opens: { test: (l) => l.includes('@') && unclosed(l).some((i) => /@[\w.]+(<[^()]*>)?$/.test(l.slice(Math.max(0, i - 80), i))) }, all: true };
 // No parenthesis: `enum status next(enum status s)` is a C function. Kotlin's enum, which may have a constructor, is KT_ENUM.
 const ENUM = new RegExp(`^${MODIFIERS}((declare|const)\\s+)*enum\\s+[\\w$][^=;()]*$`);
@@ -415,16 +423,30 @@ const CONTINUES = /^(implements|extends|permits|where)\s/;
 const BOUNDS = { member: /^[^{};]*[{;]?$/ };
 function blocks(file) {
   const py = /\.py$/.test(file); const go = /\.go$/.test(file); const rs = /\.rs$/.test(file);
-  const stack = []; let header = null; let abstract = false; let even = true; let bounds = false;
+  const ts = TS_FILE.test(file);
+  const stack = []; const asks = []; let header = null; let abstract = false; let even = true; let bounds = false;
   const bodyOf = (l) => BODIES.find((b) => b.file.test(file) && b.opens.test(l)) ?? null;
   const nestedIn = (body, l) => (body?.nested && (body.nested.header?.test(l) ?? true) ? body.nested : null);
   // What a ( or a [ that ends a line holds: values in a value, and in a call its record alone, since a signature's
   // parameters start the same way.
   const within = (body) => (body?.all || (body?.value && !body.argument) ? body : body?.call ? { call: body.call } : null);
+  // The conditional a line is in, kept for each depth of brackets, since its branches may start lines of their own: type
+  // when it chooses between types, asked once its ? was read.
+  const askedIn = (l) => {
+    const at = Math.max(0, stack.length - /^[)\]}]*/.exec(l)[0].length);
+    const goesOn = /^[?:)\]}|&]/.test(l);
+    asks[at] = { type: conditionalType(l) || (goesOn && (asks[at]?.type ?? true)), asked: /(^|\s)\?(\s|$)/.test(l) || (goesOn && !!asks[at]?.asked) };
+    return asks[at];
+  };
+  // A literal an operator or a conditional chooses: an argument when it is in a call.
+  const chosenBy = (before, inside, ask) => {
+    if (!ts || !(CHOSEN.test(before) || (ask.asked && !ask.type && /(^|\s)[?:]$/.test(before)))) return null;
+    return inside?.call || unclosed(before).length ? ARGUMENT : TS_VALUE;
+  };
   // What a line opens: all it holds in a decorator is the decorator's, and the literals of one call share its record.
-  const openedBy = (before, inside, signals) => {
+  const openedBy = (before, inside, signals, ask) => {
     if (inside?.all) return inside;
-    const body = bodyOf(before) ?? nestedIn(inside, before);
+    const body = bodyOf(before) ?? chosenBy(before, inside, ask) ?? nestedIn(inside, before);
     const own = inside?.value && (!inside.argument || !body?.value) ? inside : body;
     return own?.argument ? { ...own, call: inside?.call ?? { signals } } : own;
   };
@@ -444,13 +466,16 @@ function blocks(file) {
     // A Rust header goes on through its where clause, up to the brace or the semicolon after the bounds (#612).
     const bound = bounds || (rs && /^where\b/.test(before));
     bounds = bound && !l.includes('{') && !l.endsWith(';');
-    const opened = before && !bound && !CONTINUES.test(before) ? (before.length > LONG ? null : openedBy(before, inside, signals)) : header;
+    const ask = ts && l.length <= LONG ? askedIn(l) : null;
+    const opened = before && !bound && !CONTINUES.test(before) ? (before.length > LONG ? null : openedBy(before, inside, signals, ask)) : header;
     const block = go && GO_BLOCK.test(l);
     for (let i = 0; i < l.length; i++) {
       const c = l[i];
       if (c === '{' || c === '(' || c === '[') stack.push({ c, body: i < l.length - 1 ? null : c === '{' || block ? opened : within(opened) });
       else if (CLOSES[c] && stack.pop()?.c !== CLOSES[c]) even = false;
     }
+    // What a line leaves open goes on with its conditional.
+    if (ask) asks[stack.length - (/[{([]$/.test(l) ? 1 : 0)] = ask;
     // The parenthesis the call's literal is in, when it is not the line's last bracket: a signal may follow the literal.
     const call = opened?.call && stack.at(/[{([]$/.test(l) ? -2 : -1);
     if (call?.c === '(' && !call.body) call.body = { call: opened.call };
