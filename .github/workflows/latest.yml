@@ -1,10 +1,12 @@
 name: latest
 
 # The test workflow's jobs on the newest Claude Code and the newest stable Node (#381). test.yml runs on the oldest Claude
-# Code the team supports and on Node 22, the floor; users run the newest, whose hook events and fields are what the
+# Code the team supports and on Node 26, the floor; users run the newest, whose hook events and fields are what the
 # e2e tests pin. #280 (the permissionMode cases failing on 2.1.319) was found on a developer's machine, not by CI.
 # Weekly and by hand, never required for a pull request. `latest` and '*' are a channel and a range, not versions,
-# so nothing here is a second pin to move (test/versions.test.mjs). Not `current`: setup-node took it to a v27 alpha. A failed scheduled or manual run opens one issue,
+# so nothing here is a second pin to move (test/versions.test.mjs). Not `current`: setup-node took it to a v27 alpha.
+# test.yml sets check-latest when it is given a channel: without it '*' is any Node the runner image holds, and macOS and
+# Windows ran 24.23.0 while 26 was out (2026-12-16). A failed scheduled or manual run opens one issue,
 # or comments on the open one. A pull request that changes this file runs it too, and files nothing. The board
 # mod's type-check runs on these legs as on the pinned ones, after the live-board session laid the types (#399).
 on:

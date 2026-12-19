@@ -1,5 +1,16 @@
 <!--
 Sync Impact Report
+- Version change: 1.6.1 -> 1.7.0 (MINOR, 2026-12-19)
+- Principles modified: IV. Zero Runtime Dependencies: the Node floor for hooks, installer and tests
+  rises from 22 to 26, the newest LTS line (supported until 2029-04-30). Node 22 and 24 are still supported
+  upstream and are refused from here on. Asked for by the owner 2026-12-19; the amendment stands only once the
+  owner merges it. Held by test/versions.test.mjs, as in 1.4.0.
+- Added sections: none
+- Removed sections: none
+- Templates: .specify/templates/plan-template.md (OK), spec-template.md (OK), tasks-template.md (OK)
+- Deferred TODOs: none
+
+Previous report (1.6.1):
 - Version change: 1.6.0 -> 1.6.1 (PATCH, 2026-12-08)
 - Principles modified: VIII. Docs in the Same Change: wording only. `CLAUDE.md` became an index of files under
   `docs/` (HARNESS, TESTING, CAPABILITIES, GLOSSARY, INVARIANTS, architecture/), so the docs a change updates are
@@ -145,7 +156,7 @@ failing test or a live run exposed.
 
 ### IV. Zero Runtime Dependencies
 
-- Hooks, installer and tests MUST use only the Node standard library (Node 22 or newer).
+- Hooks, installer and tests MUST use only the Node standard library (Node 26 or newer).
 - Code that runs inside Claude Code as a plugin MUST use only the plugin API (`$`), and MUST be
   shippable as source with no build or `npm install` step for the user.
 - Adding a runtime dependency requires amending this constitution first.
@@ -237,4 +248,4 @@ Review criteria, checked by the reviewer and not counted as enforced:
   redefining a principle, MINOR for adding one, PATCH for wording. Each amendment updates the
   Sync Impact Report above.
 
-**Version**: 1.6.1 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-12-08
+**Version**: 1.7.0 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-12-19

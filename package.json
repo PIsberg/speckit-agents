@@ -9,7 +9,7 @@
     "setup": "node install.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "config": {
     "claudeCode": "2.1.293",

@@ -130,11 +130,11 @@ test('versions: the README gives the CI Claude Code version package.json holds; 
 
 // #223: the Node floor was 18 in package.json, the README, the setup scripts, the installer and the
 // constitution, while CI tested 22 only and 18 and 20 had reached end of life. The owner raised it to 22
-// (2026-10-31). package.json's engines is the one place; every other statement of it must agree, and CI
+// (2026-10-31), then to 26, the newest LTS (2026-12-19). package.json's engines is the one place; every other statement of it must agree, and CI
 // runs the floor itself, as it runs the oldest supported Claude Code.
 test('versions (#223): every statement of the Node floor equals package.json engines, and CI runs that Node', () => {
   const floor = /^>=(\d+)$/.exec(pkg.engines?.node ?? '')?.[1];
-  assert.equal(floor, '22', 'engines.node is >=22');
+  assert.equal(floor, '26', 'engines.node is >=26');
   const lock = JSON.parse(read('package-lock.json'));
   assert.equal(lock.packages?.['']?.engines?.node, pkg.engines.node, 'package-lock.json agrees');
   const says = (file, re) => {
@@ -170,6 +170,11 @@ test('versions (#381): latest.yml runs test.yml on the latest Claude Code and th
   assert.doesNotMatch(latest, /@anthropic-ai\/claude-code@|node-version: \d/, 'no version of its own');
   const t = read('.github', 'workflows', 'test.yml');
   assert.match(t, /workflow_call:\n\s+inputs:\n\s+claude-code:[\s\S]*?default: ''\n\s+node-version:[\s\S]*?default: ''/, 'both inputs default to the pinned versions');
+  // '*' alone takes any Node the runner image holds: macOS and Windows ran 24.23.0 while 26 was out (2026-12-16), which
+  // is under the floor now. check-latest asks for the newest; the floor's own runs keep the image's copy.
+  const setups = t.split('\n').filter((l) => /uses: actions\/setup-node@/.test(l));
+  const newest = t.match(/node-version: \$\{\{ inputs\.node-version \|\| \d+ \}\}\n\s+check-latest: \$\{\{ inputs\.node-version != '' \}\}\n/g) ?? [];
+  assert.equal(newest.length, setups.length, 'every setup-node step looks past the runner image when a channel is given');
   const installs = t.split('\n').filter((l) => /npm install -g .*claude-code/.test(l));
   assert.equal(installs.length, 2);
   for (const l of installs) assert.match(l, /npm install -g --allow-scripts=@anthropic-ai\/claude-code "@anthropic-ai\/claude-code@\$\{CLAUDE_CODE_TAG:-\$\(node -p "require\('\.\/package\.json'\)\.config\.claudeCode"\)\}/);
