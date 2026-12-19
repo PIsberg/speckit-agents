@@ -71,6 +71,8 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
   one message's calls in order, its side-by-side slices on calls in one message running together and on
   a worktree starting from the last commit; `test/e2e.test.mjs` pins all three. patcher's skip of a read after a
   read (#444) relies on Claude Code running a Bash call that writes alone in its message, pinned there too (#449).
+- The license is MIT in `LICENSE`, `package.json`, `package-lock.json`, the board mod's `plugin.json` and the README's
+  badge; held by `test/docs.test.mjs`, with the rule that a workflow badge names a workflow file that exists.
 - `ciHealPrompt` in `tools/factory.mjs` sends a `/speckit-patch` session's fix round through that skill's steps 2, 3
   and 4 by number, and names `patcher`; renumbering or renaming them in `skills/speckit-patch/SKILL.md` needs the same
   change there. Held by `test/full-run.test.mjs` (#564).

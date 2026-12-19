@@ -97,3 +97,20 @@ test('docs/CAPABILITIES.md names every mode the hook runs, and no other', () => 
   const listed = [...new Set([...section.matchAll(/^\| `(\w+)/gm)].map((m) => m[1]))].sort();
   assert.deepEqual(listed, modes);
 });
+
+// The license is stated in five files, and GitHub reads only LICENSE. A workflow badge whose file was renamed
+// shows "no status" or a broken image, and nothing else notices.
+test('LICENSE, the manifests and the README all say MIT, and every workflow badge names a workflow', () => {
+  assert.ok(fs.existsSync(path.join(ROOT, 'LICENSE')), 'the repository has a LICENSE file');
+  const license = read('LICENSE');
+  assert.match(license, /^MIT License\n\nCopyright \(c\) \d{4} \S/);
+  assert.match(license, /Permission is hereby granted, free of charge[\s\S]*THE SOFTWARE IS PROVIDED "AS IS"/);
+  assert.equal(JSON.parse(read('package.json')).license, 'MIT', 'package.json');
+  assert.equal(JSON.parse(read('package-lock.json')).packages[''].license, 'MIT', 'package-lock.json');
+  assert.equal(JSON.parse(read('mods/speckit-board/.claude-plugin/plugin.json')).license, 'MIT', "the board mod's plugin.json");
+  const readme = read('README.md');
+  assert.match(readme, /\[!\[License: MIT\]\(https:\/\/img\.shields\.io\/badge\/License-MIT-[^)]+\)\]\(LICENSE\)/, 'the README badge links LICENSE');
+  const badges = [...readme.matchAll(/actions\/workflows\/([\w.-]+)\/badge\.svg/g)].map(([, f]) => f);
+  assert.ok(badges.length >= 2, `only ${badges.length} workflow badges found in the README`);
+  assert.deepEqual(badges.filter((f) => !fs.existsSync(path.join(ROOT, '.github', 'workflows', f))), [], 'badges of workflows that do not exist');
+});
