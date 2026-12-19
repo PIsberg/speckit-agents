@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tape, verdicts, vhsProblem, widthFor } from '../tools/live-board.mjs';
 import { LIVE_BOARD_WRITES, workProblem } from '../tools/work-dir.mjs';
+import { windowsWithVhs } from './vhs-helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -112,6 +113,16 @@ test('the memory variant: each check fails on the screens that break it', () => 
     assert.ok(failed(verdicts(join(screens), { variant: 'memory' })).includes(id), `${id} passed with ${what}`);
   }
   assert.deepEqual(failed(verdicts(join(MEM_SCREENS.map((s, i) => (i === 4 ? same : s))), { variant: 'memory' })), ['M2']);
+});
+
+// #592: on a hosted Windows runner (2026-12-19) the pane's list ended above the transcript's, so a blank pane row, a bare
+// │, came right before a transcript row that lists the same prompts. Those rows are not the pane's.
+test('the memory variant (#592): a transcript row after a blank pane row is not read as the pane\'s', () => {
+  const beside = (from, mark = '✓', text = null) => ['│', ...Array.from({ length: 8 }, (_, i) => `     ${mark} p${from - i}  22m ago  ${text ?? `seeded prompt ${from - i}`}   │`)];
+  const scrolled = MEM_SCREENS.map((s, i) => (i >= 2 ? [s, ...beside(13)].join('\n') : s));
+  assert.deepEqual(failed(verdicts(join(scrolled), { variant: 'memory' })), [], 'the pane moved from p21..p14 to p13..p6, which the transcript listed all along');
+  const onlyInTranscript = MEM_SCREENS.map((s, i) => (i >= 2 ? [s.replace(/○ p21/g, '✓ p21'), ...beside(21, '○', TYPED)].join('\n') : s));
+  assert.deepEqual(failed(verdicts(join(onlyInTranscript), { variant: 'memory' })), ['M1'], 'an open row in the transcript alone does not pass M1');
 });
 
 // 014 (#604): the breakdown variant opens the board on a feature the Jira module shaped, ticks T005 from Claude Code's
@@ -255,30 +266,27 @@ test('live-board (#566): a work folder holding another file is refused before an
 
 // #568: on Windows vhs 2.0.0 leaves stale cells on the screen (an old band, the banner's "Claude Code" over the
 // status line), so L4 read "status line: none" while the session drew it; 0.12.1 there, and 2.0.0 on Linux, pass.
-// The tool refuses that pairing before it removes or starts anything, rather than reporting a check it cannot see.
-test('vhsProblem (#568): vhs 2 is refused on Windows only, naming the release that works there', () => {
+// 2.0.1 reads the window title that left them (charmbracelet/vhs#854) and passes there (#592). The tool refuses 2.0.0
+// on Windows before it removes or starts anything, rather than reporting a check it cannot see.
+test('vhsProblem (#568, #592): vhs 2.0.0 alone is refused, on Windows only, naming the release that works there', () => {
   const refused = vhsProblem('vhs version v2.0.0 (dda4e9d)', 'win32');
   assert.match(refused ?? '', /vhs 2\.0\.0 on Windows/);
-  assert.match(refused ?? '', /a vhs 0\.x release with ttyd/, 'says what to use instead');
+  assert.match(refused ?? '', /use vhs 2\.0\.1 or later/, 'says what to use instead');
   assert.match(refused ?? '', /#568/);
-  assert.match(vhsProblem('vhs version v3.1.0 (abc)', 'win32') ?? '', /vhs 3\.1\.0 on Windows/, 'a later major too, until one is seen to pass');
+  for (const v of ['v2.0.1 (7952ba1)', 'v2.0.10 (abc)', 'v2.1.0 (abc)', 'v3.0.0 (abc)', 'v12.0.0 (abc)']) {
+    assert.equal(vhsProblem(`vhs version ${v}`, 'win32'), null, `${v} has the fix`);
+  }
   assert.equal(vhsProblem('vhs version v0.12.1 (24fa225)', 'win32'), null);
   assert.equal(vhsProblem('vhs version v2.0.0 (dda4e9d)', 'linux'), null, 'passes L3 to L6 on Linux');
   assert.equal(vhsProblem('vhs version v2.0.0 (dda4e9d)', 'darwin'), null, "CI's macOS job runs it");
   assert.equal(vhsProblem('something else', 'win32'), null, 'an unreadable version is no reason to refuse');
 });
 
-// node prints its own version for --version (v22 and up), so node.exe copied as vhs.exe reads as a vhs 2 or later.
-test('live-board (#568): with vhs 2 on PATH on Windows the run is refused before any folder is made', { skip: process.platform !== 'win32' && 'the refusal is for Windows only' }, () => {
+test('live-board (#568): with vhs 2.0.0 on PATH on Windows the run is refused before any folder is made', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'live-board-568-'));
   try {
-    const bin = path.join(tmp, 'bin');
-    fs.mkdirSync(bin);
-    fs.copyFileSync(process.execPath, path.join(bin, 'vhs.exe'));
     const work = path.join(tmp, 'work');
-    const r = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'live-board.mjs'), 'band', work], {
-      encoding: 'utf8', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
-    });
+    const r = spawnSync(process.execPath, [...windowsWithVhs('v2.0.0 (dda4e9d)'), path.join(ROOT, 'tools', 'live-board.mjs'), 'band', work], { encoding: 'utf8' });
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /on Windows leaves stale cells.*#568/);
     assert.equal(fs.existsSync(work), false, 'no work folder made');

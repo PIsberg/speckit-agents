@@ -3,8 +3,8 @@
 // Claude Code session (Haiku, main session and subagents: the scratch copies of the agents are set
 // to `model: haiku`) in a throwaway Spec Kit repo, so a run costs a little and the output differs
 // from run to run. Needs vhs, specify, claude and git on PATH, and ffmpeg and tesseract (with its
-// English language data) for the check of every frame. On Windows vhs must be a 0.x release with ttyd: vhs 2
-// leaves stale cells there, and a recording is refused with it (#568, #592).
+// English language data) for the check of every frame. On Windows vhs 2.0.0
+// leaves stale cells on the screen, and a recording is refused with it; 2.0.1 has the fix (#568, #592).
 //
 //   node docs/media/record.mjs                  all tapes
 //   node docs/media/record.mjs pipeline         only the named tapes
@@ -215,7 +215,7 @@ const unknown = wanted.filter((t) => !TAPES.includes(t));
 if (unknown.length) fail(`unknown tape ${unknown.join(', ')}; choose from ${TAPES.join(', ')}`);
 const problem = workProblem(work, recordWrites(TAPES), 'record.mjs');
 if (problem) fail(problem);
-// #592: a GIF recorded on Windows with vhs 2 could carry the stale cells live-board's screens showed (#568);
+// #592: a GIF recorded on Windows with vhs 2.0.0 could carry the stale cells live-board's screens showed (#568);
 // refused before any folder is made.
 // --setup-only runs no vhs.
 if (!setupOnly) {
