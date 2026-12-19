@@ -4,11 +4,15 @@
 
 **A Claude Code subagent team for GitHub Spec Kit, with the rules enforced by hooks.**
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![test](https://github.com/PIsberg/speckit-agents/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/PIsberg/speckit-agents/actions/workflows/test.yml)
+[![CodeQL](https://github.com/PIsberg/speckit-agents/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/PIsberg/speckit-agents/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/PIsberg/speckit-agents/badge)](https://scorecard.dev/viewer/?uri=github.com/PIsberg/speckit-agents)
 [![Claude Code 2.1.293 in CI](https://img.shields.io/badge/Claude_Code-2.1.293_in_CI-d97757)](https://code.claude.com/docs/en/sub-agents)
 [![Spec Kit 0.8.11, 1.1.2 and 1.2.5](https://img.shields.io/badge/Spec_Kit-0.8.11_%7C_1.1.2_%7C_1.2.5-24292f?logo=github)](https://github.com/github/spec-kit)
 [![Node 22 or newer](https://img.shields.io/badge/Node-22%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Linux, macOS and Windows](https://img.shields.io/badge/platform-Linux_%7C_macOS_%7C_Windows-0969da)](.github/workflows/test.yml)
+[![Donate](https://img.shields.io/badge/Donate-PayPal-0079C1?logo=paypal&logoColor=white)](https://paypal.me/isbergpeter)
 
 [Install](#install) · [Quick start](#quick-start) · [The team](#the-team) · [How it works](#how-it-works) · [The fast track](#the-fast-track) · [Board mod](#board-mod-experimental) · [Troubleshooting](#troubleshooting)
 
@@ -110,6 +114,7 @@ idea ─► product-owner ─► architect ─► spec-auditor ─► per round:
 - [Uninstall](#uninstall)
 - [Developing](#developing)
 - [Publications](#publications)
+- [License](#license)
 
 ## Getting started
 
@@ -2013,7 +2018,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 1028 tests:
+`npm test` runs 1029 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -2030,7 +2035,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
 | [`test/media.test.mjs`](test/media.test.mjs) | 13 | `docs/media/leaks.mjs`, the user-name check a recording passes before `record.mjs` copies it into `docs/media/`, on vhs's text and the OCR of every frame (with stand-ins for ffmpeg and tesseract), and the temp folder the recorded session gets; and a demo folder holding a file no recording wrote, refused with nothing removed (#566); and vhs 2 on Windows, refused before any folder is made (#592, Windows only) |
 | [`test/e2e.test.mjs`](test/e2e.test.mjs) | 85 | the real Claude Code against a fake Anthropic API, with no model and with a scripted one, the whole pipeline of each leg among them ([End-to-end tests](#end-to-end-tests)) |
-| [`test/docs.test.mjs`](test/docs.test.mjs) | 5 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
+| [`test/docs.test.mjs`](test/docs.test.mjs) | 6 | `CLAUDE.md` and `docs/architecture.md` kept indexes that link every file they index, the role table against the agents' `color:` and `model:` lines, the hook modes `docs/CAPABILITIES.md` lists against the script's; the MIT license in `LICENSE`, the manifests and the README's badge, and the workflow each workflow badge names; and every relative link in `README.md`, `CLAUDE.md` and `docs/` (its subfolders too): the file exists, and so does the heading an anchor names |
 | [`test/drift.test.mjs`](test/drift.test.mjs) | 31 | the drift check (`hooks/speckit-drift.mjs`, through `tools/drift.mjs`) on throwaway repos: a test file gone, a cited FR ID gone, each form a requirement is defined in and a spec defining none it reads (#371), an ID held only on another feature's lines, examples, SC IDs and docs tasks skipped, an ID another task of the feature excuses (#299), a task numbered with a letter (#543), one feature checked alone (#228), a missing path a shallow clone cannot place, and the test-first check in one, reported as unchecked (#572, #578), the test-first check bounded to the feature's commits (#580) and a stub commit's type declarations (#581), on however many lines (#615), and the object literals that are values (#611, #614), and a stub commit in Java, Kotlin, C#, Python, Go or Rust, the members of a type among it (#608), one that was there too, and enum members with a literal value (#610), and a cited ID held by a test file committed with the task's tick (#606), the exit codes, and its test patterns against the hook's; then on this repository, which must have no drift |
 | [`test/versions.test.mjs`](test/versions.test.mjs) | 10 | that every version is pinned in one place, the Node floor of 22 among them (`engines`, the setup scripts, the installer, the constitution, CI): `package.json` and its lockfile, the workflows reading them, vhs's `env:`, the Codex CLI of CI (`config.codex`), the pre-commit eslint hook, Dependabot's ecosystems and codeql-action group, and the versions the docs give ([Where each version is pinned](#where-each-version-is-pinned)) |
 | [`test/live-board.test.mjs`](test/live-board.test.mjs) | 16 | how `tools/live-board.mjs` reads the board's checks off vhs's text screens, on screens written by hand (CI has no vhs), the breakdown variant's B1 to B4 among them (#604), how its width probe treats a probe that shows nothing typed, with a fake vhs (#408), that every tape waits for the shell's prompt before it types, and a work folder holding a file no run wrote, refused with nothing removed (#566), and vhs 2 refused on Windows, where it leaves stale cells, before any folder is made (#568; that run on Windows only) |
@@ -3159,6 +3164,7 @@ directory and leaves any older `*.bak-speckit-agents-<time>` backups in place.
 | [`docs/HARNESS.md`](docs/HARNESS.md), [`docs/TESTING.md`](docs/TESTING.md), [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md), [`docs/GLOSSARY.md`](docs/GLOSSARY.md), [`docs/INVARIANTS.md`](docs/INVARIANTS.md) | working on this repository: the commands, how tests are written, what each part can do, the words, and the facts kept in two places; [`CLAUDE.md`](CLAUDE.md) indexes them |
 | [`docs/spec-kit-and-speckit-agents.html`](docs/spec-kit-and-speckit-agents.html) | the presentation on Spec Kit and this team, one self-contained HTML file ([Publications](#publications)) |
 | [`.specify/`](.specify/), [`specs/`](specs/) | this repo's own Spec Kit setup: its [constitution](.specify/memory/constitution.md), and one folder per feature |
+| [`LICENSE`](LICENSE) | the MIT license; [License](#license) names the files that are others' work |
 | [`.claude/settings.json`](.claude/settings.json) | turns fork subagents off for sessions in this repo, so the team's agents run in the foreground ([Foreground launches](#foreground-launches)) |
 
 ### Making a change
@@ -3405,3 +3411,14 @@ written, and one was a docs task of 007 that names test files. 003's tasks name 
 - Video: [Spec Kit & speckit-agents on YouTube](https://www.youtube.com/watch?v=q6-1iJ9OndI)
 
   [![Watch the video on YouTube](https://img.youtube.com/vi/q6-1iJ9OndI/hqdefault.jpg)](https://www.youtube.com/watch?v=q6-1iJ9OndI)
+
+## License
+
+[MIT](LICENSE), copyright (c) 2026 Peter Isberg. Two parts of this repository are others' work, under their own
+licenses:
+
+- The [Spec Kit](https://github.com/github/spec-kit) files it installed here (`.claude/skills/speckit-*` and, under
+  `.specify/`, the scripts, templates, workflow and git extension): MIT, copyright GitHub, Inc.
+  ([its license](https://github.com/github/spec-kit/blob/main/LICENSE)).
+- The fonts embedded in [the presentation](docs/spec-kit-and-speckit-agents.html): SIL Open Font License 1.1, whose
+  text is in that file.

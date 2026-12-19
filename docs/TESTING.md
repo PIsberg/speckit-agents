@@ -21,7 +21,7 @@ How tests are written here. Which suite runs what: README, [Test suite](../READM
 | the installer, or a rule a skill and an agent state to each other | `test/install.test.mjs` ([INVARIANTS.md](INVARIANTS.md)) |
 | the host edge | `test/hosts.test.mjs`; a Codex behaviour the edge relies on, `test/e2e-codex.test.mjs`, failing with `SPECKIT_E2E_NO_HOOK=1` |
 | a skill's or an agent's text | `test/skills.test.mjs` holds the authoring limits; `docs/rules.md` needs the section's entry (`test/rules.test.mjs`) |
-| a doc's links, or an index | `test/docs.test.mjs` |
+| a doc's links, an index, the license or a workflow badge | `test/docs.test.mjs` |
 | a version | `test/versions.test.mjs` |
 | a tool in `tools/` | the suite README's table names for it |
 
