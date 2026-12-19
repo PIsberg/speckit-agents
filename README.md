@@ -1298,7 +1298,7 @@ commit it. A module never changes during a run: no role may edit it, so report w
   files through its model, not on a live board.
 - **On a board in a session, at $0**: `node tools/live-board.mjs breakdown` opens `/speckit-board` on a fixture feature
   with the `**Modules**: jira` line in a real Claude Code session against a fake API, and CI runs it on Linux
-  (#604; macOS off for now, #605). The fixture is written by hand, so it says nothing about how often a model keeps the module's rules.
+  and macOS (#604). The fixture is written by hand, so it says nothing about how often a model keeps the module's rules.
 
 ### Guardrails
 
@@ -1999,7 +1999,7 @@ emptied the pane of its phases and tasks, leaving `cleared; refresh or the next 
 back` and `[ refresh ] [ close ]` ([#150](https://github.com/PIsberg/speckit-agents/issues/150)); a
 first wording of both lines wrapped at 140 columns and failed L4.
 [`tools/live-board.mjs`](tools/live-board.mjs) repeats those checks, and CI runs it on Linux
-for every pull request ([CI](#ci)) (macOS is off for now: no hosted runner picked the job up, [#605](https://github.com/PIsberg/speckit-agents/issues/605)). The record is below. **Not seen live:** the status line updating
+and macOS for every pull request ([CI](#ci)). The record is below. **Not seen live:** the status line updating
 within the 4-second poll without a command.
 
 The memory pane and the resume row were seen live by `node tools/live-board.mjs memory` (checks M1 to M4: a prompt
@@ -2132,8 +2132,8 @@ is installed. It calls the file rather than `npx --no-install eslint` because, w
 `node_modules`, npx ran another eslint from its own cache (10.13.0, not the pinned one) and the hook passed
 (2026-10-24).
 
-A second job, `live-board`, runs the board's interactive checks on Linux
-([#116](https://github.com/PIsberg/speckit-agents/issues/116); macOS is off for now: no hosted runner picked the job up, [#605](https://github.com/PIsberg/speckit-agents/issues/605)): it installs vhs from its
+A second job, `live-board`, runs the board's interactive checks on Linux and macOS
+([#116](https://github.com/PIsberg/speckit-agents/issues/116)): it installs vhs from its
 release at the version and checksum the job's `env:` pins, and ffmpeg from apt or Homebrew (vhs 2 needs no ttyd), then runs
 `node tools/live-board.mjs`, `node tools/live-board.mjs pane`, `node tools/live-board.mjs memory` and `node tools/live-board.mjs breakdown`, a real interactive Claude Code
 session against the fake API ([Board mod](#board-mod-experimental)). A failed check fails the job and

@@ -945,4 +945,6 @@ tool's refusal of vhs 2 on Windows (#568) taken out, to see the pane before writ
 1/2` with T004 and T005, and no phase heading: B1 to B3 passed. B4 failed. The `!cp` tick reached the board, which drew
 the new count, but one row lower than the old frame, over T004's row, the stale-cell fault #568 describes. So B4 rests
 on CI. In CI (Claude Code 2.1.293, vhs 2.0.0) the Linux leg passed B1 to B4; the macOS leg never got a runner in three
-attempts and is off for now (#605).
+attempts and was taken out until 2026-12-19 (#605). That day a macOS runner (Claude Code 2.1.293, vhs 2.0.1) passed L3 to
+L6, M1 to M4 and B1 to B4 in 4 min 36 s, install included, and the last 10 runs' macOS test jobs had all got a runner,
+the slowest after 5 minutes.

@@ -66,6 +66,30 @@ test('versions: the board type-check runs after the live-board session laid its 
   assert.ok(install.at > jobAt('live-board') && install.at < check.at, 'the live-board job installs typescript before the check');
 });
 
+// #605: macOS was out of the matrix for four days, and four places said so by hand. The matrix is the fact; each place
+// names the systems it lists, in its order, and none keeps a note of a leg that is back.
+test('versions: the docs name the systems the live-board job runs on, as its matrix lists them (#605)', () => {
+  const t = read('.github', 'workflows', 'test.yml');
+  const job = t.slice(t.search(/^ {2}live-board:$/m));
+  const matrix = /^ {8}os: \[([^\]]+)\]$/m.exec(job);
+  assert.ok(matrix, 'the live-board job has an os matrix');
+  const NAMES = { 'ubuntu-latest': 'Linux', 'macos-latest': 'macOS', 'windows-latest': 'Windows' };
+  const names = matrix[1].split(',').map((s) => NAMES[s.trim()] ?? s.trim());
+  assert.ok(names.includes('Linux') && names.includes('macOS'), `Linux and macOS are in the matrix: ${names.join(', ')}`);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  const flat = (...p) => read(...p).replace(/\n(?:\/\/|\s*#)? */g, ' ');
+  for (const [file, says] of [
+    ['README.md', `runs the board's interactive checks on ${list}`],
+    ['docs/HARNESS.md', `a \`live-board\` job on ${list}`],
+    ['tools/live-board.mjs', `CI's live-board job runs it on ${list}`],
+  ]) {
+    const text = flat(...file.split('/'));
+    assert.ok(text.includes(says), `${file} says "${says}"`);
+    assert.doesNotMatch(text, /macOS (is )?off for now/, `${file} keeps no note of a leg that is back`);
+  }
+  assert.doesNotMatch(t, /macOS off for now/, 'nor does test.yml');
+});
+
 test('versions: vhs and its checksums are one env block, used through it', () => {
   const t = read('.github', 'workflows', 'test.yml');
   const env = /^ {6}VHS_VERSION: '?(\d+\.\d+\.\d+)'?$/m.exec(t);
