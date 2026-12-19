@@ -905,6 +905,35 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
     "export function Bag({\n  width,\n}: {\n  width: number;\n}): number {\n  throw new Error('not implemented');\n}\n",
     "export function size(big: boolean)\n  : {\n    width: number;\n  } {\n  throw new Error('not implemented');\n}\n",
   ]) grow('src/size.ts', type, /^ *width: number;\n/m.exec(type)[0], '  length: number;\n', `TypeScript: a member added to a type in ${type}`);
+  // Review of #614: what it read wrongly, as [why, file before, file after, the line at fault, none when it is a stub].
+  for (const [why, base, text, line] of [
+    ['condition with type arguments over lines', `export type Size<T> = T extends Record<\n  string,\n  unknown\n>\n  ? {\n      width: number;\n    }\n  : never;\n`, `export type Size<T> = T extends Record<\n  string,\n  unknown\n>\n  ? {\n      width: number;\n      length: number;\n    }\n  : never;\n`],
+    ['return type after a conditional default', `export function size(n = big ? 1 : 2) : {\n  width: number;\n} {\n  throw new Error('not implemented');\n}\n`, `export function size(n = big ? 1 : 2) : {\n  width: number;\n  length: number;\n} {\n  throw new Error('not implemented');\n}\n`],
+    ['return type on its own line after one', `export function size(n = big ? 1 : 2)\n  : {\n  width: number;\n} {\n  throw new Error('not implemented');\n}\n`, `export function size(n = big ? 1 : 2)\n  : {\n  width: number;\n  length: number;\n} {\n  throw new Error('not implemented');\n}\n`],
+    ['else after a chain', `export const size = big\n  ? builder\n      .width(55)\n      .build()\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? builder\n      .width(55)\n      .build()\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['else after a callback chain', `export const size = big\n  ? list.map((x) => {\n      return x;\n    })\n    .filter(Boolean)\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? list.map((x) => {\n      return x;\n    })\n    .filter(Boolean)\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['else after a sum', `export const size = big\n  ? base +\n    extra\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? base +\n    extra\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['else after a template of two lines', `export const size = big\n  ? \`a\nb\`\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? \`a\nb\`\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['signal in data, chosen in an arrow', '', `export const defaults = () => (given ?? {\n  port: 8080,\n  banner: 'not implemented',\n});\n`, `port: 8080,`],
+    ['signal in data, JSX in an arrow', `export const Bag = () => (<Box style={{\n  width: 55,\n  content: 'not implemented',\n}} />);\n`, `export const Bag = () => (<Box style={{\n  width: 55,\n  height: 30,\n  content: 'not implemented',\n}} />);\n`, `height: 30,`],
+    ['parameter default chosen', '', `export function size(opts = given || {\n  width: 55,\n}): number {\n  throw new Error('not implemented');\n}\n`, `width: 55,`],
+    ['a property named extends', `export const size = base.extends ? {\n  width: 55,\n} : null;\n`, `export const size = base.extends ? {\n  width: 55,\n  height: 30,\n} : null;\n`, `height: 30,`],
+    ['a class header on the line', `export class Bag<T> extends Base<T> { size = big ? {\n  width: 55,\n} : null;\n}\n`, `export class Bag<T> extends Base<T> { size = big ? {\n  width: 55,\n  height: 30,\n} : null;\n}\n`, `height: 30,`],
+    ['no space after the question mark', `export const size = big ?{\n  width: 55,\n} : null;\n`, `export const size = big ?{\n  width: 55,\n  height: 30,\n} : null;\n`, `height: 30,`],
+    ['JSX braces on lines of their own', `export const Bag = () => (\n  <Box\n    style={\n      {\n        width: 55,\n      }\n    }\n  />\n);\n`, `export const Bag = () => (\n  <Box\n    style={\n      {\n        width: 55,\n        height: 30,\n      }\n    }\n  />\n);\n`, `height: 30,`],
+    ['tuple branch', `export type Size<T> = T extends string\n  ? [\n      {\n        width: number;\n      },\n    ]\n  : never;\n`, `export type Size<T> = T extends string\n  ? [\n      {\n        width: number;\n        height: number;\n      },\n    ]\n  : never;\n`],
+    ['grouped argument with its signal', '', `export function size(given?: Body): number {\n  throw failure(given ?? {\n    error: 'later',\n  }, HttpStatus.NOT_IMPLEMENTED);\n}\nexport function weigh(given?: Body): Promise<number> {\n  return Promise.reject<number>(given || {\n    error: 'not implemented',\n  });\n}\n`],
+    ['no space before the question mark', `export const size = big? {\n  width: 55,\n} : null;\n`, `export const size = big? {\n  width: 55,\n  height: 30,\n} : null;\n`, `height: 30,`],
+    ['signal in data, chosen in an arrow with no space', '', `export const defaults = () =>(given ?? {\n  port: 8080,\n  banner: 'not implemented',\n});\n`, `port: 8080,`],
+    ['a member after a template of two lines', `export type Size =\n  | \`a\nb\`\n  | 'c';\n`, `export type Size =\n  | \`a\nb\`\n  | 'c'\n  | 'd';\n`],
+    ['a conditional return type', `export function size<T>(n: T): T extends string\n  ? {\n      width: number;\n    }\n  : null {\n  throw new Error('not implemented');\n}\n`, `export function size<T>(n: T): T extends string\n  ? {\n      width: number;\n      length: number;\n    }\n  : null {\n  throw new Error('not implemented');\n}\n`],
+  ]) {
+    const rel = text.includes('<Box') ? 'src/size.tsx' : 'src/size.ts'; const from = base ? { [rel]: base } : {};
+    if (line) assert.ok(one(from, { [rel]: text }, why).includes(`it adds "${line}"`), why); else none(from, { [rel]: text }, why);
+  }
+  // A line one character past the longest that is read, with the brace it ends in.
+  const HEAD = `export function size(${'q'.repeat(1962)}: number): void {`;
+  for (const more of [0, 1, 2, 3]) grow('src/size.ts', `${HEAD.replace('q', 'q'.repeat(more + 1))}\n  throw new Error('not implemented');\n}\n\nexport interface Bag {\n  width: number;\n}\n`, '  width: number;\n', '  length: number;\n', `TypeScript: a member after a line of ${HEAD.length + more} characters`);
   // #615: a type, an interface and a declare statement hold no runtime code, whatever lines they take; nor does a list of
   // an import or an export, or a member or an overload with no body. One commit adds them all, since each must pass.
   none({}, Object.fromEntries(Object.entries({

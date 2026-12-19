@@ -282,12 +282,27 @@ const endsType = (l, depth) => {
   return false;
 };
 const CHOSEN = /(\|\||&&|\?\?|=\{)$/;
-// A conditional type's condition: an extends that bounds no type parameter (`<T extends Bag>`).
+// A conditional type's condition: an extends that bounds no type parameter (`<T extends Bag>`) and heads no class.
 const conditionalType = (l) => {
-  if (!/\bextends\b/.test(l)) return false;
+  if (!/(^|\s)extends(\s|$)/.test(l) || /(^|\s)class\s/.test(l)) return false;
   let rest = l.replace(/=>/g, '');
   for (let i = 0; i < 4; i++) rest = rest.replace(/<[^<>]*>/g, '');
   return /\bextends\b/.test(rest);
+};
+// Whether a line has the ? of a conditional, for the depth it starts at and the one it ends at, given the first before it.
+const askedAt = (l, before) => {
+  const open = [before];
+  for (let i = 0; i < l.length; i++) {
+    if ('{(['.includes(l[i])) open.push(false);
+    else if ('})]'.includes(l[i])) { if (open.length > 1) open.pop(); }
+    else if (l[i] === '?' && (/\s/.test(l[i - 1] ?? ' ') || /[\s{[]/.test(l[i + 1] ?? ' '))) open[open.length - 1] = true;
+  }
+  return [open[0], open.at(-1)];
+};
+// The parenthesis a line leaves open is a call's: a name stands before it, and it holds no parameter's default.
+const inCall = (l) => {
+  const at = unclosed(l).at(-1);
+  return at !== undefined && /[\w$>)\]]$/.test(l.slice(0, at)) && !/(=>|\b(return|yield|if|while|for|switch))$/.test(l.slice(0, at)) && !/[^=!<>]=(?![=>])/.test(l.slice(at));
 };
 const DECORATOR = { file: TS_FILE, opens: { test: (l) => l.includes('@') && unclosed(l).some((i) => /@[\w.]+(<[^()]*>)?$/.test(l.slice(Math.max(0, i - 80), i))) }, all: true };
 // No parenthesis: `enum status next(enum status s)` is a C function. Kotlin's enum, which may have a constructor, is KT_ENUM.
@@ -459,6 +474,8 @@ function blocks(file, whole) {
   // only in a file that is read whole.
   let typing = null;
   const inType = (l) => {
+    // A line that is all string goes on with what it is in.
+    if (!l) return !!typing;
     if (typing && (stack.length < typing.at || (stack.length === typing.at && !(TYPE_GOES_ON.test(l) || TYPE_UNFINISHED.test(typing.last))))) typing = null;
     if (!typing && TYPE_START.test(l)) typing = { at: stack.length };
     if (typing && endsType(l, stack.length - typing.at)) typing = null;
@@ -466,17 +483,19 @@ function blocks(file, whole) {
     return !!typing;
   };
   // The conditional a line is in, kept for each depth of brackets, since its branches may start lines of their own: type
-  // when it chooses between types, asked once its ? was read.
+  // when it chooses between types, asked once its ? was read, last the line's end, which tells whether the next goes on.
   const askedIn = (l) => {
-    const at = Math.max(0, stack.length - /^[)\]}]*/.exec(l)[0].length);
-    const goesOn = /^[?:)\]}|&]/.test(l);
-    asks[at] = { type: conditionalType(l) || (goesOn && (asks[at]?.type ?? true)), asked: /(^|\s)\?(\s|$)/.test(l) || (goesOn && !!asks[at]?.asked) };
-    return asks[at];
+    const at = Math.max(0, stack.length - /^[)\]}]*/.exec(l)[0].length); const was = asks[at];
+    const goesOn = !l || /^[?:)\]}|&>.+*/%"'`-]/.test(l) || /[=+*/&|<>?:%^!~-]/.test(was?.last ?? '');
+    const [here, inner] = askedAt(l.replace(/[{([]$/, ''), goesOn && !!was?.asked);
+    const ask = { type: conditionalType(l) || (goesOn && (was?.type ?? true)), last: l ? l.slice(-1) : was?.last };
+    asks[at] = { ...ask, asked: here };
+    return { ...ask, asked: inner };
   };
   // A literal an operator or a conditional chooses: an argument when it is in a call.
   const chosenBy = (before, inside, ask) => {
-    if (!ts || !(CHOSEN.test(before) || (ask.asked && !ask.type && /(^|\s)[?:]$/.test(before)))) return null;
-    return inside?.call || unclosed(before).length ? ARGUMENT : TS_VALUE;
+    if (!ts || !(CHOSEN.test(before) || (ask?.asked && !ask.type && /(\?|(^|\s):)$/.test(before)))) return null;
+    return inside?.call || inCall(before) ? ARGUMENT : TS_VALUE;
   };
   // What a line opens: all it holds in a decorator is the decorator's, and the literals of one call share its record.
   const openedBy = (before, inside, signals, ask) => {
@@ -505,7 +524,7 @@ function blocks(file, whole) {
     const bound = bounds || (rs && /^where\b/.test(before));
     bounds = bound && !l.includes('{') && !l.endsWith(';');
     const ask = ts && l.length <= LONG ? askedIn(l) : null;
-    const opened = typed ? TYPED : before && !bound && !CONTINUES.test(before) ? (before.length > LONG ? null : openedBy(before, inside, signals, ask)) : header;
+    const opened = typed ? TYPED : before && !bound && !CONTINUES.test(before) ? (before.length > LONG ? null : openedBy(before, inside, signals, ask)) : header ?? (inside?.value ? inside : null);
     const block = go && GO_BLOCK.test(l);
     for (let i = 0; i < l.length; i++) {
       const c = l[i];
