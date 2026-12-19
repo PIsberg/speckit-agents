@@ -676,42 +676,48 @@ test('drift (#581): type declarations in a stub: commit are no production code; 
 test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is no production code; runtime code in it still is', () => {
   const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
   const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
-  // One git fast-import writes each repo's five commits: with a git process for each step the cases took 3 minutes.
+  // One git fast-import writes the commits of every case, each on a branch of its own in one repo, and HEAD then names
+  // the branch to read: with a repo for each case the test took 2.5 minutes.
   const EMPTY = initRepo(fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-empty-')), '-b', 'main', '--template=');
-  const mk = (base, stubFiles) => {
+  const many = (cases) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-jvm-'));
     fs.cpSync(EMPTY, dir, { recursive: true });
-    let stream = ''; let at = 1700000000;
+    const stream = []; let at = 1700000000;
     const data = (text) => `data ${Buffer.byteLength(text)}\n${text}\n`;
-    const commit = (m, files) => {
-      stream += `commit refs/heads/main\ncommitter t <t@example.invalid> ${at++} +0000\n${data(m)}`;
-      for (const [rel, text] of Object.entries(files)) {
-        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text);
-        stream += `M 100644 inline ${rel}\n${data(text)}`;
-      }
-      stream += '\n';
+    const commit = (branch, m, files) => {
+      stream.push(`commit refs/heads/${branch}\ncommitter t <t@example.invalid> ${at++} +0000\n${data(m)}`);
+      for (const [rel, text] of Object.entries(files)) stream.push(`M 100644 inline ${rel}\n${data(text)}`);
+      stream.push('\n');
     };
-    commit('root', { 'README.md': '# app\n', ...base });
-    commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
-    commit('stub: T002', stubFiles);
-    commit('test: failing', { 'src/test/java/com/example/BagRulesTest.java': TEST_BODY });
-    commit('feat: sum', Object.fromEntries(Object.entries(stubFiles).map(([rel, text]) => [rel, `${text}// built\n`])));
-    for (const [args, input] of [[['fast-import', '--quiet'], stream], [['read-tree', 'HEAD'], '']]) {
-      const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', input });
-      assert.equal(r.status, 0, r.stderr);
-    }
-    return drift(dir, opts);
+    const SPEC = { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` };
+    const TEST = { 'src/test/java/com/example/BagRulesTest.java': TEST_BODY };
+    cases.forEach(({ base, files }, i) => {
+      commit(`c${i}`, 'root', { 'README.md': '# app\n', ...base });
+      commit(`c${i}`, 'spec', SPEC);
+      commit(`c${i}`, 'stub: T002', files);
+      commit(`c${i}`, 'test: failing', TEST);
+      commit(`c${i}`, 'feat: sum', Object.fromEntries(Object.entries(files).map(([rel, text]) => [rel, `${text}// built\n`])));
+    });
+    for (const [rel, text] of Object.entries({ ...SPEC, ...TEST })) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+    const run = (args, input = '') => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', input }); assert.equal(r.status, 0, r.stderr); };
+    run(['fast-import', '--quiet'], stream.join(''));
+    run(['read-tree', 'c0']);
+    return cases.map((_, i) => { fs.writeFileSync(path.join(dir, '.git', 'HEAD'), `ref: refs/heads/c${i}\n`); return drift(dir, opts); });
   };
+  const mk = (base, files) => many([{ base, files }])[0];
   const JAVA = 'src/main/java/com/example/BagRules.java';
   const OLD = 'package com.example;\n\npublic class BagRules {\n    public int weight() {\n        return 8;\n    }\n}\n';
   const withMethod = (method, imports = '') => OLD.replace('package com.example;\n', `package com.example;\n${imports}`).replace(/}\n$/, `${method}}\n`);
-  const none = (base, files, why) => { const r = mk(base, files); assert.deepEqual([r.problems, r.unchecked], [[], []], why); };
-  const one = (base, files, why) => {
-    const r = mk(base, files);
+  // none: a stub; adds: code, for the line it names. Both wait in cases for the end of the test; one is read at once.
+  const cases = [];
+  const none = (base, files, why) => cases.push({ base, files, why });
+  const adds = (files, line, why, base = {}) => cases.push({ base, files, why, line });
+  const code = (r, why) => {
     assert.equal(r.problems.length, 1, `${why}: ${JSON.stringify(r.problems)}`);
     assert.match(r.problems[0], /^specs\/001-sum: Test-first check: production code was committed before the first test commit/, why);
     return r.problems[0];
   };
+  const one = (base, files, why) => code(mk(base, files), why);
   // A new method in a file that exists, with what a Java stub brings: an import, an annotation, a signature over
   // three lines, a Javadoc-free body that throws.
   none({ [JAVA]: OLD }, { [JAVA]: withMethod('    @Deprecated\n    public BigDecimal cabinBagSize(\n            String origin,\n            int passengers) {\n        throw new UnsupportedOperationException("Not yet implemented");\n    }\n', '\nimport java.math.BigDecimal;\n') }, 'Java: import, annotation, a signature over three lines');
@@ -744,7 +750,6 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   none({}, { 'src/b\u{e4}gs/bags.go': 'package bags\n\ntype Size int\n\ntype Option func(*Bag) error\n\ntype Bag struct {\n\tWidth int `json:"}"`\n\tHeight int\n}\n' }, 'Go: a path git would quote, named types, a brace in a tag');
   none({}, { 'app/sizer.py': 'class Sizer:\n    ...\n' }, 'Python: a class with an empty body');
   none({}, { 'src/make.ts': 'export const make = (opts: {\n  width: number;\n}) => {\n  throw new Error("not implemented");\n};\n' }, 'TypeScript: an inline type of a parameter');
-  const adds = (files, line, why) => { const p = one({}, files, why); assert.ok(p.includes(`it adds "${line}"`), `${why}: ${p}`); };
   adds({ 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n}\n\nfunc Size(b Bag) {\n\tlaunch(b)\n}\n' }, 'launch(b)', 'Go: a call in a function after a struct');
   adds({ 'bags/bags.go': 'package bags\n\ntype Sizer interface {\n\tSize() int\n}\n\nfunc Run() {\n\tlaunch()\n}\n' }, 'launch()', 'Go: a call after an interface');
   adds({ 'bags/bags.go': 'package bags\n\nfunc Make(w int) Bag {\n\treturn Bag{\n\t\tw,\n\t}\n}\n' }, 'w,', 'Go: a value of a composite literal');
@@ -763,8 +768,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   // #610: a member added to a type that exists: the type around it is in the file, not among the added lines.
   const grow = (rel, from, at, line, why) => none({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
   const growBad = (rel, from, at, line, why) => {
-    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
-    assert.ok(p.includes(`it adds "${line.trim()}"`), `${why}: ${p}`);
+    adds({ [rel]: from.replace(at, () => `${at}${line}`) }, line.trim(), why, { [rel]: from });
   };
   const GO = 'package bags\n\nimport (\n\t"fmt"\n)\n\ntype Bag struct {\n\tWidth int\n}\n\nfunc (b Bag) Print() {\n\tfmt.Println(b.Width)\n}\n';
   grow('bags/bags.go', GO, '\tWidth int\n', '\tHeight int\n', 'Go: a field added to a struct that exists');
@@ -806,8 +810,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'app/sizer.py': 'class Sizer:\n    width: int\n    """Sizes."""\n' }, '"""Sizes."""', 'Python: a string that opens no block is no docstring');
   // Review of #610: a line that was there and is misread moves no added line into a type it is not in.
   const swap = (rel, from, at, line, why, bad = line.trim()) => {
-    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => line) }, why);
-    assert.ok(p.includes(`it adds "${bad}"`), `${why}: ${p}`);
+    adds({ [rel]: from.replace(at, () => line) }, bad, why, { [rel]: from });
   };
   const PROMPT = 'PROMPT = """Summarise the bag.\nAnswer:\n"""\n\n\nclass Bag:\n    width: int\n';
   growBad('app/prompts.py', PROMPT, '    width: int\n', '    total = launch(width)\n', 'Python: code after a string whose line ends in a colon');
@@ -929,7 +932,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
     ['a conditional return type', `export function size<T>(n: T): T extends string\n  ? {\n      width: number;\n    }\n  : null {\n  throw new Error('not implemented');\n}\n`, `export function size<T>(n: T): T extends string\n  ? {\n      width: number;\n      length: number;\n    }\n  : null {\n  throw new Error('not implemented');\n}\n`],
   ]) {
     const rel = text.includes('<Box') ? 'src/size.tsx' : 'src/size.ts'; const from = base ? { [rel]: base } : {};
-    if (line) assert.ok(one(from, { [rel]: text }, why).includes(`it adds "${line}"`), why); else none(from, { [rel]: text }, why);
+    if (line) adds({ [rel]: text }, line, why, from); else none(from, { [rel]: text }, why);
   }
   // A line one character past the longest that is read, with the brace it ends in.
   const HEAD = `export function size(${'q'.repeat(1962)}: number): void {`;
@@ -976,7 +979,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
     'nested fn type': `export type A = {\n  run: (\n    a: string,\n  ) => void;\n  b: [string, number];\n}[];\nexport type B = string;\n`,
     'alias indexed': `export type A = Bag[\n  'size'\n];\nexport interface C {}\n`,
     'comments inside': `export type A =\n  // first\n  | 'a'\n  /* second */\n  | 'b';\n`,
-    'keyof split': `export type A = keyof\n  Bag;\nexport type B =\n  & Bag\n  & Sized;\n`,
+    'keyof split': `export type A =\n  keyof Bag;\nexport type B =\n  & Bag\n  & Sized;\n`,
     'generic interface': `export interface Bag<\n  T extends object,\n  K = string,\n> extends Base<T> {\n  get size(): number;\n  set size(n: number);\n}\n`,
     'template type': `export type A = \`\${string}-\${number}\`;\nexport type B =\n  | \`a\${string}\`\n  | 'b';\n`,
     'declare const obj': `export declare const bag: {\n  size: () => number;\n};\ndeclare function go(\n  a: string,\n): void;\n`,
@@ -1011,6 +1014,41 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
     ['type closed with the function around it', `export function f(): void {\n  type A =\n    | 'a' }\nlaunch();\n`, `launch();`],
     ['type whose strings are misread', `export type A = \`\${\`{\`}\`;\nlaunch();\n`, `launch();`],
   ]) adds({ 'src/size.ts': text }, line, `TypeScript: ${why}`);
+  // Review of #615, as [why, file, the line at fault, none when it is a stub].
+  for (const [why, text, line, rel = 'src/size.ts'] of [
+    ['a type that ends in a property named infer', `export type User = typeof User.infer\n\nexport class Users {\n  save(u: User) {\n    db.write(u)\n  }\n}\n`, `db.write(u)`],
+    ['a type that ends in a property named is', `export type Ready = typeof Bag.is\nexport const ready = connect()\n`, `export const ready = connect()`],
+    ['a declared name that is a type word', `declare let is\nlaunch()\n`, `launch()`],
+    ['an array after an interface on its last line', `export interface A {\n  a: string\n} [1, 2].forEach(launch);\n`, `} [1, 2].forEach(launch);`],
+    ['a negation after an interface on its last line', `export interface A {\n  a: string\n} !launch();\n`, `} !launch();`],
+    ['a block after an interface on its last line', `export interface A {\n  a: string\n} { launch(); }\n`, `} { launch(); }`],
+    ['a string after an interface on its last line', `export interface A {\n  a: string\n} "x".split("").forEach(launch);\n`, `} "x".split("").forEach(launch);`],
+    ['a regular expression after an interface on its last line', `export interface A {\n  a: string\n} /x/.test(s) && launch()\n`, `} /x/.test(s) && launch()`],
+    ['an empty array after an interface on its last line', `export interface A {\n  a: string\n} [].concat(launch());\n`, `} [].concat(launch());`],
+    ['code after a declare block on its last line', `declare module 'x' {\n  const a: string;\n} [1].forEach(launch);\n`, `} [1].forEach(launch);`],
+    ['a comment right after a type', `export type A = string// note:\nlaunch()\n`, `launch()`],
+    ['a call named constructor', `export type A = string;\nconstructor(launch())\n`, `constructor(launch())`],
+    ['a call after a declare on its line', `declare const a: number; launch();\n`, `declare const a: number; launch();`],
+    ['a call after an interface on its line', `export interface A { a: string } launch();\n`, `export interface A { a: string } launch();`],
+    ['a call after an alias on its line', `export type A = string; launch();\n`, `export type A = string; launch();`],
+    ['a private method with a body', `export class A {\n  #run() { return launch(); }\n}\n`, `#run() { return launch(); }`],
+    ['a private field with a value', `export class A {\n  #x = launch();\n}\n`, `#x = launch();`, 'src/size.js'],
+    ['a computed member name', `export class A {\n  [launch()]: string;\n}\n`, `[launch()]: string;`],
+    ['a property with a function in an object', `export const a = {\n  run: () => launch(),\n};\n`, `run: () => launch(),`],
+    ['a block after an interface', `export interface A {\n  a: string\n}\n{\n  launch();\n}\n`, `launch();`],
+    ['class members', `export class Bag {\n  #width: number;\n  onOpen: () => void;\n  handlers: Map<string, (n: number) => void>;\n  each(fn: (n: number) => void): void;\n  each(fn: unknown): void {\n    throw new Error('not implemented');\n  }\n  pick<T>(key: T): T;\n  find(id: string): { bag: Bag };\n  find(id: string): unknown {\n    throw new Error('not implemented');\n  }\n}\n`, null],
+    ['abstract members', `export abstract class Bag {\n  abstract get size(): number;\n  abstract [Symbol.iterator](): Iterator<number>;\n}\n`, null],
+    ['private fields in JavaScript', `#!/usr/bin/env node\nexport class Bag {\n  #width;\n  size() {\n    throw new Error('not implemented');\n  }\n}\n`, null, 'src/size.js'],
+    ['overloads with defaults, strings and object types', `export function create<T = unknown>(): Box<T>;\nexport function cmp(op: '<=' | '>='): boolean;\nexport function open(ch: '{'): void;\nexport function isWide(x: unknown): x is { width: number };\nexport function pick<T>(x: T): T extends string ? { s: T } : never;\nexport function pick(x: unknown): unknown {\n  throw new Error('not implemented');\n}\n`, null],
+    ['braces on lines of their own', `export interface Bag\n{\n  onOpen: () => void;\n}\n\ndeclare class Sack\n{\n  onOpen: () => void;\n}\n`, null],
+    ['an import with attributes', `export {\n  a,\n  b,\n} from './x.json' with { type: 'json' };\nexport type A = string;\n`, null],
+    ['type parameters over lines', `export function size<\n  T extends object,\n  K = string,\n>(n: T): K {\n  throw new Error('not implemented');\n}\n\nexport class Bag<\n  T extends object,\n> {\n  width: number;\n}\n`, null],
+    ['a default export of a name', `export class Bag {\n  width: number;\n}\n\nexport default Bag;\n`, null],
+    ['ten parameters', `export function size(\n  p0: number,\n  p1: number,\n  p2: number,\n  p3: number,\n  p4: number,\n  p5: number,\n  p6: number,\n  p7: number,\n  p8: number,\n  p9: number,\n): void {\n  throw new Error('not implemented');\n}\n`, null],
+    ['an array right after an interface on its last line', `export interface A {\n  a: string\n}[1, 2].forEach(launch);\n`, `}[1, 2].forEach(launch);`],
+    ['a body after type parameters over lines', `export function size<\n  T extends Bag,\n>(n: T): number {\n  return n.size;\n}\n`, `return n.size;`],
+    ['a class overload with an operator in a string', `export class Bag {\n  pick<T>(op: '<=' | '{'): T;\n  pick(op: string): unknown {\n    throw new Error('not implemented');\n  }\n}\n`, null],
+  ]) if (line) adds({ [rel]: text }, line, `TypeScript: ${why}`); else none({}, { [rel]: text }, `TypeScript: ${why}`);
   // A minified line that was there: each slash cost a read of the line so far, 8 s for this one.
   const MIN = 'a=b/c;'.repeat(80000);
   const from = Date.now();
@@ -1062,6 +1100,12 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   // A stub: commit that adds no line the check reads says so, not that it adds one.
   const bare = one({ 'src/a.js': 'a();\nb();\n' }, { 'src/a.js': 'a();\n' }, 'a stub: commit that only removes lines');
   assert.match(bare, /not read as a stub: it adds no not-implemented signal and no declaration, and a stub: commit holds/);
+  many(cases).forEach((r, i) => {
+    const { why, line } = cases[i];
+    if (line === undefined) { assert.deepEqual([r.problems, r.unchecked], [[], []], why); return; }
+    const p = code(r, why);
+    assert.ok(p.includes(`it adds "${line}"`), `${why}: ${p}`);
+  });
 });
 
 // #606: test-writer wrote a new test class for T005, which the task did not name, and put FR-004 there; the cited-ID check

@@ -201,18 +201,24 @@ const JS_FILE = /\.[cm]?[jt]sx?$/;
 const DECLARATION = [
   /^(export\s+)?(default\s+)?(declare\s+)?(type|interface)\s+[\w$]/,
   /^(export\s+)?declare\s/,
-  /^(readonly\s+)?['"\w$]+[?!]?\s*:\s*[^=()]+[;,]?$/,
+  /^(readonly\s+)?#?['"\w$]+[?!]?\s*:\s*[^=()]+[;,]?$/,
   /^['"\w$]+\??\s*\([^)]*\)\s*:\s*[^={}]+;?$/,
 ];
-// An overload or a class member with no body (#615): no value, and no brace but an object type's or a pattern's.
-const BODILESS = /^((export\s+)?(default\s+)?function\s+[\w$]+\s*[(<]|constructor\s*\(|((public|private|protected|static|abstract|override|readonly|declare)\s+)+[\w$#]+[?!]?\s*[(<:;])/;
-const bodiless = (l) => {
-  if (!BODILESS.test(l)) return false;
-  const rest = l.replace(/=>/g, ':');
-  return !rest.includes('=') && !/[^\s:|&(<,[]\s*\{/.test(rest) && /[\w$>)\]}'"];?$/.test(rest);
+// An overload or a class member with no body (#615): no value, and no brace but an object type's or a pattern's. Read on
+// the code, where a string is "". Between < and > are types.
+const NAME = '(?:(?:get|set)\\s+)?(?:#?[\\w$]+|\\[[\\w$.]+\\]|"")';
+const ACCESS = '(?:(?:public|private|protected|static|abstract|override|readonly|declare)\\s+)';
+const BODILESS = new RegExp(`^(?:(?:export\\s+)?(?:default\\s+)?function\\s+[\\w$]+\\s*[(<]|constructor\\s*\\(\\s*(?:\\)|\\{|\\.{0,3}[\\w$\\s]+\\??:)|${ACCESS}+${NAME}[?!]?\\s*[(<:;])`);
+const CLASS_MEMBER = new RegExp(`^${ACCESS}*${NAME}[?!]?\\s*(?:[(<:;]|$)`);
+const noTypeArguments = (l) => { let rest = l; for (let i = 0; i < 4; i++) rest = rest.replace(/<[^<>]*>/g, ''); return rest; };
+const noBody = (l) => {
+  const rest = noTypeArguments(l.replace(/=>/g, ':')).replace(/\s(is|extends)\s+(?=\{)/g, ':');
+  return !rest.includes('=') && !/[^\s?:|&(<,[]\s*\{/.test(rest) && /[\w$>)\]}"];?$/.test(rest);
 };
+// The header of a function, whose parameters are one statement however many lines they take.
+const HEADER = /^(((export|default|async)\s+)*function|constructor)\b/;
 // What an import or an export names, on one line or at the end of several.
-const NAMES = /^(export\s+(type\s+)?(\*(\s+as\s+[\w$]+)?|\{[\w$\s,]*\})|\})\s*(from\s*('[^']*'|"[^"]*"))?;?$/;
+const NAMES = /^(export\s+default\s+[A-Za-z_$][\w$]*|(export\s+(type\s+)?(\*(\s+as\s+[\w$]+)?|\{[\w$\s,]*\})|\})\s*(from\s*('[^']*'|"[^"]*")(\s*(with|assert)\s*\{[^{}]*\})?)?)\s*;?$/;
 // The signal each language's stub pass throws, raises or panics with: "not implemented" (also "not yet implemented",
 // NotImplementedError, NotImplementedException, unimplemented!()), Kotlin's TODO(), Rust's todo!() and Java's
 // UnsupportedOperationException.
@@ -267,17 +273,24 @@ TS_VALUE.nested = TS_VALUE;
 const ARGUMENT = { file: TS_FILE, opens: { test: (l) => !/^(export\s+)?(declare\s+)?type\s/.test(l) && (/(\(|(?<!:\s?)\[)$/.test(l) || laterArgument(l)) }, value: true, argument: true };
 ARGUMENT.nested = ARGUMENT;
 // #615: a type alias, an interface or a declare statement, which hold no runtime code: every line up to its end is the
-// type's. GOES_ON: how a line starts, UNFINISHED: how the one before it ends, when the statement goes on between brackets.
+// type's. GOES_ON: how a line starts, UNFINISHED: how the one before it ends, when the statement goes on at the depth of
+// brackets it starts at. BLOCK: one that its closing brace ends, with no semicolon. PARAMS: the type parameters of a
+// function or a class, on lines of their own up to the one that starts with >.
 const TYPED = { all: true, member: /./ };
 const TYPE_START = /^(export\s+)?(default\s+)?(type\s+[\w$]+\s*(=|<|$)|interface\s+[\w$]|declare\s+(const|let|var|function|class|abstract|enum|module|namespace|global|type|interface)\b)/;
+const TYPE_BLOCK = /^(export\s+)?(default\s+)?(interface|declare\s+(class|abstract|(const\s+)?enum|module|namespace|global|interface))\b/;
+const TYPE_PARAMS = /^((export|default|async|abstract)\s+)*(function|class)\s+[\w$]+\s*<$/;
 const TYPE_GOES_ON = /^([|&?:=>]|(extends|implements)\b)/;
-const TYPE_UNFINISHED = /([=|&?:<,]|=>|\b(extends|implements|keyof|infer|typeof|readonly|is))$/;
+const TYPE_UNFINISHED = /([=|&?:<,]|=>|[^.\w$](extends|implements))$/;
+const AFTER_BRACE = /\s*(;?$|[;>,&|=)])|\[\](?=[>,&|[\])]|$)/y;
 // Code after the type on its last line (`}; launch();`), for a line that starts depth brackets deep in it.
-const endsType = (l, depth) => {
+const endsType = (l, depth, block) => {
   for (let i = 0; i < l.length; i++) {
     if ('{(['.includes(l[i])) depth++;
-    else if ('})]'.includes(l[i])) { depth--; if (!depth && l[i] === '}' && /^\s*(?!(extends|is)\b)[\w$(]/.test(l.slice(i + 1, i + 40))) return true; }
-    else if (!depth && l[i] === ';' && i < l.length - 1) return true;
+    else if ('})]'.includes(l[i])) {
+      depth--; AFTER_BRACE.lastIndex = i + 1;
+      if (!depth && block && l[i] === '}' && !AFTER_BRACE.test(l)) return true;
+    } else if (!depth && l[i] === ';' && i < l.length - 1) return true;
   }
   return false;
 };
@@ -285,9 +298,7 @@ const CHOSEN = /(\|\||&&|\?\?|=\{)$/;
 // A conditional type's condition: an extends that bounds no type parameter (`<T extends Bag>`) and heads no class.
 const conditionalType = (l) => {
   if (!/(^|\s)extends(\s|$)/.test(l) || /(^|\s)class\s/.test(l)) return false;
-  let rest = l.replace(/=>/g, '');
-  for (let i = 0; i < 4; i++) rest = rest.replace(/<[^<>]*>/g, '');
-  return /\bextends\b/.test(rest);
+  return /\bextends\b/.test(noTypeArguments(l.replace(/=>/g, '')));
 };
 // Whether a line has the ? of a conditional, for the depth it starts at and the one it ends at, given the first before it.
 const askedAt = (l, before) => {
@@ -336,6 +347,8 @@ const BODIES = [
   { file: /\.py$/, opens: /^class\s.*[(,]\s*([\w.]+\.)?(Enum|IntEnum|StrEnum|Flag|IntFlag)\s*[,)]/, member: new RegExp(`^(?:${PY_MEMBER}|\\w+\\s*=\\s*(?:${LITERAL}|(?:enum\\.)?auto\\(\\)))$`) },
   PROTOCOL,
   { file: JS_FILE, opens: /^(import(\s+type)?(\s+[\w$]+\s*,)?|export(\s+type)?)$/, member: /^(type\s+)?[\w$]+(\s+as\s+[\w$]+)?(\s*,\s*(type\s+)?[\w$]+(\s+as\s+[\w$]+)?)*,?$/ },
+  // Nothing in a class body runs but a value, a body and a computed name.
+  { file: JS_FILE, opens: /^(export\s+)?(default\s+)?(abstract\s+)?class\b[^;=]*$/, code: true, member: { test: (l) => CLASS_MEMBER.test(l) && noBody(l) } },
   { file: /\.py$/, opens: /^class\s/, member: new RegExp(`^(?:${PY_MEMBER})$`) },
   DECORATOR,
   TS_VALUE,
@@ -424,7 +437,7 @@ function scanner(file) {
         regexp = t.length > 1;
       }
       if (t === '/') { plain(i + 1); continue; }
-      if (t === '//') { if (slashes && /[\s;,{}()]/.test(before)) break; plain(i + 2); continue; }
+      if (t === '//') { if (slashes && before !== ':') break; plain(i + 2); continue; }
       if (t === '#') { if (hashes && (py || /\s/.test(before))) break; plain(i + 1); continue; }
       if (t === '/*') { if (slashes) { i += 2; close = '*/'; level = 1; escapes = false; kept = false; } else plain(i + 2); continue; }
       if (t[0] === "'" && characters) { CHARACTER.lastIndex = i; const c = CHARACTER.exec(s); if (c) { text += c[0]; string(); i += c[0].length; } else plain(i + 1); continue; }
@@ -476,9 +489,14 @@ function blocks(file, whole) {
   const inType = (l) => {
     // A line that is all string goes on with what it is in.
     if (!l) return !!typing;
-    if (typing && (stack.length < typing.at || (stack.length === typing.at && !(TYPE_GOES_ON.test(l) || TYPE_UNFINISHED.test(typing.last))))) typing = null;
-    if (!typing && TYPE_START.test(l)) typing = { at: stack.length };
-    if (typing && endsType(l, stack.length - typing.at)) typing = null;
+    if (typing && stack.length <= typing.at) {
+      const opens = typing.block && l[0] === '{' && !/[};]$/.test(typing.last);
+      const goesOn = typing.params ? l[0] !== '>' : opens || TYPE_GOES_ON.test(l) || TYPE_UNFINISHED.test(typing.last);
+      if (stack.length < typing.at || !goesOn) typing = null;
+    }
+    if (!typing && TYPE_START.test(l)) typing = { at: stack.length, block: TYPE_BLOCK.test(l) };
+    else if (!typing && TYPE_PARAMS.test(l)) typing = { at: stack.length, params: true };
+    if (typing && endsType(l, stack.length - typing.at, typing.block)) typing = null;
     if (typing) typing.last = l;
     return !!typing;
   };
@@ -572,7 +590,7 @@ function statements(file, rows, whole) {
     if (!whole && !row.added) { flush(); scan = scanner(file); stack = blocks(file); def = null; last = ''; continue; }
     const { text, code, within, doc } = scan.line(row.text, whole && !open && last === ':');
     if (doc) { last = ''; if (def && row.added) def.hollow = true; }
-    if (!text || (!kind.py && text[0] === '#') || (!whole && /^\*/.test(text))) continue;
+    if (!text || (!kind.py && text[0] === '#' && !(kind.js && /^#[\w$]/.test(text))) || (!whole && /^\*/.test(text))) continue;
     // Lines that were there are joined apart from the added ones, so that neither carries the other.
     if (open && open.added !== row.added) flush();
     open = open ? { ...open, l: `${open.l} ${text}`, code: `${open.code} ${code}`, n: open.n + 1 } : { ...kind, l: text, code, within, added: row.added, n: 1, indent: within ? Infinity : row.text.search(/\S/) };
@@ -581,7 +599,7 @@ function statements(file, rows, whole) {
     // A line that opens a block ends the join, so a callback's body is read line by line, as before #606. A join opens
     // only on a line that ends inside its parentheses: a whole statement with a ( in a string stands alone, so a signal
     // on it does not cover the lines after it. No join grows past LONG.
-    if (!depth || /\{$/.test(code) || open.n >= 8 || open.l.length > LONG || (open.n === 1 && (!/[(,]$/.test(code) || (kind.go && GO_BLOCK.test(code))))) flush();
+    if (!depth || /\{$/.test(code) || (open.n >= 8 && !(kind.js && HEADER.test(open.code))) || open.l.length > LONG || (open.n === 1 && (!/[(,]$/.test(code) || (kind.go && GO_BLOCK.test(code))))) flush();
   }
   flush();
   if (def?.hollow && whole) added.push({ ...def, silent: true });
@@ -607,7 +625,11 @@ function notStub(repo, hash, prodFiles) {
   });
   const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
   const structure = ({ l, go }) => /\{$/.test(l) || (go && GO_BLOCK.test(l)) || /^[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('='));
-  const declaration = ({ l, ts: t, js: j, body }) => body?.member?.test(l) || (t && (!body?.value || body.call?.signals) && (DECLARATION.some((re) => re.test(l)) || bodiless(l))) || (j && NAMES.test(l)) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
+  const declaration = ({ l, code, ts: t, js: j, body }) => {
+    // Code after a type on one line with it.
+    if (t && TYPE_START.test(code) && endsType(code, 0, TYPE_BLOCK.test(code))) return false;
+    return body?.member?.test(body.code ? code : l) || (t && (!body?.value || body.call?.signals) && (DECLARATION.some((re) => re.test(l)) || (BODILESS.test(code) && noBody(code)))) || (j && NAMES.test(l)) || ANY_DECLARATION.some((re) => re.test(l)) || (!j && SIGNATURE.test(l));
+  };
   // No stub line is this long (a minified file, a line of data, joined lines of it): code, and no pattern runs on it,
   // since several are quadratic on a line they do not match. A line inside a string is data.
   const bad = lines.find((x) => x.long || x.silent || x.within || !(signal(x) || structure(x) || declaration(x)));
