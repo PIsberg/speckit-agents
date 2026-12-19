@@ -1126,6 +1126,31 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
     [`go: func init() { launch() }`, 'bags/one.go', `package bags\n\nfunc init() { launch() }\n\nfunc Z() {\n	panic("not implemented")\n}\n`, `func init() { launch() }`],
     [`rs: fn run() { launch() }`, 'src/one.rs', `fn run() { launch() }\npub fn z() {\n    todo!()\n}\n`, `fn run() { launch() }`],
   ]) if (line) adds({ [rel]: text }, line, why); else none({}, { [rel]: text }, why);
+  // Review of #617: what it refused or let pass wrongly.
+  for (const [why, rel, text, line] of [
+    [`Rust enum with struct variants on a line`, 'src/one.rs', `pub enum Shape { Circle { radius: f64 }, Square { side: f64 } }\npub fn z() {\n    todo!()\n}\n`],
+    [`Kotlin interface in a class on a line`, 'src/main/kotlin/One.kt', `class Foo { interface Listener { fun on(e: Event) } }\nfun z(): Int = TODO()\n`],
+    [`Swift struct in a struct on a line`, 'src/One.swift', `struct Outer { struct Inner { var x: Int } }\nfunc z() -> Int {\n    fatalError("not implemented")\n}\n`],
+    [`TypeScript class members with object types on a line`, 'src/one.ts', `export class Client { constructor(private opts: { debug: boolean }) {} }\nexport class Config { options: { debug: boolean } }\nexport abstract class A { abstract f(o: { a: number }): void }\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`Rust unit body`, 'src/one.rs', `pub fn init() {\n    ()\n}\npub fn z() {\n    todo!()\n}\n`],
+    [`Rust if let`, 'src/one.rs', `fn y(o: Option<i32>) -> i32 {\n    if let Some(x) = o {\n        todo!()\n    }\n    todo!()\n}\n`],
+    [`Rust if let of a call`, 'src/one.rs', `fn y() -> i32 {\n    if let Some(x) = launch() {\n        todo!()\n    }\n    todo!()\n}\n`, `if let Some(x) = launch() {`],
+    [`Swift availability`, 'src/One.swift', `func show() {\n    if #available(iOS 15, *) {\n        fatalError("not implemented")\n    }\n    fatalError("not implemented")\n}\n`],
+    [`TypeScript for await`, 'src/one.ts', `export async function drain(s: AsyncIterable<Bag>): Promise<void> {\n  for await (const bag of s) {\n    throw new Error('not implemented');\n  }\n}\n`],
+    [`type parameters with leading commas`, 'src/one.ts', `export function f<\n  T\n  , U\n>(a: T, b: U): void {\n  throw new Error('not implemented');\n}\n`],
+    [`abstract method with an empty object type`, 'src/one.ts', `export abstract class A {\n  configure(options: {\n  });\n}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`JavaScript methods named as statements`, 'src/one.js', `export class P {\n  catch(onRejected = noop()) {\n    throw new Error('not implemented');\n  }\n  for(name) {\n    throw new Error('not implemented');\n  }\n}\n`],
+    [`C# local declaration before a block`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        int size();\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`],
+    [`a comparison in a default after type parameters`, 'src/one.ts', `export function f<\n  T,\n>(a: T, small = (n: number) => n < 3): void {\n  launch();\n}\n`, `launch();`],
+    [`C# query that makes an object`, 'src/One.cs', `class Z\n{\n    void Run()\n    {\n        var q =\n            from b in Old()\n            select new Bag(Compute(b))\n            {\n            };\n    }\n}\n`, `var q =`],
+    [`C# object after ??`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        ?? new Foo(a)\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`, `?? new Foo(a)`],
+    [`C# object a query selects`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        select new Customer(c.Id)\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`, `select new Customer(c.Id)`],
+    [`C# condition of a filter`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        when Check(x)\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`, `when Check(x)`],
+    [`a long call with a typed arrow first`, 'src/one.ts', `register(\n  (x: number) => x,\n  launch(),\n  fire(),\n  a,\n  b,\n  c,\n  d,\n  e,\n  () => {\n    throw new Error('not implemented');\n  },\n);\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `register( (x: number) => x, launch(), fire(), a, b, c, d,`],
+    [`C# and Java headers of many shapes`, 'src/One.cs', `public class G\n{\n    string? Find(string id)\n    {\n        throw new NotImplementedException();\n    }\n    async Task<Bag?> LoadAsync(string id, CancellationToken ct)\n    {\n        throw new NotImplementedException();\n    }\n    void Run([FromBody] Bag bag)\n    {\n        throw new NotImplementedException();\n    }\n}\n`],
+    [`a function after a class that closed`, 'src/one.ts', `reg(class A {}, function () {\n  launch();\n});\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `launch();`],
+    [`a class whose type parameter has an empty bound`, 'src/one.ts', `export class Bag<T extends {}, K = string> extends Base<{ id: T }> {\n  onOpen: () => void;\n}\n`, `onOpen: () => void;`],
+  ]) if (line) adds({ [rel]: text }, line, why); else none({}, { [rel]: text }, why);
   // The same beside lines that were there.
   swap('src/One.cs', `class Z\n{\n    void Run()\n    {\n        var q =\n            from b in Old()\n            select b;\n    }\n}\n`, `            from b in Old()\n            select b;`, `            from b in Bags()\n            select b.Width;`, 'C#: a query line is no method header', 'from b in Bags()');
   none({ 'src/one.ts': `export function z(res: Response): void {\n  res.json({\n    error: 'not implemented',\n  });\n}\n` }, { 'src/one.ts': `export function z(res: Response): void {\n  res.status(501).json({\n    error: 'not implemented',\n  })\n}\n\nexport type Z = string;\n` }, 'TypeScript: a call around lines that were there');

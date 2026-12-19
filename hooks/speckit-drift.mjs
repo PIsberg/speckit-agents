@@ -218,7 +218,7 @@ const noBody = (l) => {
 // The header of a function, whose parameters are one statement however many lines they take.
 const HEADER = /^(((export|default|async)\s+)*function|constructor)\b/;
 // So are parameters with a type (`create(id: string,`), which no argument has.
-const TYPED_PARAMETER = /\(\s*((public|private|protected|readonly)\s+)*\.{0,3}[\w$]+\??:/;
+const TYPED_PARAMETER = /^[^(]*\(\s*((public|private|protected|readonly)\s+)*\.{0,3}[\w$]+\??:/;
 // What an import or an export names, on one line or at the end of several.
 const NAMES = /^(export\s+default\s+[A-Za-z_$][\w$]*|(export\s+(type\s+)?(\*(\s+as\s+[\w$]+)?|\{[\w$\s,]*\})|\})\s*(from\s*('[^']*'|"[^"]*")(\s*(with|assert)\s*\{[^{}]*\})?)?)\s*;?$/;
 // The signal each language's stub pass throws, raises or panics with: "not implemented" (also "not yet implemented",
@@ -227,8 +227,8 @@ const NAMES = /^(export\s+default\s+[A-Za-z_$][\w$]*|(export\s+(type\s+)?(\*(\s+
 const SIGNAL = [/not[\s_-]*(yet[\s_-]*)?implemented|unimplemented/i, /\bTODO\s*\(|\btodo!\s*\(|\bUnsupportedOperationException\b/];
 const MODIFIERS = '(?:(?:public|private|protected|internal|export|default|abstract|final|sealed|static|open|data|partial|inner|async|override|pub(?:\\([\\w:]+\\))?)\\s+)*';
 const TYPE_HEADER = new RegExp(`^${MODIFIERS}(class|interface|enum|record|struct|trait|object|impl)\\s+[\\w$][^=;]*;?$`);
-// #617: a body on the line of its type that holds a body of its own, with something in it.
-const BODY_IN_BODY = /\{[^{}]*\{\s*[^\s}]/;
+// #617: a body on the line of its type that holds a function's, a static or an init block's, with something in it.
+const BODY_IN_BODY = /\{[^{}]*(\)[^{}(]*|\b(static|init)\s*)\{\s*[^\s}]/;
 // A statement that decides or repeats: code when it calls something on the line of its header.
 const CONTROL = /^(\}\s*)?(else\s+)?(if|while|for|foreach|switch|using|lock|try|catch|(do|match)(?!\s*\())\b/;
 const ANY_DECLARATION = [
@@ -344,12 +344,16 @@ const ABSTRACT_DEF = { member: /^(async\s+)?def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:\
 const ABSTRACT_BODY = { member: /^\.\.\.$/ };
 // A Go block in parentheses, whose lines are read one by one: the only ones that hold no code.
 const GO_BLOCK = /^(import|const)\s*\($/;
-// A class, or a class expression, whose own brace is the one that follows: every bracket of its header is closed.
+// A class, or a class expression, whose own brace is the one that follows: every bracket of its header is closed, and
+// its body has not been (`reg(class A {}, function () {`).
 const opensClass = (l) => {
   const header = /(?:^|[\s(=,:?[])class((?:\s+[\w$][^;=]*)?)$/.exec(l)?.[1];
   if (header === undefined) return false;
   let depth = 0;
-  for (const c of header) depth += '{(['.includes(c) ? 1 : '})]'.includes(c) ? -1 : 0;
+  for (const c of noTypeArguments(header.replace(/=>/g, ''))) {
+    depth += '{(['.includes(c) ? 1 : '})]'.includes(c) ? -1 : 0;
+    if (c === '}' && !depth) return false;
+  }
   return depth === 0;
 };
 const BODIES = [
@@ -508,14 +512,14 @@ function blocks(file, whole) {
     if (!l) return !!typing;
     if (typing && stack.length <= typing.at) {
       const opens = typing.block && l[0] === '{' && !/[};]$/.test(typing.last);
-      const goesOn = opens || TYPE_GOES_ON.test(l) || TYPE_UNFINISHED.test(typing.last);
+      const goesOn = typing.params || opens || TYPE_GOES_ON.test(l) || TYPE_UNFINISHED.test(typing.last);
       if (stack.length < typing.at || !goesOn) typing = null;
     }
     if (!typing && TYPE_START.test(l)) typing = { at: stack.length, block: TYPE_BLOCK.test(l) };
     else if (!typing && TYPE_PARAMS.test(l)) typing = { at: stack.length, params: true, open: 0 };
     if (typing?.params) {
-      for (const c of l.replace(/=>/g, '')) typing.open += c === '<' ? 1 : c === '>' ? -1 : 0;
-      if (typing.open <= 0) typing = null;
+      // The > that closes them ends the reading there: a < after it compares.
+      for (const c of l.replace(/=>/g, '')) { typing.open += c === '<' ? 1 : c === '>' ? -1 : 0; if (c === '>' && typing.open <= 0) { typing = null; break; } }
     }
     if (typing && endsType(l, stack.length - typing.at, typing.block)) typing = null;
     if (typing) typing.last = l;
@@ -580,6 +584,8 @@ function blocks(file, whole) {
   };
   return { read, even: () => even && (py || !stack.length) };
 }
+// A type and a name before the parenthesis, and no word of an expression or a query, whose object may have its braces below.
+const HEADED = /^(?![^(]*\b(new|select|using|out|in|is|when|where|orderby|and|or|var|switch|fixed)\b)[^;]*$/;
 const CALL = /^(?:(?:await|void|new|return)\s+)*[\w$.]+(?:<[^()]*>)?\(/;
 // null when the commit is a stub, or what it adds that is none, worded for the finding: the first added line that is
 // not a stub's, quoted, or that no line of it is.
@@ -631,8 +637,8 @@ function statements(file, rows, whole) {
   added.forEach((x, i) => {
     const next = added[i + 1];
     if (!next || next.at !== x.at + 1) return;
-    x.empty = kind.js && CALL.test(x.code) && x.code.endsWith('{') && unclosed(x.code).length > 0 && /^\}+\)+[;,]?$/.test(next.code);
-    x.headed = /\.(cs|java)$/.test(file) && next.code === '{';
+    x.empty = kind.js && CALL.test(x.code) && !TYPED_PARAMETER.test(x.code) && x.code.endsWith('{') && unclosed(x.code).length > 0 && /^\}+\)+[;,]?$/.test(next.code);
+    x.headed = /\.(cs|java)$/.test(file) && next.code === '{' && HEADED.test(x.code);
   });
   return { added, sound: scan.ended() && stack.even() };
 }
@@ -655,8 +661,9 @@ function notStub(repo, hash, prodFiles) {
     return (read?.sound ? read : statements(file, rows, false)).added;
   });
   const signal = ({ l }) => SIGNAL.some((re) => re.test(l));
-  const runs = (code) => CONTROL.test(code) && /[\w$]\s?\(/.test(code.replace(CONTROL, ''));
-  const structure = ({ l, code, go, empty }) => !empty && !runs(code) && (/\{$/.test(l) || (go && GO_BLOCK.test(l)) || /^(?!\(\))[{}()[\];,]+$/.test(l) || (/\{\s*\}$/.test(l) && !l.includes('=')));
+  // A pattern (`if let Some(x) = o {`) and a compiler's condition (`#available(`) call nothing.
+  const runs = (code) => CONTROL.test(code) && /[\w$>]\(/.test(code.replace(CONTROL, '').replace(/\blet\s[^=]*=|#\w+\(/g, ''));
+  const structure = ({ l, code, go, js, body, empty }) => !empty && (body?.code || !runs(code)) && (/\{$/.test(l) || (go && GO_BLOCK.test(l)) || (/^[{}()[\];,]+$/.test(l) && !(js && l.startsWith('()'))) || (/\{\s*\}$/.test(l) && !l.includes('=')));
   const declaration = ({ l, code, ts: t, js: j, body, headed }) => {
     // Code after a type on one line with it.
     if (t && TYPE_START.test(code) && endsType(code, 0, TYPE_BLOCK.test(code))) return false;
