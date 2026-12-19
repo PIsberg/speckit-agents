@@ -1048,7 +1048,112 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
     ['an array right after an interface on its last line', `export interface A {\n  a: string\n}[1, 2].forEach(launch);\n`, `}[1, 2].forEach(launch);`],
     ['a body after type parameters over lines', `export function size<\n  T extends Bag,\n>(n: T): number {\n  return n.size;\n}\n`, `return n.size;`],
     ['a class overload with an operator in a string', `export class Bag {\n  pick<T>(op: '<=' | '{'): T;\n  pick(op: string): unknown {\n    throw new Error('not implemented');\n  }\n}\n`, null],
+    ['type parameters that end on the line of the last one', `export function f<\n  T>(a: T): T {\n  return compute(a);\n}\nlaunch();\n`, `return compute(a);`],
+    ['type parameters that end after a brace', `export function f<\n  T extends {\n    id: string;\n  }>(a: T): T {\n  return compute(a);\n}\n`, `return compute(a);`],
+    ['class type parameters that end on the last one', `export class Store<\n  S,\n  A> extends Base<S> {\n  run() {\n    launch();\n  }\n}\n`, `launch();`],
+    ['an object a mixin is given', `export class A extends mixin({\n  handler: launch()\n}) {\n  greet(): string {\n    throw new Error('not implemented');\n  }\n}\n`, `handler: launch()`],
+    ['a function a mixin is given', `export class A extends mixin(function () {\n  launch(1);\n}) {\n}\n`, `launch(1);`],
+    ['a method that starts on the line of its class', `export class A { run() {\n  launch(1);\n}}\n`, `launch(1);`],
+    ['a key named class', `export function view() {\n  return h('div', {\n    class: {\n      active: this.isActive\n    }\n  });\n}\n`, `active: this.isActive`, 'src/size.js'],
+    ['a method named class', `export const a = {\n  class() {\n    launch(1);\n  }\n};\n`, `launch(1);`],
+    ['code after an overload on its line', `export function f(a: number): void; launch();\n`, `export function f(a: number): void; launch();`],
+    ['a default export called on the next line', `export default launch\n();\n`, `();`, 'src/size.js'],
+    ['a private field in a class expression', `module.exports = class Bag {\n  #width;\n  size() {\n    throw new Error('not implemented');\n  }\n};\n`, null, 'src/size.js'],
+    ['a private field in a class a function returns', `export function mix(Base: Ctor) {\n  return class extends Base {\n    #cache;\n    size(): number {\n      throw new Error('not implemented');\n    }\n  };\n}\n`, null],
+    ['type parameters with type arguments and a function', `export function f<\n  T extends Map<\n    string,\n    number\n  >,\n  K extends (a: string) => void,\n>(a: T, k: K): T {\n  throw new Error('not implemented');\n}\n`, null],
+    ['nine parameters of a method and an arrow', `export class Bag {\n  create(\n    p0: number,\n    p1: number,\n    p2: number,\n    p3: number,\n    p4: number,\n    p5: number,\n    p6: number,\n    p7: number,\n    p8: number,\n  ): void {\n    throw new Error('not implemented');\n  }\n}\nexport const make = (\n  p0: number,\n  p1: number,\n  p2: number,\n  p3: number,\n  p4: number,\n  p5: number,\n  p6: number,\n  p7: number,\n  p8: number,\n): void => {\n  throw new Error('not implemented');\n};\n`, null],
+    ['nine arguments beside a signal', `launch(\n  'not implemented',\n  p0,\n  p1,\n  p2,\n  p3,\n  p4,\n  p5,\n  p6,\n  p7,\n  p8,\n);\n`, `p6,`],
   ]) if (line) adds({ [rel]: text }, line, `TypeScript: ${why}`); else none({}, { [rel]: text }, `TypeScript: ${why}`);
+  // #617: a body on the line of its type, a statement that calls something on its first line, and a call given an
+  // empty object or function, as [why, file, text, the line at fault, none when it is a stub].
+  for (const [why, rel, text, line] of [
+    [`a static block on the line of its class`, 'src/one.ts', `export class K { static { launch() } }\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `export class K { static { launch() } }`],
+    [`a method body on the line of its class`, 'src/one.ts', `export class K { run() { launch() } }\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `export class K { run() { launch() } }`],
+    [`a try on one line`, 'src/one.ts', `try { launch() } catch {}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `try { launch() } catch {}`],
+    [`an if with an empty body`, 'src/one.ts', `if (launch()) {}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `if (launch()) {}`],
+    [`a while with an empty body`, 'src/one.ts', `while (poll()) {}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `while (poll()) {}`],
+    [`an if that calls`, 'src/one.ts', `export function z(): void {\n  if (launch()) {\n  }\n  throw new Error('not implemented');\n}\n`, `if (launch()) {`],
+    [`a call with an empty object`, 'src/one.ts', `launch({\n});\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `launch({`],
+    [`a call with an empty function`, 'src/one.ts', `server.listen(80, () => {\n});\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `server.listen(80, () => {`],
+    [`Kotlin init on the line of its class`, 'src/main/kotlin/One.kt', `class K { init { launch() } }\nfun z(): Int = TODO()\n`, `class K { init { launch() } }`],
+    [`Kotlin init on the line of its object`, 'src/main/kotlin/One.kt', `object K { init { launch() } }\nfun z(): Int = TODO()\n`, `object K { init { launch() } }`],
+    [`Go if that calls`, 'bags/one.go', `package bags\n\nfunc Run() {\n	if launch() {\n	}\n	panic("not implemented")\n}\n`, `if launch() {`],
+    [`Rust body on the line of its impl`, 'src/one.rs', `impl K { fn run(&self) { launch() } }\npub fn z() {\n    todo!()\n}\n`, `impl K { fn run(&self) { launch() } }`],
+    [`C# call in a method`, 'src/One.cs', `class Z\n{\n    void Run()\n    {\n        Launch();\n    }\n}\n`, `Launch();`],
+    [`C# method with no modifier`, 'src/One.cs', `class Z\n{\n    void Run()\n    {\n        throw new NotImplementedException();\n    }\n\n    Task<int> Size(string origin)\n    {\n        throw new NotImplementedException();\n    }\n}\n`],
+    [`Java method with its brace below`, 'src/main/java/One.java', `class Z\n{\n    int size(String origin)\n    {\n        throw new UnsupportedOperationException();\n    }\n}\n`],
+    [`Java interface on a line`, 'src/main/java/One.java', `public interface Sizer { int size(String origin); }\n`],
+    [`C# interface on a line`, 'src/One.cs', `public interface ISizer { int Size(string origin); }\n`],
+    [`Go types on a line`, 'bags/one.go', `package bags\n\ntype Sizer interface{ Size(origin string) int }\n\ntype Bag struct{ Width int }\n\nfunc Z() {\n	panic("not implemented")\n}\n`],
+    [`Rust trait on a line`, 'src/one.rs', `pub trait Sizer { fn size(&self, origin: &str) -> u32; }\n`],
+    [`Java default method on the line of its interface`, 'src/main/java/One.java', `public interface Sizer { default int size() { return compute(); } }\nclass Z {\n    void z() {\n        throw new UnsupportedOperationException();\n    }\n}\n`, `public interface Sizer { default int size() { return compute(); } }`],
+    [`a signal in what a call is given`, 'src/one.ts', `export function z(res: Response): void {\n  res.status(501).json({\n    error: 'not implemented',\n  });\n}\n`],
+    [`a decorator with an empty object`, 'src/one.ts', `@Injectable({\n})\nexport class Bag {}\n`],
+    [`a method with an empty pattern`, 'src/one.js', `export class Bag {\n  size({\n  }) {\n    throw new Error('not implemented');\n  }\n}\n`],
+    [`a switch and a catch that call nothing`, 'src/one.ts', `export function z(kind: string): void {\n  switch (kind) {\n    default:\n      throw new Error('not implemented');\n  }\n}\n`, `default:`],
+    [`ts: export class Empty {}`, 'src/one.ts', `export class Empty {}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`ts: export class BagError extends Error {}`, 'src/one.ts', `export class BagError extends Error {}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`ts: export class Bag {`, 'src/one.ts', `export class Bag {\n  constructor(private readonly repo: Repo) {}\n  size(): number { throw new Error('not implemented'); }\n}\n`],
+    [`ts: export enum Size { A, B }`, 'src/one.ts', `export enum Size { A, B }\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`ts: export interface Bag { size(): number }`, 'src/one.ts', `export interface Bag { size(): number }\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`ts: export class A extends mixin(B) {}`, 'src/one.ts', `export class A extends mixin(B) {}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`java: public class BagException extends RuntimeException {}`, 'src/main/java/One.java', `public class BagException extends RuntimeException {}\nclass Z {\n    void z() {\n        throw new UnsupportedOperationException();\n    }\n}\n`],
+    [`java: public enum Size { SMALL, LARGE }`, 'src/main/java/One.java', `public enum Size { SMALL, LARGE }\nclass Z {\n    void z() {\n        throw new UnsupportedOperationException();\n    }\n}\n`],
+    [`java: public record Bag(int width, String origin) {}`, 'src/main/java/One.java', `public record Bag(int width, String origin) {}\nclass Z {\n    void z() {\n        throw new UnsupportedOperationException();\n    }\n}\n`],
+    [`java: class A {`, 'src/main/java/One.java', `class A {\n    int size() { throw new UnsupportedOperationException(); }\n}\n`],
+    [`kt: data class Bag(val width: Int, val origin: String)`, 'src/main/kotlin/One.kt', `data class Bag(val width: Int, val origin: String)\nfun z(): Int = TODO()\n`],
+    [`kt: interface Sizer { fun size(origin: String): Int }`, 'src/main/kotlin/One.kt', `interface Sizer { fun size(origin: String): Int }\n`],
+    [`kt: class BagException(message: String) : RuntimeException(message)`, 'src/main/kotlin/One.kt', `class BagException(message: String) : RuntimeException(message)\nfun z(): Int = TODO()\n`],
+    [`kt: object Bags {}`, 'src/main/kotlin/One.kt', `object Bags {}\nfun z(): Int = TODO()\n`],
+    [`kt: enum class Size { SMALL, LARGE }`, 'src/main/kotlin/One.kt', `enum class Size { SMALL, LARGE }\nfun z(): Int = TODO()\n`],
+    [`kt: sealed interface Event { data class Open(val width: Int) : Event }`, 'src/main/kotlin/One.kt', `sealed interface Event { data class Open(val width: Int) : Event }\nfun z(): Int = TODO()\n`],
+    [`kt: class A { fun size(): Int = TODO() }`, 'src/main/kotlin/One.kt', `class A { fun size(): Int = TODO() }\n`],
+    [`go: type Empty struct{}`, 'bags/one.go', `package bags\n\ntype Empty struct{}\n\nfunc Z() {\n	panic("not implemented")\n}\n`],
+    [`rs: pub struct Bag { pub width: u32 }`, 'src/one.rs', `pub struct Bag { pub width: u32 }\npub fn z() {\n    todo!()\n}\n`],
+    [`rs: pub enum Size { Small, Custom(u32) }`, 'src/one.rs', `pub enum Size { Small, Custom(u32) }\npub fn z() {\n    todo!()\n}\n`],
+    [`rs: pub struct Unit;`, 'src/one.rs', `pub struct Unit;\nimpl Marker for Unit {}\npub fn z() {\n    todo!()\n}\n`],
+    [`rs: impl Bag { pub fn size(&self) -> u32 { todo!() } }`, 'src/one.rs', `impl Bag { pub fn size(&self) -> u32 { todo!() } }\n`],
+    [`ts: export const noop = (): void => {};`, 'src/one.ts', `export const noop = (): void => {};\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `export const noop = (): void => {};`],
+    [`ts: launch({});`, 'src/one.ts', `launch({});\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `launch({});`],
+    [`ts: launch(() => {});`, 'src/one.ts', `launch(() => {});\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `launch(() => {});`],
+    [`ts: launch(1, {})`, 'src/one.ts', `launch(1, {})\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `launch(1, {})`],
+    [`java: class K { static { launch(); } }`, 'src/main/java/One.java', `class K { static { launch(); } }\nclass Z {\n    void z() {\n        throw new UnsupportedOperationException();\n    }\n}\n`, `class K { static { launch(); } }`],
+    [`java: class K { int size() { return compute(); } }`, 'src/main/java/One.java', `class K { int size() { return compute(); } }\nclass Z {\n    void z() {\n        throw new UnsupportedOperationException();\n    }\n}\n`, `class K { int size() { return compute(); } }`],
+    [`java: class K {`, 'src/main/java/One.java', `class K {\n    void run() {\n        new Thread(this::go) {};\n        throw new UnsupportedOperationException();\n    }\n}\n`, `new Thread(this::go) {};`],
+    [`kt: fun run() { launch() }`, 'src/main/kotlin/One.kt', `fun run() { launch() }\nfun z(): Int = TODO()\n`, `fun run() { launch() }`],
+    [`cs: class K { static K() { Launch(); } }`, 'src/One.cs', `class K { static K() { Launch(); } }\nclass Z\n{\n    void Run()\n    {\n        throw new NotImplementedException();\n    }\n}\n`, `class K { static K() { Launch(); } }`],
+    [`cs: class K { int Size() { return Compute(); } }`, 'src/One.cs', `class K { int Size() { return Compute(); } }\nclass Z\n{\n    void Run()\n    {\n        throw new NotImplementedException();\n    }\n}\n`, `class K { int Size() { return Compute(); } }`],
+    [`go: func init() { launch() }`, 'bags/one.go', `package bags\n\nfunc init() { launch() }\n\nfunc Z() {\n	panic("not implemented")\n}\n`, `func init() { launch() }`],
+    [`rs: fn run() { launch() }`, 'src/one.rs', `fn run() { launch() }\npub fn z() {\n    todo!()\n}\n`, `fn run() { launch() }`],
+  ]) if (line) adds({ [rel]: text }, line, why); else none({}, { [rel]: text }, why);
+  // Review of #617: what it refused or let pass wrongly.
+  for (const [why, rel, text, line] of [
+    [`Rust enum with struct variants on a line`, 'src/one.rs', `pub enum Shape { Circle { radius: f64 }, Square { side: f64 } }\npub fn z() {\n    todo!()\n}\n`],
+    [`Kotlin interface in a class on a line`, 'src/main/kotlin/One.kt', `class Foo { interface Listener { fun on(e: Event) } }\nfun z(): Int = TODO()\n`],
+    [`Swift struct in a struct on a line`, 'src/One.swift', `struct Outer { struct Inner { var x: Int } }\nfunc z() -> Int {\n    fatalError("not implemented")\n}\n`],
+    [`TypeScript class members with object types on a line`, 'src/one.ts', `export class Client { constructor(private opts: { debug: boolean }) {} }\nexport class Config { options: { debug: boolean } }\nexport abstract class A { abstract f(o: { a: number }): void }\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`Rust unit body`, 'src/one.rs', `pub fn init() {\n    ()\n}\npub fn z() {\n    todo!()\n}\n`],
+    [`Rust if let`, 'src/one.rs', `fn y(o: Option<i32>) -> i32 {\n    if let Some(x) = o {\n        todo!()\n    }\n    todo!()\n}\n`],
+    [`Rust if let of a call`, 'src/one.rs', `fn y() -> i32 {\n    if let Some(x) = launch() {\n        todo!()\n    }\n    todo!()\n}\n`, `if let Some(x) = launch() {`],
+    [`Swift availability`, 'src/One.swift', `func show() {\n    if #available(iOS 15, *) {\n        fatalError("not implemented")\n    }\n    fatalError("not implemented")\n}\n`],
+    [`TypeScript for await`, 'src/one.ts', `export async function drain(s: AsyncIterable<Bag>): Promise<void> {\n  for await (const bag of s) {\n    throw new Error('not implemented');\n  }\n}\n`],
+    [`type parameters with leading commas`, 'src/one.ts', `export function f<\n  T\n  , U\n>(a: T, b: U): void {\n  throw new Error('not implemented');\n}\n`],
+    [`abstract method with an empty object type`, 'src/one.ts', `export abstract class A {\n  configure(options: {\n  });\n}\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`],
+    [`JavaScript methods named as statements`, 'src/one.js', `export class P {\n  catch(onRejected = noop()) {\n    throw new Error('not implemented');\n  }\n  for(name) {\n    throw new Error('not implemented');\n  }\n}\n`],
+    [`C# local declaration before a block`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        int size();\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`],
+    [`a comparison in a default after type parameters`, 'src/one.ts', `export function f<\n  T,\n>(a: T, small = (n: number) => n < 3): void {\n  launch();\n}\n`, `launch();`],
+    [`C# query that makes an object`, 'src/One.cs', `class Z\n{\n    void Run()\n    {\n        var q =\n            from b in Old()\n            select new Bag(Compute(b))\n            {\n            };\n    }\n}\n`, `var q =`],
+    [`C# object after ??`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        ?? new Foo(a)\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`, `?? new Foo(a)`],
+    [`C# object a query selects`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        select new Customer(c.Id)\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`, `select new Customer(c.Id)`],
+    [`C# condition of a filter`, 'src/One.cs', `class G\n{\n    public void M()\n    {\n        when Check(x)\n        {\n        }\n        throw new NotImplementedException();\n    }\n}\n`, `when Check(x)`],
+    [`a long call with a typed arrow first`, 'src/one.ts', `register(\n  (x: number) => x,\n  launch(),\n  fire(),\n  a,\n  b,\n  c,\n  d,\n  e,\n  () => {\n    throw new Error('not implemented');\n  },\n);\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `register( (x: number) => x, launch(), fire(), a, b, c, d,`],
+    [`C# and Java headers of many shapes`, 'src/One.cs', `public class G\n{\n    string? Find(string id)\n    {\n        throw new NotImplementedException();\n    }\n    async Task<Bag?> LoadAsync(string id, CancellationToken ct)\n    {\n        throw new NotImplementedException();\n    }\n    void Run([FromBody] Bag bag)\n    {\n        throw new NotImplementedException();\n    }\n}\n`],
+    [`a function after a class that closed`, 'src/one.ts', `reg(class A {}, function () {\n  launch();\n});\nexport function z(): void {\n  throw new Error('not implemented');\n}\n`, `launch();`],
+    [`a class whose type parameter has an empty bound`, 'src/one.ts', `export class Bag<T extends {}, K = string> extends Base<{ id: T }> {\n  onOpen: () => void;\n}\n`, `onOpen: () => void;`],
+  ]) if (line) adds({ [rel]: text }, line, why); else none({}, { [rel]: text }, why);
+  // The same beside lines that were there.
+  swap('src/One.cs', `class Z\n{\n    void Run()\n    {\n        var q =\n            from b in Old()\n            select b;\n    }\n}\n`, `            from b in Old()\n            select b;`, `            from b in Bags()\n            select b.Width;`, 'C#: a query line is no method header', 'from b in Bags()');
+  none({ 'src/one.ts': `export function z(res: Response): void {\n  res.json({\n    error: 'not implemented',\n  });\n}\n` }, { 'src/one.ts': `export function z(res: Response): void {\n  res.status(501).json({\n    error: 'not implemented',\n  })\n}\n\nexport type Z = string;\n` }, 'TypeScript: a call around lines that were there');
   // A minified line that was there: each slash cost a read of the line so far, 8 s for this one.
   const MIN = 'a=b/c;'.repeat(80000);
   const from = Date.now();
@@ -1100,7 +1205,8 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   // A stub: commit that adds no line the check reads says so, not that it adds one.
   const bare = one({ 'src/a.js': 'a();\nb();\n' }, { 'src/a.js': 'a();\n' }, 'a stub: commit that only removes lines');
   assert.match(bare, /not read as a stub: it adds no not-implemented signal and no declaration, and a stub: commit holds/);
-  many(cases).forEach((r, i) => {
+  // Frozen: a case added after this line would not be read.
+  many(Object.freeze(cases)).forEach((r, i) => {
     const { why, line } = cases[i];
     if (line === undefined) { assert.deepEqual([r.problems, r.unchecked], [[], []], why); return; }
     const p = code(r, why);
