@@ -2122,7 +2122,8 @@ test('#548 a session start checks a gone folder\'s memory, and keeps both files 
   expect(seen.listed).toEqual(expect.arrayContaining([CFG_MEM, ROOT]))
   expect(seen.toasts).toEqual(['001-x. /speckit-board opens the board'])
   expect((await cmd($, 'status')).text).toMatch(/^001-x/)
-  // The kit answers no fs.remove on any version CI runs (#557): the removal fails and both files stay.
+  // No hook here answers fs.remove, as on an engine before 2.1.333, so the removal fails and both files stay. That an
+  // engine with it removes them: test/fixtures/board-engine/gone-folder.test.tsx, which test/board-mod.test.mjs runs (#557).
   await quiet(seen)
   expect(seen.files[gone.file]).toBeDefined()
   expect(seen.files[gone.sidecar]).toBeDefined()

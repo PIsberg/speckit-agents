@@ -133,6 +133,33 @@ test('the board mod\'s own tests pass under claude plugin test', { skip: noClaud
   assert.match(out, /\b0 fail\b/, out);
 });
 
+// #557: a plugin can remove a file from Claude Code 2.1.333 on. An older one refuses a test file that names the event,
+// and every other test of the mod with it, so this case runs in a copy of the mod that holds no other test. There the
+// refusal itself is what is checked: once config.claudeCode is 2.1.333 or later, the case belongs in the mod's tests.
+test('the board removes a gone folder\'s memory through the engine, where the engine can remove a file (#557)', { skip: noClaude }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'board-557-'));
+  try {
+    const mod = path.join(tmp, 'mod');
+    for (const part of ['hooks', 'types', path.join('.claude-plugin', 'plugin.json')]) fs.cpSync(path.join(MOD, part), path.join(mod, part), { recursive: true });
+    fs.mkdirSync(path.join(mod, 'tests'));
+    fs.copyFileSync(path.join(ROOT, 'test', 'fixtures', 'board-engine', 'gone-folder.test.tsx'), path.join(mod, 'tests', 'gone-folder.test.tsx'));
+    const version = /(\d+)\.(\d+)\.(\d+)/.exec(claude('--version').stdout).slice(1).map(Number);
+    const removes = version[0] - 2 || version[1] - 1 || version[2] - 333;
+    const r = claude('plugin', 'test', mod);
+    const out = r.stdout + r.stderr;
+    if (removes >= 0) {
+      assert.equal(r.status, 0, out);
+      assert.match(out, /\b1 pass\b/, out);
+      assert.match(out, /\b0 fail\b/, out);
+    } else {
+      assert.notEqual(r.status, 0, out);
+      assert.match(out, /fs\.remove.{0,3} is not an event/, out);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 // FR-010: every command the README lists must match what the mod registers.
 test('the README\'s board commands are the arguments the mod registers', () => {
   const reg = fs.readFileSync(path.join(MOD, 'hooks', 'register.tsx'), 'utf8');
