@@ -71,7 +71,9 @@ Words this repository uses in a sense of its own. Where a README section explain
 - **stub commit**: implementer's commit of signature stubs, subject `stub: <task IDs>`, every added line a
   not-implemented signal, made before the tests; the test-first check does not count it as production code. In a
   TypeScript file, declaration lines (a type, an interface, a `declare` line, a property or method signature) need no
-  signal: they have no body to throw from (#581). In any language, so are imports, package and `mod` lines, annotations,
+  signal: they have no body to throw from (#581). Nor does any line of a type alias, an interface or a `declare`
+  statement that takes several, an overload, a class member with no body and no value, or the names an import or an
+  export lists (#615). In any language, so are imports, package and `mod` lines, annotations,
   a type's or a function's header, a signature with no body and a field or property with a type and no value (#606),
   and, inside the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
   class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608), whether the commit adds the
