@@ -1048,6 +1048,21 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
     ['an array right after an interface on its last line', `export interface A {\n  a: string\n}[1, 2].forEach(launch);\n`, `}[1, 2].forEach(launch);`],
     ['a body after type parameters over lines', `export function size<\n  T extends Bag,\n>(n: T): number {\n  return n.size;\n}\n`, `return n.size;`],
     ['a class overload with an operator in a string', `export class Bag {\n  pick<T>(op: '<=' | '{'): T;\n  pick(op: string): unknown {\n    throw new Error('not implemented');\n  }\n}\n`, null],
+    ['type parameters that end on the line of the last one', `export function f<\n  T>(a: T): T {\n  return compute(a);\n}\nlaunch();\n`, `return compute(a);`],
+    ['type parameters that end after a brace', `export function f<\n  T extends {\n    id: string;\n  }>(a: T): T {\n  return compute(a);\n}\n`, `return compute(a);`],
+    ['class type parameters that end on the last one', `export class Store<\n  S,\n  A> extends Base<S> {\n  run() {\n    launch();\n  }\n}\n`, `launch();`],
+    ['an object a mixin is given', `export class A extends mixin({\n  handler: launch()\n}) {\n  greet(): string {\n    throw new Error('not implemented');\n  }\n}\n`, `handler: launch()`],
+    ['a function a mixin is given', `export class A extends mixin(function () {\n  launch(1);\n}) {\n}\n`, `launch(1);`],
+    ['a method that starts on the line of its class', `export class A { run() {\n  launch(1);\n}}\n`, `launch(1);`],
+    ['a key named class', `export function view() {\n  return h('div', {\n    class: {\n      active: this.isActive\n    }\n  });\n}\n`, `active: this.isActive`, 'src/size.js'],
+    ['a method named class', `export const a = {\n  class() {\n    launch(1);\n  }\n};\n`, `launch(1);`],
+    ['code after an overload on its line', `export function f(a: number): void; launch();\n`, `export function f(a: number): void; launch();`],
+    ['a default export called on the next line', `export default launch\n();\n`, `();`, 'src/size.js'],
+    ['a private field in a class expression', `module.exports = class Bag {\n  #width;\n  size() {\n    throw new Error('not implemented');\n  }\n};\n`, null, 'src/size.js'],
+    ['a private field in a class a function returns', `export function mix(Base: Ctor) {\n  return class extends Base {\n    #cache;\n    size(): number {\n      throw new Error('not implemented');\n    }\n  };\n}\n`, null],
+    ['type parameters with type arguments and a function', `export function f<\n  T extends Map<\n    string,\n    number\n  >,\n  K extends (a: string) => void,\n>(a: T, k: K): T {\n  throw new Error('not implemented');\n}\n`, null],
+    ['nine parameters of a method and an arrow', `export class Bag {\n  create(\n    p0: number,\n    p1: number,\n    p2: number,\n    p3: number,\n    p4: number,\n    p5: number,\n    p6: number,\n    p7: number,\n    p8: number,\n  ): void {\n    throw new Error('not implemented');\n  }\n}\nexport const make = (\n  p0: number,\n  p1: number,\n  p2: number,\n  p3: number,\n  p4: number,\n  p5: number,\n  p6: number,\n  p7: number,\n  p8: number,\n): void => {\n  throw new Error('not implemented');\n};\n`, null],
+    ['nine arguments beside a signal', `launch(\n  'not implemented',\n  p0,\n  p1,\n  p2,\n  p3,\n  p4,\n  p5,\n  p6,\n  p7,\n  p8,\n);\n`, `p6,`],
   ]) if (line) adds({ [rel]: text }, line, `TypeScript: ${why}`); else none({}, { [rel]: text }, `TypeScript: ${why}`);
   // A minified line that was there: each slash cost a read of the line so far, 8 s for this one.
   const MIN = 'a=b/c;'.repeat(80000);
@@ -1100,7 +1115,8 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   // A stub: commit that adds no line the check reads says so, not that it adds one.
   const bare = one({ 'src/a.js': 'a();\nb();\n' }, { 'src/a.js': 'a();\n' }, 'a stub: commit that only removes lines');
   assert.match(bare, /not read as a stub: it adds no not-implemented signal and no declaration, and a stub: commit holds/);
-  many(cases).forEach((r, i) => {
+  // Frozen: a case added after this line would not be read.
+  many(Object.freeze(cases)).forEach((r, i) => {
     const { why, line } = cases[i];
     if (line === undefined) { assert.deepEqual([r.problems, r.unchecked], [[], []], why); return; }
     const p = code(r, why);
