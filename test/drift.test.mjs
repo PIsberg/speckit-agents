@@ -676,42 +676,48 @@ test('drift (#581): type declarations in a stub: commit are no production code; 
 test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is no production code; runtime code in it still is', () => {
   const opts = { feature: 'specs/001-sum', spec: true, testFirst: true };
   const TEST_BODY = "test('001 FR-001 adds', () => {});\n// 001 FR-002\n";
-  // One git fast-import writes each repo's five commits: with a git process for each step the cases took 3 minutes.
+  // One git fast-import writes the commits of every case, each on a branch of its own in one repo, and HEAD then names
+  // the branch to read: with a repo for each case the test took 2.5 minutes.
   const EMPTY = initRepo(fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-empty-')), '-b', 'main', '--template=');
-  const mk = (base, stubFiles) => {
+  const many = (cases) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skdrift-jvm-'));
     fs.cpSync(EMPTY, dir, { recursive: true });
-    let stream = ''; let at = 1700000000;
+    const stream = []; let at = 1700000000;
     const data = (text) => `data ${Buffer.byteLength(text)}\n${text}\n`;
-    const commit = (m, files) => {
-      stream += `commit refs/heads/main\ncommitter t <t@example.invalid> ${at++} +0000\n${data(m)}`;
-      for (const [rel, text] of Object.entries(files)) {
-        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text);
-        stream += `M 100644 inline ${rel}\n${data(text)}`;
-      }
-      stream += '\n';
+    const commit = (branch, m, files) => {
+      stream.push(`commit refs/heads/${branch}\ncommitter t <t@example.invalid> ${at++} +0000\n${data(m)}`);
+      for (const [rel, text] of Object.entries(files)) stream.push(`M 100644 inline ${rel}\n${data(text)}`);
+      stream.push('\n');
     };
-    commit('root', { 'README.md': '# app\n', ...base });
-    commit('spec', { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` });
-    commit('stub: T002', stubFiles);
-    commit('test: failing', { 'src/test/java/com/example/BagRulesTest.java': TEST_BODY });
-    commit('feat: sum', Object.fromEntries(Object.entries(stubFiles).map(([rel, text]) => [rel, `${text}// built\n`])));
-    for (const [args, input] of [[['fast-import', '--quiet'], stream], [['read-tree', 'HEAD'], '']]) {
-      const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', input });
-      assert.equal(r.status, 0, r.stderr);
-    }
-    return drift(dir, opts);
+    const SPEC = { 'specs/001-sum/spec.md': '- **FR-001**: sums.\n- **FR-002**: empty.\n', 'specs/001-sum/tasks.md': `# Tasks\n\n${SUM_TASKS}` };
+    const TEST = { 'src/test/java/com/example/BagRulesTest.java': TEST_BODY };
+    cases.forEach(({ base, files }, i) => {
+      commit(`c${i}`, 'root', { 'README.md': '# app\n', ...base });
+      commit(`c${i}`, 'spec', SPEC);
+      commit(`c${i}`, 'stub: T002', files);
+      commit(`c${i}`, 'test: failing', TEST);
+      commit(`c${i}`, 'feat: sum', Object.fromEntries(Object.entries(files).map(([rel, text]) => [rel, `${text}// built\n`])));
+    });
+    for (const [rel, text] of Object.entries({ ...SPEC, ...TEST })) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+    const run = (args, input = '') => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', input }); assert.equal(r.status, 0, r.stderr); };
+    run(['fast-import', '--quiet'], stream.join(''));
+    run(['read-tree', 'c0']);
+    return cases.map((_, i) => { fs.writeFileSync(path.join(dir, '.git', 'HEAD'), `ref: refs/heads/c${i}\n`); return drift(dir, opts); });
   };
+  const mk = (base, files) => many([{ base, files }])[0];
   const JAVA = 'src/main/java/com/example/BagRules.java';
   const OLD = 'package com.example;\n\npublic class BagRules {\n    public int weight() {\n        return 8;\n    }\n}\n';
   const withMethod = (method, imports = '') => OLD.replace('package com.example;\n', `package com.example;\n${imports}`).replace(/}\n$/, `${method}}\n`);
-  const none = (base, files, why) => { const r = mk(base, files); assert.deepEqual([r.problems, r.unchecked], [[], []], why); };
-  const one = (base, files, why) => {
-    const r = mk(base, files);
+  // none: a stub; adds: code, for the line it names. Both wait in cases for the end of the test; one is read at once.
+  const cases = [];
+  const none = (base, files, why) => cases.push({ base, files, why });
+  const adds = (files, line, why, base = {}) => cases.push({ base, files, why, line });
+  const code = (r, why) => {
     assert.equal(r.problems.length, 1, `${why}: ${JSON.stringify(r.problems)}`);
     assert.match(r.problems[0], /^specs\/001-sum: Test-first check: production code was committed before the first test commit/, why);
     return r.problems[0];
   };
+  const one = (base, files, why) => code(mk(base, files), why);
   // A new method in a file that exists, with what a Java stub brings: an import, an annotation, a signature over
   // three lines, a Javadoc-free body that throws.
   none({ [JAVA]: OLD }, { [JAVA]: withMethod('    @Deprecated\n    public BigDecimal cabinBagSize(\n            String origin,\n            int passengers) {\n        throw new UnsupportedOperationException("Not yet implemented");\n    }\n', '\nimport java.math.BigDecimal;\n') }, 'Java: import, annotation, a signature over three lines');
@@ -744,7 +750,6 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   none({}, { 'src/b\u{e4}gs/bags.go': 'package bags\n\ntype Size int\n\ntype Option func(*Bag) error\n\ntype Bag struct {\n\tWidth int `json:"}"`\n\tHeight int\n}\n' }, 'Go: a path git would quote, named types, a brace in a tag');
   none({}, { 'app/sizer.py': 'class Sizer:\n    ...\n' }, 'Python: a class with an empty body');
   none({}, { 'src/make.ts': 'export const make = (opts: {\n  width: number;\n}) => {\n  throw new Error("not implemented");\n};\n' }, 'TypeScript: an inline type of a parameter');
-  const adds = (files, line, why) => { const p = one({}, files, why); assert.ok(p.includes(`it adds "${line}"`), `${why}: ${p}`); };
   adds({ 'bags/bags.go': 'package bags\n\ntype Bag struct {\n\tWidth int\n}\n\nfunc Size(b Bag) {\n\tlaunch(b)\n}\n' }, 'launch(b)', 'Go: a call in a function after a struct');
   adds({ 'bags/bags.go': 'package bags\n\ntype Sizer interface {\n\tSize() int\n}\n\nfunc Run() {\n\tlaunch()\n}\n' }, 'launch()', 'Go: a call after an interface');
   adds({ 'bags/bags.go': 'package bags\n\nfunc Make(w int) Bag {\n\treturn Bag{\n\t\tw,\n\t}\n}\n' }, 'w,', 'Go: a value of a composite literal');
@@ -763,8 +768,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   // #610: a member added to a type that exists: the type around it is in the file, not among the added lines.
   const grow = (rel, from, at, line, why) => none({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
   const growBad = (rel, from, at, line, why) => {
-    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => `${at}${line}`) }, why);
-    assert.ok(p.includes(`it adds "${line.trim()}"`), `${why}: ${p}`);
+    adds({ [rel]: from.replace(at, () => `${at}${line}`) }, line.trim(), why, { [rel]: from });
   };
   const GO = 'package bags\n\nimport (\n\t"fmt"\n)\n\ntype Bag struct {\n\tWidth int\n}\n\nfunc (b Bag) Print() {\n\tfmt.Println(b.Width)\n}\n';
   grow('bags/bags.go', GO, '\tWidth int\n', '\tHeight int\n', 'Go: a field added to a struct that exists');
@@ -806,8 +810,7 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   adds({ 'app/sizer.py': 'class Sizer:\n    width: int\n    """Sizes."""\n' }, '"""Sizes."""', 'Python: a string that opens no block is no docstring');
   // Review of #610: a line that was there and is misread moves no added line into a type it is not in.
   const swap = (rel, from, at, line, why, bad = line.trim()) => {
-    const p = one({ [rel]: from }, { [rel]: from.replace(at, () => line) }, why);
-    assert.ok(p.includes(`it adds "${bad}"`), `${why}: ${p}`);
+    adds({ [rel]: from.replace(at, () => line) }, bad, why, { [rel]: from });
   };
   const PROMPT = 'PROMPT = """Summarise the bag.\nAnswer:\n"""\n\n\nclass Bag:\n    width: int\n';
   growBad('app/prompts.py', PROMPT, '    width: int\n', '    total = launch(width)\n', 'Python: code after a string whose line ends in a colon');
@@ -884,6 +887,168 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   grow('src/bag.ts', 'export function size(\n  width: number,\n): number {\n  return width;\n}\n', '  width: number,\n', '  opts: {\n    height: number;\n  },\n', 'TypeScript: a parameter added to a signature');
   for (const text of ['`{"a": ${a}}`', '`query { bag(id: ${id}) {`', "'${'"]) growBad('src/config.ts', `const t = ${text};\nexport const config = {\n  width: 55,\n};\n`, '  width: 55,\n', '  height: 40,\n', `TypeScript: a literal after the string ${text}`);
   grow('src/Bag.cs', 'class Bag\n{\n    string open = "{";\n    string both = $"{{{open}";\n    int width;\n}\n', '    int width;\n', '    int height;\n', 'C#: a field after strings with a brace');
+  // #614: so does one after an operator no type has, in a branch of a conditional, or given to a JSX attribute.
+  for (const given of ['given ??', 'given ||', 'given &&', 'given ? null :']) growBad('src/settings.ts', `export const settings = ${given} {\n  retries: 3,\n};\n`, '  retries: 3,\n', '  timeout: 40,\n', `TypeScript: a value in a literal after ${given}`);
+  const PICK = 'export const size = big\n  ? {\n      width: 55,\n    }\n  : {\n      width: 40,\n    };\n';
+  for (const [at, branch] of [['      width: 55,\n', 'first'], ['      width: 40,\n', 'second']]) growBad('src/settings.ts', PICK, at, '      height: 30,\n', `TypeScript: a value in the ${branch} branch of a conditional`);
+  growBad('src/settings.ts', 'export function size(big: boolean) {\n  return big\n    ? base\n    : {\n        width: 55,\n      };\n}\n', '        width: 55,\n', '        height: 30,\n', 'TypeScript: a branch after one that is no literal');
+  growBad('src/settings.ts', 'export const size = big ? {\n  width: 55,\n} : {\n  width: 40,\n};\n', '  width: 40,\n', '  height: 30,\n', 'TypeScript: branches on the lines of their braces');
+  growBad('src/settings.ts', 'export const pick = <T extends Map<string, Bag>>(bag: T) => bag.size ? {\n  width: 55,\n} : null;\n', '  width: 55,\n', '  height: 30,\n', 'TypeScript: a conditional in a generic function');
+  growBad('src/settings.ts', 'createApp(given ?? {\n  width: 55,\n});\n', '  width: 55,\n', '  height: 30,\n', 'TypeScript: an argument after an operator');
+  growBad('src/settings.ts', 'export const size = pick(big\n  ? {\n      width: 55,\n    }\n  : null);\n', '      width: 55,\n', '      height: 30,\n', 'TypeScript: a conditional that starts inside a call');
+  growBad('src/settings.ts', 'export function* sizes() {\n  yield {\n    width: 55,\n  };\n}\n', '    width: 55,\n', '    height: 30,\n', 'TypeScript: a literal a generator yields');
+  growBad('src/Bag.tsx', 'export const Bag = () => (\n  <Box\n    style={{\n      width: 55,\n    }}\n  />\n);\n', '      width: 55,\n', '      height: 30,\n', 'TypeScript: a literal given to a JSX attribute');
+  none({}, { 'src/http.ts': "export function size(given?: Body): number {\n  throw failure(given ?? {\n    error: 'later',\n  }, HttpStatus.NOT_IMPLEMENTED);\n}\n\nexport function weigh(late: boolean): number {\n  throw failure(late ? {\n    error: 'later',\n  } : {\n    error: 'never',\n  }, HttpStatus.NOT_IMPLEMENTED);\n}\n" }, 'TypeScript: a chosen argument beside the signal');
+  // A conditional type holds types in its branches, and so does what follows a parameter list or a pattern.
+  for (const type of [
+    'export type Size<T> = T extends string ? {\n  width: number;\n} : {\n  height: number;\n};\n',
+    'export type Size<T> = T extends string\n  ? {\n      width: number;\n    }\n  : T extends number\n    ? {\n        depth: number;\n      }\n    : {\n        height: number;\n      };\n',
+    'export type Size<T> =\n  T extends {\n    open: boolean;\n  }\n    ? string\n    : {\n        width: number;\n      };\n',
+    'export interface Bag<T> {\n  size: T extends string\n    ? {\n        width: number;\n      }\n    : null;\n}\n',
+    "export function Bag({\n  width,\n}: {\n  width: number;\n}): number {\n  throw new Error('not implemented');\n}\n",
+    "export function size(big: boolean)\n  : {\n    width: number;\n  } {\n  throw new Error('not implemented');\n}\n",
+  ]) grow('src/size.ts', type, /^ *width: number;\n/m.exec(type)[0], '  length: number;\n', `TypeScript: a member added to a type in ${type}`);
+  // Review of #614: what it read wrongly, as [why, file before, file after, the line at fault, none when it is a stub].
+  for (const [why, base, text, line] of [
+    ['condition with type arguments over lines', `export type Size<T> = T extends Record<\n  string,\n  unknown\n>\n  ? {\n      width: number;\n    }\n  : never;\n`, `export type Size<T> = T extends Record<\n  string,\n  unknown\n>\n  ? {\n      width: number;\n      length: number;\n    }\n  : never;\n`],
+    ['return type after a conditional default', `export function size(n = big ? 1 : 2) : {\n  width: number;\n} {\n  throw new Error('not implemented');\n}\n`, `export function size(n = big ? 1 : 2) : {\n  width: number;\n  length: number;\n} {\n  throw new Error('not implemented');\n}\n`],
+    ['return type on its own line after one', `export function size(n = big ? 1 : 2)\n  : {\n  width: number;\n} {\n  throw new Error('not implemented');\n}\n`, `export function size(n = big ? 1 : 2)\n  : {\n  width: number;\n  length: number;\n} {\n  throw new Error('not implemented');\n}\n`],
+    ['else after a chain', `export const size = big\n  ? builder\n      .width(55)\n      .build()\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? builder\n      .width(55)\n      .build()\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['else after a callback chain', `export const size = big\n  ? list.map((x) => {\n      return x;\n    })\n    .filter(Boolean)\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? list.map((x) => {\n      return x;\n    })\n    .filter(Boolean)\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['else after a sum', `export const size = big\n  ? base +\n    extra\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? base +\n    extra\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['else after a template of two lines', `export const size = big\n  ? \`a\nb\`\n  : {\n      width: 55,\n    };\n`, `export const size = big\n  ? \`a\nb\`\n  : {\n      width: 55,\n      height: 30,\n    };\n`, `height: 30,`],
+    ['signal in data, chosen in an arrow', '', `export const defaults = () => (given ?? {\n  port: 8080,\n  banner: 'not implemented',\n});\n`, `port: 8080,`],
+    ['signal in data, JSX in an arrow', `export const Bag = () => (<Box style={{\n  width: 55,\n  content: 'not implemented',\n}} />);\n`, `export const Bag = () => (<Box style={{\n  width: 55,\n  height: 30,\n  content: 'not implemented',\n}} />);\n`, `height: 30,`],
+    ['parameter default chosen', '', `export function size(opts = given || {\n  width: 55,\n}): number {\n  throw new Error('not implemented');\n}\n`, `width: 55,`],
+    ['a property named extends', `export const size = base.extends ? {\n  width: 55,\n} : null;\n`, `export const size = base.extends ? {\n  width: 55,\n  height: 30,\n} : null;\n`, `height: 30,`],
+    ['a class header on the line', `export class Bag<T> extends Base<T> { size = big ? {\n  width: 55,\n} : null;\n}\n`, `export class Bag<T> extends Base<T> { size = big ? {\n  width: 55,\n  height: 30,\n} : null;\n}\n`, `height: 30,`],
+    ['no space after the question mark', `export const size = big ?{\n  width: 55,\n} : null;\n`, `export const size = big ?{\n  width: 55,\n  height: 30,\n} : null;\n`, `height: 30,`],
+    ['JSX braces on lines of their own', `export const Bag = () => (\n  <Box\n    style={\n      {\n        width: 55,\n      }\n    }\n  />\n);\n`, `export const Bag = () => (\n  <Box\n    style={\n      {\n        width: 55,\n        height: 30,\n      }\n    }\n  />\n);\n`, `height: 30,`],
+    ['tuple branch', `export type Size<T> = T extends string\n  ? [\n      {\n        width: number;\n      },\n    ]\n  : never;\n`, `export type Size<T> = T extends string\n  ? [\n      {\n        width: number;\n        height: number;\n      },\n    ]\n  : never;\n`],
+    ['grouped argument with its signal', '', `export function size(given?: Body): number {\n  throw failure(given ?? {\n    error: 'later',\n  }, HttpStatus.NOT_IMPLEMENTED);\n}\nexport function weigh(given?: Body): Promise<number> {\n  return Promise.reject<number>(given || {\n    error: 'not implemented',\n  });\n}\n`],
+    ['no space before the question mark', `export const size = big? {\n  width: 55,\n} : null;\n`, `export const size = big? {\n  width: 55,\n  height: 30,\n} : null;\n`, `height: 30,`],
+    ['signal in data, chosen in an arrow with no space', '', `export const defaults = () =>(given ?? {\n  port: 8080,\n  banner: 'not implemented',\n});\n`, `port: 8080,`],
+    ['a member after a template of two lines', `export type Size =\n  | \`a\nb\`\n  | 'c';\n`, `export type Size =\n  | \`a\nb\`\n  | 'c'\n  | 'd';\n`],
+    ['a conditional return type', `export function size<T>(n: T): T extends string\n  ? {\n      width: number;\n    }\n  : null {\n  throw new Error('not implemented');\n}\n`, `export function size<T>(n: T): T extends string\n  ? {\n      width: number;\n      length: number;\n    }\n  : null {\n  throw new Error('not implemented');\n}\n`],
+  ]) {
+    const rel = text.includes('<Box') ? 'src/size.tsx' : 'src/size.ts'; const from = base ? { [rel]: base } : {};
+    if (line) adds({ [rel]: text }, line, why, from); else none(from, { [rel]: text }, why);
+  }
+  // A line one character past the longest that is read, with the brace it ends in.
+  const HEAD = `export function size(${'q'.repeat(1962)}: number): void {`;
+  for (const more of [0, 1, 2, 3]) grow('src/size.ts', `${HEAD.replace('q', 'q'.repeat(more + 1))}\n  throw new Error('not implemented');\n}\n\nexport interface Bag {\n  width: number;\n}\n`, '  width: number;\n', '  length: number;\n', `TypeScript: a member after a line of ${HEAD.length + more} characters`);
+  // #615: a type, an interface and a declare statement hold no runtime code, whatever lines they take; nor does a list of
+  // an import or an export, or a member or an overload with no body. One commit adds them all, since each must pass.
+  none({}, Object.fromEntries(Object.entries({
+    'union': `export type Size =\n  | 'small'\n  | 'large';\n`,
+    'union of objects': `export type Event =\n  | { kind: 'open'; width: number }\n  | {\n      kind: 'close';\n    };\n`,
+    'intersection': `export type Bag = Base &\n  Sized & {\n    width: number;\n  };\n`,
+    'conditional': `export type Size<T> =\n  T extends string\n    ? string\n    : {\n        width: number;\n      };\n`,
+    'conditional infer fn': `export type Ret<T> = T extends (...args: infer A) => infer R\n  ? R\n  : never;\n`,
+    'mapped': `export type Opt<T> = {\n  [K in keyof T]?: T[K];\n};\n`,
+    'mapped as': `export type Opt<T> = {\n  readonly [K in keyof T as \`get\${K}\`]-?: () => T[K];\n};\n`,
+    'index signature': `export interface Bag {\n  [key: string]: number;\n}\n`,
+    'fn property': `export interface Bag {\n  onOpen: (width: number) => void;\n  onClose?: () => Promise<void>;\n}\n`,
+    'generic method': `export interface Bag {\n  pick<T>(key: T): T;\n}\n`,
+    'call signature': `export interface Bag {\n  (width: number): string;\n  new (width: number): Bag;\n}\n`,
+    'method over lines': `export interface Bag {\n  pick(\n    key: string,\n    more: number,\n  ): void;\n}\n`,
+    'method fn param': `export interface Bag {\n  each(fn: (n: number) => void): void;\n}\n`,
+    'tuple': `export type Pair = [\n  string,\n  number,\n];\n`,
+    'fn type over lines': `export type Fn = (\n  a: string,\n  b: number,\n) => void;\n`,
+    'generic params': `export type Pick2<\n  T extends object,\n  K = string,\n> = Pick<T, K>;\n`,
+    'interface extends lines': `export interface Bag\n  extends Base,\n    Sized {\n  width: number;\n}\n`,
+    'Record multi': `export type Map2 = Record<\n  string,\n  number\n>;\n`,
+    'no semicolons': `export type Size =\n  | 'small'\n  | 'large'\n\nexport interface Bag {\n  onOpen: () => void\n}\n`,
+    'literal types': `export interface Bag {\n  kind: 'open' | 'close';\n  size: 1 | 2;\n  go: typeof launch;\n}\n`,
+    'declare module': `declare module 'bags' {\n  export function size(n: number): number;\n  export const limit: number;\n  export default size;\n}\n`,
+    'declare global': `declare global {\n  interface Window {\n    bag: () => void;\n  }\n}\n`,
+    'declare class': `export declare class Bag {\n  constructor(width: number);\n  size(): number;\n  readonly width: number;\n}\n`,
+    're-exports': `export type { Bag } from './bag';\nexport { size } from './size';\nexport * from './all';\n`,
+    'abstract class': `export abstract class Bag {\n  abstract size(n: number): number;\n  protected abstract readonly width: number;\n}\n`,
+    'overloads': `export function size(n: number): number;\nexport function size(n: string): string;\nexport function size(n: unknown): unknown {\n  throw new Error('not implemented');\n}\n`,
+    'import over lines': `import {\n  size,\n  weigh,\n} from './size';\nexport type A = string;\n`,
+    'import type over lines': `import type {\n  Size,\n  Bag as Sack,\n} from './size';\nexport type A = string;\n`,
+    'export list over lines': `export {\n  size,\n  type Bag,\n} from './size';\nexport type A = string;\n`,
+    'class fields': `export class Bag {\n  private width: number;\n  private readonly height: number;\n  static limit?: number;\n  protected onOpen: () => void;\n  name!: string;\n}\n`,
+    'class methods': `export class Bag implements Sized {\n  constructor(private readonly repo: Repo) {}\n\n  private async size(n: number): Promise<number> {\n    throw new Error('not implemented');\n  }\n}\n`,
+    'class overloads': `export class Bag {\n  pick(n: number): string;\n  private pick(opts: { n: number }): string;\n  private pick(n: unknown): string {\n    throw new Error('not implemented');\n  }\n}\n`,
+    'enum': `export enum Size {\n  Small = 'small',\n  Large = 'large',\n}\nexport const enum Kind {\n  A,\n  B,\n}\n`,
+    'interface in function': `export function f(): void {\n  type Local =\n    | 'a'\n    | 'b';\n  throw new Error('not implemented');\n}\n`,
+    'arrow stub': `export const size = (n: number): number => {\n  throw new Error('not implemented');\n};\n`,
+    'namespace types': `export declare namespace Bags {\n  type Size = 'a' | 'b';\n  function open(width: number): void;\n}\n`,
+    'nested fn type': `export type A = {\n  run: (\n    a: string,\n  ) => void;\n  b: [string, number];\n}[];\nexport type B = string;\n`,
+    'alias indexed': `export type A = Bag[\n  'size'\n];\nexport interface C {}\n`,
+    'comments inside': `export type A =\n  // first\n  | 'a'\n  /* second */\n  | 'b';\n`,
+    'keyof split': `export type A =\n  keyof Bag;\nexport type B =\n  & Bag\n  & Sized;\n`,
+    'generic interface': `export interface Bag<\n  T extends object,\n  K = string,\n> extends Base<T> {\n  get size(): number;\n  set size(n: number);\n}\n`,
+    'template type': `export type A = \`\${string}-\${number}\`;\nexport type B =\n  | \`a\${string}\`\n  | 'b';\n`,
+    'declare const obj': `export declare const bag: {\n  size: () => number;\n};\ndeclare function go(\n  a: string,\n): void;\n`,
+    'semicolonless overloads': `export function size(n: number): number\nexport function size(n: string): string\nexport function size(n: unknown): unknown {\n  throw new Error('not implemented')\n}\n`,
+  }).map(([name, text]) => [`src/${name.replace(/ /g, '-')}.ts`, text])), 'TypeScript: declarations over several lines');
+  for (const [why, text, line] of [
+    ['no-semi alias then call', `export type A = string\nlaunch()\n`, `launch()`],
+    ['object alias then call', `export type A = {\n  a: string;\n}\nlaunch();\n`, `launch();`],
+    ['union then call', `export type A =\n  | 'a'\n  | 'b';\nlaunch();\n`, `launch();`],
+    ['code after a closed alias', `export type A = {\n  a: string;\n}; launch();\n`, `}; launch();`],
+    ['code after an interface brace', `export interface A {\n  a: string;\n} launch();\n`, `} launch();`],
+    ['interface then array call', `export interface A {\n  a: string;\n}\n[1].forEach(go);\n`, `[1].forEach(go);`],
+    ['interface then value', `export interface A {\n  a: string;\n}\nexport const b = {\n  width: 55,\n};\n`, `width: 55,`],
+    ['alias then ternary', `export type A = string;\nready\n  ? launch()\n  : stop();\n`, `ready`],
+    ['function body on a line', `export function size(): number { return 3; }\n`, `export function size(): number { return 3; }`],
+    ['function body and semicolon', `export function size(n: number): number { return 3; };\n`, `export function size(n: number): number { return 3; };`],
+    ['function object return body', `export function size(): { a: number } { return go(); }\n`, `export function size(): { a: number } { return go(); }`],
+    ['method body on a line', `export class Bag {\n  private size(): number { return 3; }\n}\n`, `private size(): number { return 3; }`],
+    ['field value', `export class Bag {\n  private size: number = compute();\n}\n`, `private size: number = compute();`],
+    ['field arrow', `export class Bag {\n  private size = () => compute();\n}\n`, `private size = () => compute();`],
+    ['static block', `export class Bag {\n  static {\n    launch();\n  }\n}\n`, `launch();`],
+    ['param default', `export function size(n: number = compute()): number;\n`, `export function size(n: number = compute()): number;`],
+    ['export default call', `export default launch(3);\n`, `export default launch(3);`],
+    ['namespace code', `export namespace Bags {\n  launch();\n}\n`, `launch();`],
+    ['call list', `register(\n  size,\n  weigh,\n);\n`, `register( size, weigh, );`],
+    ['shorthand list', `export const bag = {\n  size,\n  weigh,\n};\n`, `size,`],
+    ['generic call after alias', `export type A = Map<string, number>\nlaunch<number>(3)\n`, `launch<number>(3)`],
+    ['interface closes then const on line', `export interface A {\n  a: string;\n} const b = compute();\n`, `} const b = compute();`],
+    ['type in function closes it', `export function f(): void {\n  type A =\n    | 'a'\n}\nlaunch();\n`, `launch();`],
+    ['type in function then code', `export function f(): void {\n  type A = {\n    a: string;\n  };\n  launch();\n}\n`, `launch();`],
+    ['after declare module', `declare module 'x' {\n  const a: string;\n}\nlaunch();\n`, `launch();`],
+    ['type closed with the function around it', `export function f(): void {\n  type A =\n    | 'a' }\nlaunch();\n`, `launch();`],
+    ['type whose strings are misread', `export type A = \`\${\`{\`}\`;\nlaunch();\n`, `launch();`],
+  ]) adds({ 'src/size.ts': text }, line, `TypeScript: ${why}`);
+  // Review of #615, as [why, file, the line at fault, none when it is a stub].
+  for (const [why, text, line, rel = 'src/size.ts'] of [
+    ['a type that ends in a property named infer', `export type User = typeof User.infer\n\nexport class Users {\n  save(u: User) {\n    db.write(u)\n  }\n}\n`, `db.write(u)`],
+    ['a type that ends in a property named is', `export type Ready = typeof Bag.is\nexport const ready = connect()\n`, `export const ready = connect()`],
+    ['a declared name that is a type word', `declare let is\nlaunch()\n`, `launch()`],
+    ['an array after an interface on its last line', `export interface A {\n  a: string\n} [1, 2].forEach(launch);\n`, `} [1, 2].forEach(launch);`],
+    ['a negation after an interface on its last line', `export interface A {\n  a: string\n} !launch();\n`, `} !launch();`],
+    ['a block after an interface on its last line', `export interface A {\n  a: string\n} { launch(); }\n`, `} { launch(); }`],
+    ['a string after an interface on its last line', `export interface A {\n  a: string\n} "x".split("").forEach(launch);\n`, `} "x".split("").forEach(launch);`],
+    ['a regular expression after an interface on its last line', `export interface A {\n  a: string\n} /x/.test(s) && launch()\n`, `} /x/.test(s) && launch()`],
+    ['an empty array after an interface on its last line', `export interface A {\n  a: string\n} [].concat(launch());\n`, `} [].concat(launch());`],
+    ['code after a declare block on its last line', `declare module 'x' {\n  const a: string;\n} [1].forEach(launch);\n`, `} [1].forEach(launch);`],
+    ['a comment right after a type', `export type A = string// note:\nlaunch()\n`, `launch()`],
+    ['a call named constructor', `export type A = string;\nconstructor(launch())\n`, `constructor(launch())`],
+    ['a call after a declare on its line', `declare const a: number; launch();\n`, `declare const a: number; launch();`],
+    ['a call after an interface on its line', `export interface A { a: string } launch();\n`, `export interface A { a: string } launch();`],
+    ['a call after an alias on its line', `export type A = string; launch();\n`, `export type A = string; launch();`],
+    ['a private method with a body', `export class A {\n  #run() { return launch(); }\n}\n`, `#run() { return launch(); }`],
+    ['a private field with a value', `export class A {\n  #x = launch();\n}\n`, `#x = launch();`, 'src/size.js'],
+    ['a computed member name', `export class A {\n  [launch()]: string;\n}\n`, `[launch()]: string;`],
+    ['a property with a function in an object', `export const a = {\n  run: () => launch(),\n};\n`, `run: () => launch(),`],
+    ['a block after an interface', `export interface A {\n  a: string\n}\n{\n  launch();\n}\n`, `launch();`],
+    ['class members', `export class Bag {\n  #width: number;\n  onOpen: () => void;\n  handlers: Map<string, (n: number) => void>;\n  each(fn: (n: number) => void): void;\n  each(fn: unknown): void {\n    throw new Error('not implemented');\n  }\n  pick<T>(key: T): T;\n  find(id: string): { bag: Bag };\n  find(id: string): unknown {\n    throw new Error('not implemented');\n  }\n}\n`, null],
+    ['abstract members', `export abstract class Bag {\n  abstract get size(): number;\n  abstract [Symbol.iterator](): Iterator<number>;\n}\n`, null],
+    ['private fields in JavaScript', `#!/usr/bin/env node\nexport class Bag {\n  #width;\n  size() {\n    throw new Error('not implemented');\n  }\n}\n`, null, 'src/size.js'],
+    ['overloads with defaults, strings and object types', `export function create<T = unknown>(): Box<T>;\nexport function cmp(op: '<=' | '>='): boolean;\nexport function open(ch: '{'): void;\nexport function isWide(x: unknown): x is { width: number };\nexport function pick<T>(x: T): T extends string ? { s: T } : never;\nexport function pick(x: unknown): unknown {\n  throw new Error('not implemented');\n}\n`, null],
+    ['braces on lines of their own', `export interface Bag\n{\n  onOpen: () => void;\n}\n\ndeclare class Sack\n{\n  onOpen: () => void;\n}\n`, null],
+    ['an import with attributes', `export {\n  a,\n  b,\n} from './x.json' with { type: 'json' };\nexport type A = string;\n`, null],
+    ['type parameters over lines', `export function size<\n  T extends object,\n  K = string,\n>(n: T): K {\n  throw new Error('not implemented');\n}\n\nexport class Bag<\n  T extends object,\n> {\n  width: number;\n}\n`, null],
+    ['a default export of a name', `export class Bag {\n  width: number;\n}\n\nexport default Bag;\n`, null],
+    ['ten parameters', `export function size(\n  p0: number,\n  p1: number,\n  p2: number,\n  p3: number,\n  p4: number,\n  p5: number,\n  p6: number,\n  p7: number,\n  p8: number,\n  p9: number,\n): void {\n  throw new Error('not implemented');\n}\n`, null],
+    ['an array right after an interface on its last line', `export interface A {\n  a: string\n}[1, 2].forEach(launch);\n`, `}[1, 2].forEach(launch);`],
+    ['a body after type parameters over lines', `export function size<\n  T extends Bag,\n>(n: T): number {\n  return n.size;\n}\n`, `return n.size;`],
+    ['a class overload with an operator in a string', `export class Bag {\n  pick<T>(op: '<=' | '{'): T;\n  pick(op: string): unknown {\n    throw new Error('not implemented');\n  }\n}\n`, null],
+  ]) if (line) adds({ [rel]: text }, line, `TypeScript: ${why}`); else none({}, { [rel]: text }, `TypeScript: ${why}`);
   // A minified line that was there: each slash cost a read of the line so far, 8 s for this one.
   const MIN = 'a=b/c;'.repeat(80000);
   const from = Date.now();
@@ -935,6 +1100,12 @@ test('drift (#606): a stub: commit in a JVM, .NET, Python, Go or Rust project is
   // A stub: commit that adds no line the check reads says so, not that it adds one.
   const bare = one({ 'src/a.js': 'a();\nb();\n' }, { 'src/a.js': 'a();\n' }, 'a stub: commit that only removes lines');
   assert.match(bare, /not read as a stub: it adds no not-implemented signal and no declaration, and a stub: commit holds/);
+  many(cases).forEach((r, i) => {
+    const { why, line } = cases[i];
+    if (line === undefined) { assert.deepEqual([r.problems, r.unchecked], [[], []], why); return; }
+    const p = code(r, why);
+    assert.ok(p.includes(`it adds "${line}"`), `${why}: ${p}`);
+  });
 });
 
 // #606: test-writer wrote a new test class for T005, which the task did not name, and put FR-004 there; the cited-ID check

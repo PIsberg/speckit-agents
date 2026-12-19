@@ -71,7 +71,9 @@ Words this repository uses in a sense of its own. Where a README section explain
 - **stub commit**: implementer's commit of signature stubs, subject `stub: <task IDs>`, every added line a
   not-implemented signal, made before the tests; the test-first check does not count it as production code. In a
   TypeScript file, declaration lines (a type, an interface, a `declare` line, a property or method signature) need no
-  signal: they have no body to throw from (#581). In any language, so are imports, package and `mod` lines, annotations,
+  signal: they have no body to throw from (#581). Nor does any line of a type alias, an interface or a `declare`
+  statement that takes several, an overload, a class member with no body and no value, or the names an import or an
+  export lists (#615). In any language, so are imports, package and `mod` lines, annotations,
   a type's or a function's header, a signature with no body and a field or property with a type and no value (#606),
   and, inside the type around them, the fields of a Go or Rust struct, a Python class or a Java or C#
   class, a Go interface's methods, an enum's constants and a Python class's `pass` (#608), whether the commit adds the
@@ -82,9 +84,9 @@ Words this repository uses in a sense of its own. Where a README section explain
   function that holds its docstring alone. In a file whose brackets do not add up (C code under an `#if`), that has a
   string inside another's interpolation (a template in a template) or
   past 64 MB, the added lines are read alone, and a member added to a type that was there is code. A line of a
-  TypeScript object literal that is assigned, returned, exported, or opened right after a `(`, a `[` or an argument is
-  code too, unless the call or array holds the not-implemented signal or the literal is a decorator's (#611); one opened
-  after `||` or `?`, or in JSX, is not seen.
+  TypeScript object literal that is assigned, returned, yielded, exported, or opened right after a `(`, a `[` or an
+  argument is code too, unless the call or array holds the not-implemented signal or the literal is a decorator's (#611).
+  So is one after `||`, `&&` or `??`, in a branch of a conditional, or given to a JSX attribute (#614).
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
 - **test-first check**: part of spec-gatekeeper's `APPROVED`, in `hooks/speckit-drift.mjs`: among the feature's
