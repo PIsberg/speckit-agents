@@ -67,5 +67,5 @@ else.
 
 ## Pinned host versions: `package.json` `config`
 
-`"codex": "0.166.0"`, `"antigravity": "1.5.19"` beside `"claudeCode"`. CI installs Codex from the first;
+`"codex"` and `"antigravity"`, each an exact version, beside `"claudeCode"`. CI installs Codex from the first;
 `check` warns when the installed host is newer than its pin (FR-016).

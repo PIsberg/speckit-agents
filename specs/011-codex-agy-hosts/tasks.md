@@ -251,13 +251,19 @@ and every case fails with the installed hook replaced by one that does nothing.
 call is never refused by a missing answer. **Independent test**: the hook's decisions on recorded
 Antigravity payloads, in CI; the written live check on a real login.
 
-- [ ] T028 [US4] Measure Antigravity on the installed release (D3 A), after the owner confirms the
+- [X] T028 [US4] Measure Antigravity on the installed release (D3 A), after the owner confirms the
   prompts: the rows research.md lists as to measure, among them what a failed `PreInvocation` hook does
   to the turn (D4), and whether a typed `/speckit-team` is read on demand or inlined, with markers past byte
   24,000 and byte 46,080 of its body, in the TUI and with `-p` (D5). Record each payload under new
   `test/fixtures/hosts/antigravity/`, update research.md and `docs/hosts.md`'s measured rows, and move
   `package.json`'s `config.antigravity` to the version measured (FR-018 (No test: the measurement the
   tests of T029 to T033 run on)).
+  As measured 2026-12-20 on 1.6.1, 10 prompts: research.md R21 to R29. A failed hook now lets the action through and a
+  typed skill is cut at 24,000 bytes, so plan D5 and D6 wait for the owner, and T029 to T036 wait for them. Not measured:
+  the TUI, now T040. `test/hosts.test.mjs` holds the recorded payloads.
+- [ ] T040 [US4] Measure what T028 left, before T030 and T032 and after the owner confirms the prompts: in the TUI, a typed
+  `/<skill>` with markers past byte 24,000, the typed gate, and an `allow` against an `ask` rule; a `read_file` of a 46,000-byte
+  file; and an entry in the global `hooks.json` (FR-018 (No test: a measurement)).
 
 **Slice A1**: Antigravity's payloads and answers (FR-006, FR-012, FR-013, FR-026, FR-027)
 

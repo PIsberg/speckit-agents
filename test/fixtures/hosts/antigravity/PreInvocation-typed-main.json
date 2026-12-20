@@ -1,0 +1,15 @@
+{
+ "artifactDirectoryPath": "__HOME__\\antigravity-cli\\brain\\d1ba591a-d099-4088-b504-62cc9716f255",
+ "conversationId": "d1ba591a-d099-4088-b504-62cc9716f255",
+ "cwd": "__REPO__",
+ "hookEventName": "PreInvocation",
+ "initialNumSteps": 1,
+ "invocationNum": 0,
+ "lastUserInput": "/probe-implement now",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "d1ba591a-d099-4088-b504-62cc9716f255",
+ "transcriptPath": "__HOME__\\antigravity-cli\\brain\\d1ba591a-d099-4088-b504-62cc9716f255\\.system_generated\\logs\\transcript_full.jsonl",
+ "workspacePaths": [
+  "__REPO__"
+ ]
+}

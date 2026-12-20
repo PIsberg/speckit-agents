@@ -162,7 +162,7 @@ export function toHost(host, event, out) {
   }
   const hso = out?.hookSpecificOutput;
   const say = out?.systemMessage;
-  // An event that cannot be read may be a tool call, and a tool call with no explicit allow is refused.
+  // An event that cannot be read may be a tool call. Antigravity 1.4.12 refused one with no explicit allow; 1.6.1 does not.
   if (event === 'PreToolUse' || event === undefined || event === null) {
     if (hso?.permissionDecision === 'deny') return JSON.stringify({ decision: 'deny', reason: joined(hso.permissionDecisionReason, say) });
     const answer = { decision: 'allow' };

@@ -242,6 +242,10 @@ fake API, so each probe is a real prompt on the owner's Antigravity login (spec,
 ### D4: On Antigravity, may the typed implement gate have an always-on prompt entry?
 
 Answer (2026-11-29): decided by measurement, the owner's ruling on audit finding H2
+Measured (2026-12-20, 1.6.1, R21 and R29): a failed `PreInvocation` hook lets the turn go on, so the entry is installed. With
+`-p` a typed command was stopped by `terminate` with the reason as an `errorMessage`; the TUI is T040's, and until then FR-012
+is shown for `-p` only. The entry runs before every model call, and `invocationNum` is 0 with the same typed text each time a
+role wakes the main session: the gate must decide once per typed prompt, or an audit gone stale mid-run would end the run.
 
 FR-012 asks that a typed implement command be refused before the audit passed; on Antigravity that needs
 an always-on `PreInvocation` entry, and FR-017 limits always-on entries to launching team roles because a
@@ -253,7 +257,16 @@ failed hook blocks there (R13).
 
 ### D5: On Antigravity, how does speckit-team's body reach the agent?
 
-Open, for pull request C (#576). Read, not measured.
+Open, the owner's: measured 2026-12-20 (T028, research.md R29), and A does not hold. A typed `/<skill>` with `-p` was
+inlined and cut after 24,000 bytes; the TUI is not measured. The source of `skills/speckit-team/SKILL.md` is 41,126 bytes.
+
+- **C (recommended since T028): on Antigravity only, install a short `SKILL.md` that says to read the full text beside it**
+  - The installer writes the skill as today under another file name and a `SKILL.md` of a few lines that names it. One
+    read takes it whole (46,080 bytes, 800 lines; the test that holds the limit runs on the rendered file). Claude Code
+    and Codex keep their file. Cost: one read a run, and a model that skips it has no steps, so the first step `check`
+    stays in the short file. The 46,080-byte read is the vendor's figure, not measured: T040 reads a file of that size first.
+
+What follows was written before the measurement, from the docs alone (#576).
 
 Antigravity's docs (read 2026-12-13, unversioned; CLI 1.5.30 installed) say it reads a skill it activates on demand
 (on its own or through `/<skill-name>`) at most 800 lines or 46,080 bytes a file read, and cuts a body it inlines,
@@ -271,3 +284,27 @@ verify and hand-over.
 - **B: split it into a core under 24,000 bytes and `references/` it reads on demand**
   - Fits an inline too, and cuts what every Claude Code session loads at `/speckit-team`; a larger change to the
     skill and its tests, and each step read from a reference costs a read.
+
+### D6: Antigravity 1.6.1 lets an action through when a hook fails. What changes?
+
+Open, the owner's. The spec, the contract and constitution principle II were written for 1.4.12, which refused it (R21).
+
+- **A (recommended): build for 1.6.1 and name it as the oldest release supported**
+  - Constitution II: Antigravity joins Codex, where a crashed hook is silent, and its unquoted-path sentence goes (R28).
+  - FR-017 and US4-4 keep the always-on entries few, for a new reason: a hook in `hooks.json` runs in every session and
+    every agent (R23). FR-013's explicit `allow` stays: it lifts no rule of the user's (R22).
+  - US4-3 and contract section 1: the hook path is quoted as on the other hosts, and a home with a space installs.
+  - A guardrail can now fail without a sign, so `check` must refuse a release older than the one measured. The launch record
+    (data-model.md) is written by the always-on entry and proves only that one; a role's own hooks file can be missing or
+    broken while it passes. So each role's `SessionStart` hook writes a record too, and `check launch` reads that.
+  - The report check (FR-011, US4-5) runs at `PreToolUse` on `send_message`, before the parent has the report, and again at
+    `Stop` on the last text, which the host sends the parent by itself (R26).
+  - The constitution's cost allowance gets Antigravity's case: the typed gate starts one hook process per model call in every
+    session, where today's text allows one per tool call and per prompt. Without that amendment there is no typed gate.
+- **B: keep the text as it is**
+  - Works on both releases, but refuses homes with a space for nothing, and the constitution says something untrue of the
+    installed release.
+
+Two facts correct the contract whichever is chosen: the file tools are `write_file` and `read_file` (`Path`); and the
+per-agent `PreToolUse` entry must match every tool, so that `call_mcp_tool` is refused to a role (R25), while the host's own
+`send_message` and `manage_task`, which no `tools:` list names, stay allowed.
