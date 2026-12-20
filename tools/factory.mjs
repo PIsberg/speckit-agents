@@ -200,11 +200,11 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
         if (ci?.noPr) { ciStatus = 'no-pr'; break; }
         if (!ci?.checks?.length) { ciStatus = 'no-checks'; break; }
         const heal = ciHealPrompt(ci.checks, ci.logs ?? '', { round, maxRounds: maxCiHeal, track: tri.track });
+        // A head that moved is a push, and the round's answer is in the pull request; one gh did not give says nothing.
+        if (ci.head && lastHead && ci.head !== lastHead) healReply = null;
         if (heal.status === 'green' || heal.status === 'pending') { ciStatus = heal.status; break; }
         // Still failing on the same head after a heal round: it pushed nothing, and the next would get the same failure.
         if (round > 1 && ci.head && ci.head === lastHead) { ciStatus = 'red'; healError = 'pushed nothing'; break; }
-        // A head that moved is a push, and the round's answer is in the pull request; one gh did not give says nothing.
-        if (ci.head && ci.head !== lastHead) healReply = null;
         lastHead = ci.head ?? lastHead;
         if (heal.status === 'exhausted' || left() < 0.01) { ciStatus = 'red'; break; }
         ciHealRounds++;

@@ -972,6 +972,10 @@ test('#597 factory: the answer of a heal round that stopped is kept, also when G
   const api = batch([red('a')], [said('DONE'), said('API Error: 529 overloaded', { is_error: true })], 2);
   assert.match(api.healError, /529/);
   assert.equal(api.healReply, undefined);
+  const firstMissed = batch([red(null), red('a')], [said('DONE'), said('FR-003 disagrees')], 1);
+  assert.deepEqual([firstMissed.ciStatus, firstMissed.healReply], ['red', 'FR-003 disagrees'], 'a first head gh did not give makes the next no push');
+  const running = batch([red('a'), { checks: [{ name: 'contract', bucket: 'pending', state: 'IN_PROGRESS' }], logs: '', head: 'b' }], [said('DONE'), said('one')], 1);
+  assert.deepEqual([running.ciStatus, running.healReply], ['pending', undefined], 'pushed, its checks still running');
   const pushed = batch([red('a'), red('b')], [said('DONE'), said('one')], 1);
   assert.deepEqual([pushed.ciStatus, pushed.healReply], ['red', undefined], 'a round that pushed has its answer in the pull request');
 });
