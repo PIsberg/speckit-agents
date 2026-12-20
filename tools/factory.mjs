@@ -15,7 +15,7 @@
 // switches back to that branch, and it stops when the working tree is not as it was at the start.
 // <dir>/factory.json has one entry per issue: track, session, cost, the turn's error if it had one, and what the
 // checks said (green, red, pending, no-pr, no-checks, unread with ciError when gh failed otherwise, or skipped when the
-// turn failed), with healError for a heal round that failed or pushed nothing.
+// turn failed), with healError for a heal round that failed or pushed nothing, and healReply, what that round answered.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -58,7 +58,7 @@ export function ciHealPrompt(checks = [], failedLogs = '', { round = 1, maxRound
   const head = 'CI check(s) failed (' + names + ', heal round ' + round + ' of ' + maxRounds + '). ';
   const ask = track === 'patch'
     ? 'This is your go for one fix round of this /speckit-patch run, on the branch already checked out: take step 2\'s notes again (the start is the commit checked out now) and create no branch; launch patcher once, in the foreground, as step 3 does, with the failure below as the change, a test that fails for this reason first and then the fix; then make step 4\'s checks against the new notes, commit, and push to the same branch. The pull request exists: open none. On ESCALATE or FAILED, push nothing and say why:\n\n'
-    : 'Route the failure below to implementer or test-writer as a REJECTED reason is routed: when it needs a test, test-writer\'s failing test first, committed before implementer starts. Then re-run spec-gatekeeper and handle its REJECTED as the skill says; push only on its APPROVED. If it ends REJECTED, push nothing and say why:\n\n';
+    : 'Route the failure below to implementer or test-writer as a REJECTED reason is routed: when it needs a test, test-writer\'s failing test first, committed before implementer starts. Then re-run spec-gatekeeper and handle its REJECTED as the skill says; push only on its APPROVED. If it ends REJECTED, push nothing and say why. The failure does not reopen the spec: when the check contradicts spec.md, an answer --yes took included, revise no spec, plan or task file and push nothing, and name the spec line and the check that disagree, for the user to decide:\n\n';
   return { status: 'heal', failed: names, prompt: head + ask + trimmed };
 }
 
@@ -189,6 +189,7 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
     let ciStatus = 'skipped';
     let ciHealRounds = 0;
     let healError = null;
+    let healReply = null;
     let lastHead = null;
     let ciError = null;
     const left = () => Math.round((maxCost - cost) * 1e4) / 1e4;
@@ -202,6 +203,7 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
         if (heal.status === 'green' || heal.status === 'pending') { ciStatus = heal.status; break; }
         // Still failing on the same head after a heal round: it pushed nothing, and the next would get the same failure.
         if (round > 1 && ci.head && ci.head === lastHead) { ciStatus = 'red'; healError = 'pushed nothing'; break; }
+        healReply = null;
         lastHead = ci.head ?? null;
         if (heal.status === 'exhausted' || left() < 0.01) { ciStatus = 'red'; break; }
         ciHealRounds++;
@@ -209,14 +211,15 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
         let hres = null;
         try { hres = JSON.parse(rh.stdout); } catch { /* keep previous session/cost */ }
         if (hres?.session_id) session = hres.session_id;
+        if (typeof hres?.result === 'string') healReply = hres.result.trim().slice(-2000);
         if (Number(hres?.total_cost_usd) > cost) cost = Number(hres.total_cost_usd);
         // A round that failed (the ceiling, an API error, no result) pushed nothing to wait for: the checks stay red.
         healError = rh.error?.message ?? turnError(hres, rh.status);
         if (healError) { ciStatus = 'red'; break; }
       }
     }
-    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, overCost: cost > maxCost, error, ciStatus, ciHealRounds, ...(healError ? { healError } : {}), ...(ciError ? { ciError } : {}), status: r0.status });
-    log('#' + issue.number + ' (' + tri.track + '): exit ' + r0.status + ', $' + cost.toFixed(2) + (cost > maxCost ? ' (over the ceiling of $' + maxCost + ')' : '') + ', checks ' + ciStatus + (ciError ? ' (' + ciError + ')' : '') + (error ? ', ' + error : '') + (healError ? ', heal round ' + ciHealRounds + ': ' + healError : ''));
+    results.push({ number: issue.number, title: issue.title, track: tri.track, command: tri.command.trim(), reason: tri.reason, session, cost, overCost: cost > maxCost, error, ciStatus, ciHealRounds, ...(healError ? { healError } : {}), ...(healError && healReply ? { healReply } : {}), ...(ciError ? { ciError } : {}), status: r0.status });
+    log('#' + issue.number + ' (' + tri.track + '): exit ' + r0.status + ', $' + cost.toFixed(2) + (cost > maxCost ? ' (over the ceiling of $' + maxCost + ')' : '') + ', checks ' + ciStatus + (ciError ? ' (' + ciError + ')' : '') + (error ? ', ' + error : '') + (healError ? ', heal round ' + ciHealRounds + ': ' + healError : '') + (healError && healReply ? '\n' + healReply : ''));
   }
   const summary = { when: new Date().toISOString(), count: results.length, ...(stopped ? { stopped } : {}), results };
   fs.writeFileSync(path.join(out, 'factory.json'), JSON.stringify(summary, null, 2));

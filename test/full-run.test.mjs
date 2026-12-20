@@ -951,6 +951,7 @@ test('#564 factory: a patch-track heal round is the session\'s own fix round, an
   const patch = f.ciHealPrompt(failed, log, { round: 1, maxRounds: 2, track: 'patch' });
   assert.equal(patch.status, 'heal');
   assert.doesNotMatch(patch.prompt, /implementer|test-writer|spec-gatekeeper/, 'a patch session has no feature for those roles');
+  assert.doesNotMatch(patch.prompt, /spec\.md|--yes/, 'nor a spec an answer was taken in (#597)');
   assert.match(patch.prompt, /\/speckit-patch/);
   assert.match(patch.prompt, /fails? .*first/i, 'a test that fails for this reason comes first');
   assert.ok(patch.prompt.endsWith(log));
@@ -962,6 +963,10 @@ test('#564 factory: a patch-track heal round is the session\'s own fix round, an
     assert.match(team, /ends REJECTED, push nothing/);
     assert.match(team, /committed before implementer starts/, 'a test and its fix in one commit is a REJECTED on commit order (#596)');
     assert.match(team, /handle its REJECTED as the skill says/, 'a first REJECTED is routed, as the skill does, not the end');
+    // #597, two Haiku sessions with one prompt (2026-12-14): one revised the answer --yes took, one would not. The
+    // owner decided on 2026-12-20: a check does not reopen the spec, the round stops and names both sides.
+    assert.match(team, /contradicts spec\.md, an answer --yes took included, revise no spec, plan or task file and push nothing/);
+    assert.match(team, /name the spec line and the check that disagree/, 'the user is told what to decide');
   }
 
   // The batch hands each issue's track to its heal prompt.
@@ -987,6 +992,9 @@ test('#564 factory: a patch-track heal round is the session\'s own fix round, an
   assert.equal(calls, 2, 'the first call and one heal round');
   assert.deepEqual([still.results[0].ciStatus, still.results[0].ciHealRounds], ['red', 1]);
   assert.match(still.results[0].healError, /pushed nothing/);
+  // Its reply says why, such as the spec answer a check contradicts (#597), and is the user's only sight of it.
+  assert.equal(still.results[0].healReply, 'DONE');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'factory.json'), 'utf8')).results[0].healReply, 'DONE', 'kept in the record');
   // A round that pushed nothing but reran a flaky check to green is green: the head is judged only while checks fail.
   let reran = 0;
   const flaky = f.runBatch({ out, issues: [{ number: 5, title: 'Add mean(numbers)', body: '' }], maxCiHeal: 2, invoke: () => turn(0.1),
@@ -998,6 +1006,7 @@ test('#564 factory: a patch-track heal round is the session\'s own fix round, an
     invoke: () => { calls++; return turn(0.1 * calls); } });
   assert.equal(calls, 3);
   assert.deepEqual([moved.results[0].ciStatus, moved.results[0].ciHealRounds, moved.results[0].healError], ['red', 2, undefined]);
+  assert.equal(moved.results[0].healReply, undefined, 'a round that pushed has its answer in the pull request');
 
   // prChecks reads the head the checks belong to.
   const gh = (args) => {

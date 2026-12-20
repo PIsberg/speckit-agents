@@ -3280,14 +3280,17 @@ node tools/factory.mjs --out /tmp/factory --label P2 --login    # on your own Cl
   of each run (its last 4,000 characters) goes back to the same session, for `--max-ci-heal` rounds at
   most (2 unless given; 0 only reads the checks). A team-track session is told to route it to
   implementer or test-writer as a REJECTED reason is routed (a needed test first, in its own commit) and
-  to push only on spec-gatekeeper's APPROVED (every preset the factory picks has it); a `/speckit-patch` session, which has no feature for those roles, is
+  to push only on spec-gatekeeper's APPROVED (every preset the factory picks has it). A check that contradicts `spec.md`,
+  an answer `--yes` took included, does not reopen it: the round pushes nothing and names the spec line and the check that
+  disagree, for you to decide ([#597](https://github.com/PIsberg/speckit-agents/issues/597)). A `/speckit-patch` session, which has no feature for those roles, is
   given the go for one fix round of its own: `patcher` once more on the same branch, a failing test
   first, then step 4's checks and a push to the open pull request. A round after which the checks still
   fail and the pushed head has not moved pushed nothing, so the issue ends there as `red` with
   `healError` instead of being sent the same failure again.
 - **The record** is `<dir>/factory.json`, one entry per issue: `track`, `session`, `cost`, `overCost`,
   `error` (a first turn that printed no result, an API error, or the cost ceiling), `healError` (the same
-  for a later round, or a round that pushed nothing, which ends the issue as `red`) and `ciStatus`: `green`, `red`, `pending`
+  for a later round, or a round that pushed nothing, which ends the issue as `red`), `healReply` (the end of that round's
+  own answer, its last 2,000 characters, which says why) and `ciStatus`: `green`, `red`, `pending`
   (a check still running when gh gave up waiting), `no-pr` (the session left no pull request: it stopped for
   the user, or changed nothing), `no-checks` (a pull request with no checks),
   `unread` (gh failed for another reason, a rate limit or a lost login, named in `ciError`) or `skipped`
