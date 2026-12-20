@@ -259,11 +259,12 @@ Antigravity payloads, in CI; the written live check on a real login.
   `package.json`'s `config.antigravity` to the version measured (FR-018 (No test: the measurement the
   tests of T029 to T033 run on)).
   As measured 2026-12-20 on 1.6.1, 10 prompts: research.md R21 to R29. A failed hook now lets the action through and a
-  typed skill is cut at 24,000 bytes, so plan D5 and D6 wait for the owner, and T029 to T036 wait for them. Not measured:
+  typed skill is cut at 24,000 bytes, so plan D5 and D6 waited for the owner (decided 2026-12-20). Not measured:
   the TUI, now T040. `test/hosts.test.mjs` holds the recorded payloads.
-- [ ] T040 [US4] Measure what T028 left, before T030 and T032 and after the owner confirms the prompts: in the TUI, a typed
+- [X] T040 [US4] Measure what T028 left, before T030 and T032 and after the owner confirms the prompts: in the TUI, a typed
   `/<skill>` with markers past byte 24,000, the typed gate, and an `allow` against an `ask` rule; a `read_file` of a 46,000-byte
   file; and an entry in the global `hooks.json` (FR-018 (No test: a measurement)).
+  As measured 2026-12-20, 3 prompts: research.md R30 to R33. D5 is answered C and D6 A, and T029 to T035 follow them.
 
 **Slice A1**: Antigravity's payloads and answers (FR-006, FR-012, FR-013, FR-026, FR-027)
 
@@ -271,11 +272,12 @@ Antigravity payloads, in CI; the written live check on a real login.
   FR-020, FR-026, FR-027, US4-2, US4-5, contracts/hosts.md sections 2 and 3. A per-agent `PreToolUse`
   with `--role test-writer` refuses a production write as `{"decision":"deny","reason":...}` and answers
   `{"decision":"allow"}` to a test write; `invoke_subagent` becomes the launch the gate reads; a role's
-  `Stop` with a report lacking its last line answers `{"decision":"continue",...}` once, and `verdict`,
-  `result` and `ends` judge the report as on Claude Code; a role's `SessionStart` answers with the project
-  block as `injectSteps`; where T028 found that a failed prompt hook does not stop the turn, a
-  `PreInvocation` whose `lastUserInput` is the typed implement command is stopped before an audit PASS,
-  and otherwise `GUARDRAILS` lists the typed gate as `not held` on Antigravity with that reason (D4). Then,
+  `Stop` with a report lacking its last line answers `{"decision":"continue",...}` once, its `send_message` to the parent with
+  the same report is refused before it is sent, and `verdict`, `result` and `ends` judge the report as on Claude Code; a role's `SessionStart` answers with the project
+  block as `injectSteps`; a `PreInvocation` whose `lastUserInput` is the typed implement command is stopped before an audit
+  PASS and judged once per typed prompt: a later model call of the same turn and a wake-up by a role are let through, and the same
+  command typed twice is judged twice (D4, data-model.md); `call_mcp_tool` is
+  refused to a role and `send_message` and `manage_task` are not (R25). Then,
   for every `GUARDRAILS` entry `held` on Antigravity, the named case exists in this file.
 - [ ] T030 [US4] Implement `HOSTS.antigravity` in `hooks/speckit-hosts.mjs`: `fromHost`, `toHost`, the
   `--role <role>` argument read in `hooks/speckit-team.mjs` beside `--host`.
@@ -286,11 +288,11 @@ Antigravity payloads, in CI; the written live check on a real login.
   FR-003, FR-004, FR-005, FR-017, US4-1, US4-3, US4-4, US6-2, SC-006, contracts/hosts.md section 1.
   Into a throwaway `--antigravity-dir`: nine `agents/<role>.md` with `tools` in Antigravity's names (each
   one a name T028 recorded), `hooks: [./<role>-hooks.json]`, no `model`, and the hooks file beside each
-  with the role's commands and `--role`; the `speckit-agents` group in `hooks.json` holds a `PreToolUse`
-  on `invoke_subagent`, a `PreInvocation` only under D4's condition, and nothing that matches another
-  tool; the user's other groups keep their bytes and order; an unparseable `hooks.json` stops the install
-  with nothing written; the hook path is unquoted on Windows and a folder with a space is refused before
-  anything is written; uninstall leaves the folder byte-equal.
+  with `--role`; the `speckit-agents` group in `hooks.json` holds a `PreToolUse` on `invoke_subagent`, a `PreInvocation`,
+  and nothing that matches another tool; each `<role>-hooks.json` has a `SessionStart` entry and a `PreToolUse` entry
+  whose matcher matches every tool; a skill over 24,000 bytes is a short `SKILL.md` that names its `FULL.md`, and that
+  file is within one read (D5); the user's other groups keep their bytes and order; an unparseable `hooks.json` stops the install
+  with nothing written; the hook path is quoted, also in a folder with a space; uninstall leaves the folder byte-equal.
 - [ ] T032 [US4] Implement `HOST_WRITERS.antigravity` and `agyAgent(role: string, text: string): string`
   in `install.mjs`, `--antigravity-dir` in `FLAGS`.
 
@@ -299,11 +301,13 @@ Antigravity payloads, in CI; the written live check on a real login.
 - [ ] T033 [US4] Test in `test/hosts.test.mjs` and `test/install-hosts.test.mjs`. Covers FR-015, FR-016,
   FR-020, FR-025, the edge cases "a role's shell cannot find node" and "a repository set up for Claude
   Code in Spec Kit". `check` with `--host antigravity` exits 1 when an installed agent file or the group
-  is missing or changed, and `check launch` when no launch record exists; it prints `weaker:` lines and
+  is missing or changed or the installed release is older than the pinned one, and `check launch` when the launched role's own
+  hooks left no record, of this build and not older than the asking, and exits 0 when it did; two sessions' records refuse; it prints `weaker:` lines and
   the word experimental; in a repository whose `.specify/integration.json` names another integration it
   names that integration and what to do. The Antigravity rendering of spec-gatekeeper says a gate whose
   command cannot run is reported as not run, and of the three `phase` roles that they stop.
-- [ ] T034 [US4] Implement the Antigravity half of `check`, the launch record at the `invoke_subagent`
+- [ ] T034 [US4] Implement the Antigravity half of `check` (the release floor), the typed-prompt record, the launch
+  entry's refusal of a role hooks file missing or of another build, the role's own `SessionStart` record, the asked record at the `invoke_subagent`
   entry, and the host blocks for Antigravity in the skills and agents.
 
 - [ ] T035 [US4] Fill Antigravity's column of `GUARDRAILS` and write the docs (FR-023 (No test: docs),
@@ -327,4 +331,4 @@ Antigravity payloads, in CI; the written live check on a real login.
 
 T001 first. F1 before everything else; F2 and F3 after F1, in either order. C1 needs F1; C2 needs C1; C3
 needs C2; C4 needs C1; C5 needs C2 and C4; C6 needs C4; C7 needs C2 to C6; P1 needs C2 and C4. Phase 6
-needs pull request B merged or under it in the chain; A1 and A2 need T028; A3 needs A1 and A2.
+needs pull request B merged or under it in the chain; A1 and A2 need T028 and T040; A3 needs A1 and A2.

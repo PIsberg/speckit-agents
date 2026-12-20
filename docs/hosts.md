@@ -132,7 +132,7 @@ reason. `test/hosts.test.mjs` fails when this table, the data, README's rows or 
 ## Antigravity live check
 
 Antigravity has no fake API, so its facts come from real prompts. Last run 2026-12-20 on Antigravity CLI 1.6.1, Windows 11,
-`agy -p` with `gemini-4-hydrogen-low`, 10 prompts, about 2% of a week's Gemini quota. The team does not install there yet;
+`gemini-4-hydrogen-low`, 13 prompts that reached the model, 11 with `agy -p` and 2 in the TUI (a third typed command was stopped before any model call), about 2% of a week's Gemini quota. The team does not install there yet;
 this checks what the host does, not the team. Run it again when `config.antigravity` in `package.json` moves.
 
 In a scratch git repository, put a hook in `.agents/hooks.json` that writes its stdin to a file and answers as the step says,
@@ -149,8 +149,12 @@ and run `agy -p "<prompt>"` there:
 6. Type a command that a `PreInvocation` hook answers with `terminate` and an `errorMessage`: exit 3, and no model call.
 7. The agent of step 3 in `~/.gemini/config/agents/`, its hook script in a folder with a space. Remove it after.
 8. Answer `allow` to a command an `ask` rule covers (`--settings '{"permissions":{"ask":["command(node --version)"]}}'`).
+9. A hook group in the global `~/.gemini/config/hooks.json` that answers only for this folder, and a prompt that reads a file of
+   46,000 bytes and one of 60,000. Copy the file first and put it back after.
+10. Steps 5, 6 and 8 in the TUI, with vhs, in a folder already trusted: the probe copied its `.agents/` into this repository
+    and removed it after. Cancel the question step 8 brings up.
 
-Not covered: the interactive session, the global `hooks.json`, a large file read, macOS and Linux (feature 011, T040).
+Not covered: macOS and Linux.
 
 ## Measured behaviour
 
@@ -173,16 +177,18 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Codex CLI 0.166.0 | The folder a shell call names for itself (`workdir`) arrives as the hook payload's `cwd` | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T038: on Codex, a role's shell command that names another folder to run in is refused before it runs |
 | Spec Kit 1.2.5 | `specify init --integration codex` lays the phase skills in `.agents/skills/<name>/SKILL.md`, the text of Claude Code's but for the `$` prefix and three frontmatter lines | measured 2026-11-29 | test/hook-phase.test.mjs: 011 FR-025: with --host codex, phase reads the skills Spec Kit laid for Codex, then Claude Code's, and names the Codex integration when neither is there |
 | Antigravity CLI 1.6.1 | A hook that exits 1, or answers nothing or `{}`, lets the tool call through, and one before the model call lets the turn go on; only the log file says so. 1.4.12 refused the call (measured 2026-11-03) | measured 2026-12-20, real model | live: Antigravity live check |
-| Antigravity CLI 1.6.1 | `decision: "deny"` stops a call and the model gets the reason; `overwrite` changes the command; `allow` does not lift an `ask` rule of the user's own | measured 2026-12-20, real model | live: Antigravity live check |
+| Antigravity CLI 1.6.1 | `decision: "deny"` stops a call and the model gets the reason; `overwrite` changes the command; `allow` does not lift an `ask` rule of the user's own, with `-p` or in the TUI | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | An agent file's `hooks:` fire in that agent only; an entry in the workspace's `hooks.json` fired in the main session and in the agent it launched | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | No payload names the acting agent; a role's `conversationId` differs from its `rootConversationId` | measured 2026-12-20, real model | test/hosts.test.mjs: 011 T028 FR-018: the payloads Antigravity sent carry each tool's path or command, tell a role from the main session, and name no role |
 | Antigravity CLI 1.6.1 | `decision: "continue"` gives a stopping role another turn, and `injectSteps` at its start is in its conversation before its first model call | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A role's report reaches its parent as the `Message` of `send_message`, and its last text when it goes idle, the second also when a hook denied the first | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A role had no file tool its `tools:` list left out; it named `call_mcp_tool` among its tools, which the list did not hold | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A quoted absolute hook path works on Windows, with a space in it too | measured 2026-12-20, real model | live: Antigravity live check |
-| Antigravity CLI 1.6.1 | A typed `/<skill-name>` with `-p` is inlined and cut after 24,000 bytes | measured 2026-12-20, real model | live: Antigravity live check |
-| Antigravity CLI 1.6.1 | A `PreInvocation` answer of `terminate` with an `errorMessage` stops a typed command before any model call, with `-p`; the hook runs before every model call, not once a prompt | measured 2026-12-20, real model | live: Antigravity live check |
-| Antigravity CLI 1.5.30 installed | A skill activated on demand (on its own or through `/<skill-name>`) is read at most 800 lines or 46,080 bytes a file read (held by the test); a body it inlines, as for a preloaded skill, is cut after 24,000 bytes, keeping the top, and plugin validation warns past 24,000 (read; the cut measured since, see above; plan D5) | read 2026-12-13, antigravity.google/docs/skills, unversioned | test/skills.test.mjs: skills: every installed skill is within the description, line, model-name and Antigravity read rules (#189, #576) |
+| Antigravity CLI 1.6.1 | A typed `/<skill-name>` is inlined and cut after 24,000 bytes, with `-p` and in the TUI | measured 2026-12-20, real model | live: Antigravity live check |
+| Antigravity CLI 1.6.1 | A `PreInvocation` answer of `terminate` with an `errorMessage` stops a typed command before any model call, with `-p` and in the TUI; the hook runs before every model call, not once a prompt | measured 2026-12-20, real model | live: Antigravity live check |
+| Antigravity CLI 1.6.1 | One `read_file` gives 46,080 bytes of a file and says when it cut one | measured 2026-12-20, real model | live: Antigravity live check |
+| Antigravity CLI 1.6.1 | Entries in the global `~/.gemini/config/hooks.json` fire | measured 2026-12-20, real model | live: Antigravity live check |
+| Antigravity CLI 1.5.30 installed | A skill activated on demand (on its own or through `/<skill-name>`) is read at most 800 lines or 46,080 bytes a file read (held by the test; the byte limit measured since, see above); a body it inlines, as for a preloaded skill, is cut after 24,000 bytes, keeping the top, and plugin validation warns past 24,000 (read; the cut measured since, see above; plan D5) | read 2026-12-13, antigravity.google/docs/skills, unversioned | test/skills.test.mjs: skills: every installed skill is within the description, line, model-name and Antigravity read rules (#189, #576) |
 | Claude Code 2.1.346 | A PreToolUse hook that outlives its timeout, or exits 1, lets the tool call through, and the agent sees the tool's own result; with `onFailure: block` on the entry the call is refused, with "hook error ... blocking because onFailure is \"block\"" | measured 2026-12-13, fake API | test/e2e.test.mjs: #571 #586: on Claude Code a hook past its timeout is refused by onFailure: block where the host knows it, and on time the same hook refuses it |
 | Claude Code 2.1.293 | `onFailure` on a hook entry is ignored: the agent file still loads, its hooks still run, and a timed-out call goes through | measured 2026-12-13, fake API | test/e2e.test.mjs: #571 #586: on Claude Code a hook past its timeout is refused by onFailure: block where the host knows it, and on time the same hook refuses it |
 | Codex CLI 0.166.0 | A hook that outlives its timeout lets the tool call through, and the agent sees Codex's own result | measured 2026-12-13, fake API | test/e2e-codex.test.mjs: #571: on Codex a hook past its timeout lets the patch through, and on time the same hook refuses it |

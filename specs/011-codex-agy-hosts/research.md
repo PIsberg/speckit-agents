@@ -66,8 +66,17 @@ single observation. Where a row differs from R13, it replaces it: R13 is 1.4.12'
 The tools' names and arguments: `run_command` (`CommandLine`), `write_file` (`Path`, `Content`, `Overwrite`), `read_file`
 (`Path`), `invoke_subagent` (`TypeName`, `Prompt`, `Role`), `send_message`. R12's `view_file` was not seen.
 
-Not measured (T040): the TUI (the typed skill, the typed gate and an `ask` there), a `read_file` of a file of 40 KB or more, the
-global `hooks.json`, an edit tool that changes part of a file, what
+Three more prompts the same day (T040), one with `-p` and two in the TUI, driven with vhs 2.0.1 in this repository, a folder the
+owner had trusted before. A folder that is not trusted gets a question at the TUI's start, which the probe did not answer.
+
+| # | Fact |
+|---|---|
+| R30 | One `read_file` with no range gave a file of 46,000 bytes whole, and one of 60,000 bytes up to byte 46,080, with a note saying so |
+| R31 | `SessionStart`, `PreInvocation` and `PreToolUse` entries in the global `~/.gemini/config/hooks.json` fire, through a quoted path |
+| R32 | In the TUI as with `-p`: a typed `/<skill>` is cut at the same byte (markers 1,000 and 23,000 seen, 25,000 not), and `terminate` with an `errorMessage` stops a typed command before any model call, the reason on screen and the session open |
+| R33 | In the TUI an `allow` does not lift an `ask` rule either: the user is asked as without a hook |
+
+Not measured: an edit tool that changes part of a file, what
 a `call_mcp_tool` payload holds, macOS and Linux.
 
 ## Choices

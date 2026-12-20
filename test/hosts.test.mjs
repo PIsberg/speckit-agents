@@ -386,6 +386,10 @@ test('011 T028 FR-018: the payloads Antigravity sent carry each tool\'s path or 
   assert.deepEqual([p['Stop-first-role'].continuationActive, p['Stop-again-role'].continuationActive], [false, true]);
   assert.doesNotMatch(text['Stop-first-role'], /node_version/);
   assert.deepEqual([p['PreInvocation-typed-main'].lastUserInput, p['PreInvocation-typed-main'].invocationNum], ['/probe-implement now', 0], 'a typed command arrives as typed');
+  // A wake-up looks like a new prompt but for initialNumSteps, which the gate reads the transcript at (data-model.md).
+  const [again, woken] = [p['PreInvocation-typed-again-main'], p['PreInvocation-woken-main']];
+  assert.deepEqual([again.invocationNum, again.initialNumSteps, woken.invocationNum, woken.initialNumSteps], [0, 5, 0, 5]);
+  assert.equal(woken.lastUserInput, p['PreToolUse-invoke_subagent-main'].lastUserInput, 'woken, the first prompt is sent again');
 });
 
 test('011 T012 FR-006: fromHost turns Codex\'s recorded payloads into the shape the hook decides on', async () => {

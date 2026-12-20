@@ -1,5 +1,20 @@
 <!--
 Sync Impact Report
+- Version change: 1.7.0 -> 1.8.0 (MINOR, 2026-12-20)
+- Principles modified: II. Guardrails Never Fail Silently: rewritten for Antigravity CLI 1.6.1, measured 2026-12-20
+  (feature 011, research.md R21, R28). A crashed hook there lets the action through, where 1.4.12 blocked it, and a
+  quoted hook path works on Windows, so the unquoted exception is gone.
+- Modified sections: Installation Constraints: on Antigravity the always-on entries answer no objection outside
+  `.specify/`, and the typed gate may start one hook process per model call, the only event that host has before
+  a typed command's turn (R29). Governance: MINOR also covers changing what a principle requires, as 1.6.0 and
+  1.7.0 already did.
+- Decided by the owner 2026-12-20 (plan D6); the amendment stands only once the owner merges it.
+- Added sections: none
+- Removed sections: none
+- Templates: .specify/templates/plan-template.md (OK), spec-template.md (OK), tasks-template.md (OK)
+- Deferred TODOs: none
+
+Previous report (1.7.0):
 - Version change: 1.6.1 -> 1.7.0 (MINOR, 2026-12-19)
 - Principles modified: IV. Zero Runtime Dependencies: the Node floor for hooks, installer and tests
   rises from 22 to 26, the newest LTS line (supported until 2029-04-30). Node 22 and 24 are still supported
@@ -132,10 +147,9 @@ failing test or a live run exposed.
 
 ### II. Guardrails Never Fail Silently
 
-- A hook that crashes fails differently by host. On Codex, and on Claude Code for an entry without
-  `onFailure: block`, it is a non-blocking error: the action proceeds and nobody is told. On Claude Code an
-  entry with `onFailure: block` refuses the action and says why (#586), and on Antigravity it blocks the action,
-  as an empty answer does.
+- A hook that crashes fails differently by host. On Codex, on Antigravity, and on Claude Code for an entry
+  without `onFailure: block`, it is a non-blocking error: the action proceeds and nobody is told. On Claude
+  Code an entry with `onFailure: block` refuses the action and says why (#586).
   Every hook entry point MUST therefore handle all input, including empty, malformed and unknown
   events, without throwing, and MUST answer in the form its host reads as no objection when it has
   none. Any code path that can throw MUST have a test.
@@ -143,8 +157,6 @@ failing test or a live run exposed.
   file) MUST be verified in a live session of the host it is wired for before merge, and the PR MUST
   say what was observed. Unit tests cannot prove that a host fires a hook.
 - Installed hook commands MUST use a quoted, absolute, forward-slash path. Never `$HOME` or `~`.
-  Where a host mangles a quoted path (Antigravity on Windows), the path is unquoted and the installer
-  MUST refuse a path that needs quoting.
 
 ### III. Observers Never Block
 
@@ -204,7 +216,10 @@ failing test or a live run exposed.
   Agent call, to relay what a subagent's hooks said to the main session (98 ms, #231). On a host
   whose hooks are global to every session and cannot be tied to an agent (Codex), the installed
   entries MAY start one hook process per tool call and per prompt, which exits with no output outside
-  a repository with `.specify/` and for an agent the team does not know (46 ms on Windows).
+  a repository with `.specify/` and for an agent the team does not know (46 ms on Windows). On Antigravity,
+  whose hooks read an explicit answer, the always-on entries MAY answer no objection instead of nothing, and
+  the typed gate, whose only event before a typed command's turn comes before every model call, MAY start one
+  hook process per model call.
 - `--uninstall` MUST remove every file and settings entry the installer added, and nothing else.
 
 ## Authoring Skills and Agents
@@ -245,7 +260,7 @@ Review criteria, checked by the reviewer and not counted as enforced:
   checks every MUST against the final diff. A justified deviation is recorded in the plan's
   Complexity Tracking table, and is still a FAIL unless this constitution is amended.
 - Amendments go through `/speckit-constitution` with a version bump: MAJOR for removing or
-  redefining a principle, MINOR for adding one, PATCH for wording. Each amendment updates the
+  redefining a principle, MINOR for adding one or changing what one requires, PATCH for wording. Each amendment updates the
   Sync Impact Report above.
 
-**Version**: 1.7.0 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-12-19
+**Version**: 1.8.0 | **Ratified**: 2026-10-06 | **Last Amended**: 2026-12-20
