@@ -941,6 +941,41 @@ test('#564 factory: a call stopped at its cost ceiling says so, and a heal round
   assert.deepEqual(f.claudeArgs('x', { model: 'haiku', maxCost: 0.6, resume: 's' }).slice(-4), ['--max-budget-usd', '0.6', '--resume', 's']);
 });
 
+// #597: a heal round that stops for the user says why only in its own answer, so the record and the log keep it for as
+// long as the round is not known to have pushed, whatever GitHub answers next.
+test('#597 factory: the answer of a heal round that stopped is kept, also when GitHub cannot be read after it', async () => {
+  const f = await import('../tools/factory.mjs');
+  const failed = [{ name: 'contract', state: 'FAILURE', bucket: 'fail' }];
+  const red = (head) => ({ checks: failed, logs: 'null expected', head });
+  const said = (text, more = {}) => ({ status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: 0.1, num_turns: 3, result: text, ...more }), stderr: '' });
+  const long = 'START' + 'x'.repeat(2500) + ' FR-003 and contract disagree';
+  const batch = (cis, replies, maxCiHeal) => {
+    const lines = []; let c = 0; let r = 0;
+    const s = f.runBatch({ out: fs.mkdtempSync(path.join(os.tmpdir(), 'skfactory-')), issues: [{ number: 7, title: 'Add --format flag to output', body: '' }], maxCiHeal,
+      checkCi: () => cis[Math.min(c++, cis.length - 1)], invoke: () => replies[Math.min(r++, replies.length - 1)], log: (l) => lines.push(l) });
+    return { ...s.results[0], log: lines.join('\n') };
+  };
+  const unread = batch([red('a'), { error: 'gh pr checks: rate limit' }], [said('DONE'), said(long)], 2);
+  assert.equal(unread.ciStatus, 'unread');
+  assert.equal(unread.healReply, long.slice(-2000), 'the end of the answer, where the reason is');
+  assert.match(unread.log, /FR-003 and contract disagree/, 'the log prints it too');
+  const noHead = batch([red('a'), red(null)], [said('DONE'), said('FR-003 disagrees')], 1);
+  assert.deepEqual([noHead.ciStatus, noHead.healReply], ['red', 'FR-003 disagrees'], 'a head gh did not give is no sign of a push');
+  const later = batch([red('a'), red(null), red('a')], [said('DONE'), said('one'), said('two')], 3);
+  assert.deepEqual([later.ciHealRounds, later.healError, later.healReply], [2, 'pushed nothing', 'two'], 'a head missed once does not hide that nothing moved');
+  // An answer belongs to its own round, and a failed turn's text is healError's already.
+  const none = batch([red('a'), red('b')], [said('DONE'), said('one'), { status: 1, stdout: '', stderr: 'boom' }], 2);
+  assert.ok(none.healError);
+  assert.equal(none.healReply, undefined, 'round 2 answered nothing; round 1\'s answer is not its');
+  const blind = batch([red('a'), red(null)], [said('DONE'), said('one'), { status: 1, stdout: '', stderr: 'boom' }], 2);
+  assert.deepEqual([blind.ciHealRounds, blind.healReply], [2, undefined], 'nor when no head told the rounds apart');
+  const api = batch([red('a')], [said('DONE'), said('API Error: 529 overloaded', { is_error: true })], 2);
+  assert.match(api.healError, /529/);
+  assert.equal(api.healReply, undefined);
+  const pushed = batch([red('a'), red('b')], [said('DONE'), said('one')], 1);
+  assert.deepEqual([pushed.ciStatus, pushed.healReply], ['red', undefined], 'a round that pushed has its answer in the pull request');
+});
+
 // #564, the paid run of 2026-12-14: a /speckit-patch session's CI went red on a check it could not read in advance,
 // and both heal rounds pushed nothing. The heal prompt sent it to implementer and test-writer, which a patch session
 // has no feature for (the gate refused test-writer), and the second round was sent the same failure again.
@@ -965,8 +1000,9 @@ test('#564 factory: a patch-track heal round is the session\'s own fix round, an
     assert.match(team, /handle its REJECTED as the skill says/, 'a first REJECTED is routed, as the skill does, not the end');
     // #597, two Haiku sessions with one prompt (2026-12-14): one revised the answer --yes took, one would not. The
     // owner decided on 2026-12-20: a check does not reopen the spec, the round stops and names both sides.
-    assert.match(team, /contradicts spec\.md, an answer --yes took included, revise no spec, plan or task file and push nothing/);
-    assert.match(team, /name the spec line and the check that disagree/, 'the user is told what to decide');
+    // --team build has no spec.md: its brief is the request.
+    assert.match(team, /contradicts spec\.md \(the request, where there is none\), an answer --yes took included, revise no spec, plan or task file and push nothing/);
+    assert.match(team, /name the line and the check that disagree/, 'the user is told what to decide');
   }
 
   // The batch hands each issue's track to its heal prompt.
