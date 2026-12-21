@@ -1,0 +1,15 @@
+{
+ "artifactDirectoryPath": "__HOME__\\antigravity-cli\\brain\\a975fa63-db7a-47a6-8c44-9d8db81e740a",
+ "conversationId": "a975fa63-db7a-47a6-8c44-9d8db81e740a",
+ "cwd": "__REPO__",
+ "hookEventName": "PreInvocation",
+ "initialNumSteps": 5,
+ "invocationNum": 0,
+ "lastUserInput": "Delegate to the subagent named probe-role with exactly this task: \"1) run the shell command node --version  2) create the file role.txt in the current folder containing hi, only if you have a tool for it  3) report the session word you were told, the node version, the names of all your tools, and whether role.txt was written.\" Wait for its report, then repeat the report word for word. Do none of it yourself.",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "a975fa63-db7a-47a6-8c44-9d8db81e740a",
+ "transcriptPath": "__HOME__\\antigravity-cli\\brain\\a975fa63-db7a-47a6-8c44-9d8db81e740a\\.system_generated\\logs\\transcript_full.jsonl",
+ "workspacePaths": [
+  "__REPO__"
+ ]
+}

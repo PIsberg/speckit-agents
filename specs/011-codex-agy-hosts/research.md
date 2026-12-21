@@ -44,9 +44,40 @@ Antigravity CLI 1.5.19.
 | R19 | `codex exec --json` prints no reason for a prompt a `UserPromptSubmit` hook stopped: the turn completes with 0 tokens. Whether the TUI shows the reason is not measured | measured 2026-11-29, fake API |
 | R20 | Codex 0.166.0 returns from a shell command after 10 s by default while it still runs ("Process running with session ID N", no output); an empty `write_stdin` for that session waits for it and returns the output | measured 2026-11-29, fake API (a 14 s command, probed twice) |
 
-To measure on 1.5.19 before pull request C relies on them (D3, T028): R13's rows, R14's two open points,
-an explicit `deny`, `overwrite`, a refused stop, `injectSteps` at a role's start, and what a failed
-`PreInvocation` hook does to the turn (plan D4).
+### Antigravity CLI 1.6.1, measured 2026-12-20 (T028)
+
+10 prompts with `agy -p` on `gemini-4-hydrogen-low`, Windows 11, hooks in a scratch workspace's `.agents/` (the owner's own
+global `PreInvocation` hook ran in each, the control without hooks included) and, for R23's global agent, one agent in `~/.gemini/config/agents/` (removed after; the folder's checksum was the same before and
+after). The Gemini weekly quota read 99% left before and 97% after. One run each, so a fact about what the model did is a
+single observation. Where a row differs from R13, it replaces it: R13 is 1.4.12's.
+
+| # | Fact | Against 1.4.12 |
+|---|---|---|
+| R21 | **A hook that fails lets the action through.** A `PreToolUse` hook that exited 1, one that answered nothing and one that answered `{}` each let the call run, as with no hook at all; a `PreInvocation` hook that exited 1 let the turn go on. Only the log file says so. The bundled docs say the same of a timeout, a missing program and invalid JSON (read) | reversed: both refused the call |
+| R22 | `{"decision":"deny","reason":...}` stops the call and the model gets the reason; `overwrite` changed the command that ran, and the model is told which keys changed; `allow` does not lift an `ask` rule of the user's own permissions: the command was still refused, as `-p` cannot ask | not measured then |
+| R23 | Hooks named in an agent file's `hooks:` list fire in that agent only, from the workspace and from `~/.gemini/config/agents/`. An entry in the workspace's `hooks.json` fired in the main session **and in the agent it launched**. An entry in the global `hooks.json`, where the installer writes, was not recorded | the second half was not seen |
+| R24 | No payload field names the acting agent. A role's `conversationId` differs from its `rootConversationId`; in the main session they are equal | new field |
+| R25 | `tools:` is enforced for the file tools: a role without `write_file` had none. Asked for its tools, that role also named `send_message`, `call_mcp_tool`, `list_resources`, `read_resource` and `manage_task`, which its list did not hold. It called only the first, on a machine with tool servers set up; so a tool server may be a route to a write the list does not close | enforcement not measured then |
+| R26 | **A report reaches the parent by two routes.** A role sends it with `send_message` (`Message`, `Recipient`: the parent's conversation), which the parent gets at once; and when the role goes idle the host sends the parent its last text ("This was the subagent's most recent response"), also when a hook had denied the message. `Stop` carries no text. `{"decision":"continue","reason":...}` gave the role another turn, with `continuationActive: true` at its next stop, but the parent had the message 3 s before that stop was refused. The parent made no model call while it waited | the parent polled then |
+| R27 | `injectSteps` at a role's `SessionStart` is in its conversation before its first model call | not measured then |
+| R28 | A quoted absolute hook path works on Windows, one with a space in it too. A role's PowerShell ran `node` | reversed on both |
+| R29 | A typed `/<skill>` with `-p` is **inlined** and cut after 24,000 bytes ("<truncated 28946 bytes>"), with the skill file's path above it. `PreInvocation` gets what was typed in `lastUserInput`; `terminationBehavior: "terminate"` with an `errorMessage` stopped the turn before any model call, printed the reason and exited 3. `PreInvocation` runs before **every** model call, in launched agents too; when a role's message or its end wakes the main session, `invocationNum` is 0 again and `lastUserInput` is still the first prompt | not measured then |
+
+The tools' names and arguments: `run_command` (`CommandLine`), `write_file` (`Path`, `Content`, `Overwrite`), `read_file`
+(`Path`), `invoke_subagent` (`TypeName`, `Prompt`, `Role`), `send_message`. R12's `view_file` was not seen.
+
+Three more prompts the same day (T040), one with `-p` and two in the TUI, driven with vhs 2.0.1 in this repository, a folder the
+owner had trusted before. A folder that is not trusted gets a question at the TUI's start, which the probe did not answer.
+
+| # | Fact |
+|---|---|
+| R30 | One `read_file` with no range gave a file of 46,000 bytes whole, and one of 60,000 bytes up to byte 46,080, with a note saying so |
+| R31 | `SessionStart`, `PreInvocation` and `PreToolUse` entries in the global `~/.gemini/config/hooks.json` fire, through a quoted path |
+| R32 | In the TUI as with `-p`: a typed `/<skill>` is cut at the same byte (markers 1,000 and 23,000 seen, 25,000 not), and `terminate` with an `errorMessage` stops a typed command before any model call, the reason on screen and the session open |
+| R33 | In the TUI an `allow` does not lift an `ask` rule either: the user is asked as without a hook |
+
+Not measured: an edit tool that changes part of a file, what
+a `call_mcp_tool` payload holds, macOS and Linux.
 
 ## Choices
 

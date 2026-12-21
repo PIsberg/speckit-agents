@@ -184,6 +184,7 @@ test('versions (#381): latest.yml runs test.yml on the latest Claude Code and th
 // nowhere else. latest.yml runs the same on the latest release, a channel and not a version.
 test('versions (011): CI installs Codex CLI at package.json config.codex and requires it, and latest.yml takes the latest', () => {
   assert.match(pkg.config?.codex ?? '', /^\d+\.\d+\.\d+$/, 'config.codex names the Codex CLI version CI installs');
+  assert.match(pkg.config?.antigravity ?? '', /^\d+\.\d+\.\d+$/, 'config.antigravity names the Antigravity CLI its payloads and live check are from');
   for (const f of WORKFLOWS) assert.doesNotMatch(read('.github', 'workflows', f), /@openai\/codex@\d/, `${f} installs Codex at a literal version`);
   const t = read('.github', 'workflows', 'test.yml');
   assert.match(t, /workflow_call:\n\s+inputs:[\s\S]*?\n\s+codex:[\s\S]*?default: ''/, 'test.yml takes a Codex dist-tag, empty for the pin');

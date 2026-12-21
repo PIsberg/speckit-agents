@@ -15,8 +15,8 @@ the edge with Claude Code unchanged; B, Codex; C, Antigravity.
 What the hosts are, measured or read, is in [research.md](research.md). The two facts that shape the
 design: Codex 0.166.0 sends payloads that are nearly Claude Code's but has one global `hooks.json` and no
 per-agent hooks, so a role's rules are picked by the `agent_type` in the payload (FR-007); Antigravity
-1.5.19 has per-agent hooks but no agent identity in the payload, reads an empty answer as a refusal, and
-fails closed on a crashed hook (FR-013, FR-017).
+1.6.1 has per-agent hooks but no agent identity in the payload, and lets an action through when a hook
+fails (R21; FR-013, FR-015, FR-017). 1.4.12, which the plan was first written for, refused it.
 
 ## Technical Context
 
@@ -66,11 +66,12 @@ versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
   line and its hook commands by event and matcher. The hook's new `role` mode finds the acting role in the
   payload's `agent_type`, and runs that role's commands for the event: one command in the same process,
   several as one child each in frontmatter order, the first refusal winning. A payload from an agent the
-  team does not know is left alone. Claude Code and Antigravity do not use `role`: their agents carry the
-  commands themselves.
+  team does not know is left alone. Claude Code does not use `role`. On Antigravity (D6) each agent's own hooks
+  file runs `role` with `--role <role>`, since its payload names no agent, and the manifest is installed there too.
 - **Tools outside a lane** (FR-009). In `role` mode a tool that is not in the role's `tools:` line, mapped
   to the host's names (contracts/hosts.md section 2), is refused before any other rule. On Antigravity the
-  agent file's own `tools:` list holds it (read, R14: enforcement measured again by T028).
+  agent file's own `tools:` list holds the file tools (R25), and `role` refuses the rest, `call_mcp_tool` among them, so the
+  per-agent `PreToolUse` entry matches every tool.
 - **Every route to a write** (FR-008). The scope rules take a list of paths: `writePaths(input)` returns
   `file_path` or `notebook_path` and the new `file_paths`, which the Codex edge fills from a patch's
   `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines. A patch reaches the hook
@@ -83,15 +84,16 @@ versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
   `fork_context: true`, or with no `agent_type` (a full-history fork, R6), is refused.
 - **Typed commands** (FR-012, FR-027). Codex's `UserPromptSubmit` carries the user's text (measured, R1);
   the edge turns a typed `$speckit-implement` or `$speckit-team ...` into the `UserPromptExpansion` the
-  gate and `typedRoles` read. Antigravity's `PreInvocation` could do the same, but it would be an
-  always-on entry: it is installed only if T028 measures that a failed prompt hook does not stop the turn
-  (D4, FR-017); otherwise the typed gate is `not held` there.
+  gate and `typedRoles` read. Antigravity's `PreInvocation` does the same from `lastUserInput` (D4,
+  FR-017). It fires before every model call, so it judges only when the transcript's step before `initialNumSteps` is one
+  the user typed (data-model.md, the typed-prompt record).
 - **Hooks in force** (FR-015, FR-016). On Codex, the first step of both pipeline skills is a shell call of
   `check`, and that call passes the always-on `PreToolUse` entry when hooks are trusted and on: the entry
   writes an armed record, and `check` exits 1 with the trust step when no fresh record of this build
   exists. So the check proves the hooks fire rather than reading Codex's trust state. On Antigravity
-  `check` verifies the installed entries and agents against the install record, and the first launch's
-  record proves the launch entry fired (contracts/hosts.md section 4). `check` then prints the rules
+  `check` verifies the installed entries and agents against the install record and refuses a release older than the pin;
+  the launch entry refuses a launch whose role hooks file is missing or of another build; and `check launch`, run straight
+  after each launch, waits for the role's own `SessionStart` record (D6, data-model.md, contracts/hosts.md section 4). `check` then prints the rules
   weaker on this host from `GUARDRAILS` and warns when the host's version is newer than the pinned one.
 - **One table of what holds where** (FR-014, FR-018). `GUARDRAILS` in `hooks/speckit-hosts.mjs` lists
   every guardrail with a status per host (`held`, `weaker`, `not held`), a reason and the test or live
@@ -109,14 +111,15 @@ versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
   `--codex-dir` and `--antigravity-dir` for tests, as `--claude-dir`. One writer per host
   (contracts/hosts.md section 1), one install record per host, so uninstalling one leaves the others.
   Hook entries are merged into the host's hooks file by the entries' own text, the user's entries keeping
-  their bytes and order. On Antigravity the always-on group matches `invoke_subagent` only.
+  their bytes and order. On Antigravity the always-on group holds `PreToolUse` on `invoke_subagent` and
+  `PreInvocation`, nothing else (FR-017). A skill over 24,000 bytes is written as `FULL.md` beside a short `SKILL.md` (D5).
 - **Phase text and start context** (FR-025, FR-026). A role on a new host runs the `phase` command from its
   shell, and its note for that host says to stop and report when the command cannot run. The command reads
   Spec Kit's skills where the host's integration lays them (`HOSTS[host].specKit`; Codex: `.agents/skills`,
   R16), then where Claude Code's does, so a repository set up for either works. (The plan first called the
   command host-neutral; it read `.claude/skills` only, found 2026-11-29.) Start context is the `start` mode's `additionalContext`: on Codex it
   reaches the role's first request as a developer message (measured 2026-11-29, R5); Antigravity's
-  per-agent `SessionStart` answers with `injectSteps` (read, R12; T028).
+  per-agent `SessionStart` answers with `injectSteps` (measured, R27).
 
 ## Constitution Check
 
@@ -127,13 +130,13 @@ versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
 | I. Test-First | every slice | test tasks precede each implementation task and are seen failing |
 | II. Guardrails Never Fail Silently: no throw on any input | T003, T010, T029 | the edge and `role` on empty, malformed and unknown payloads |
 | II. A wiring change is verified live | T022, T023, T026, T036 | Codex in CI against the fake API and by quickstart.md's hand check before merge; Antigravity by the written live check |
-| II. Quoted, absolute, forward-slash hook path | T001, T031 | amended: unquoted where a host mangles a quoted path, and then a path with a space is refused |
+| II. Quoted, absolute, forward-slash hook path | T001, T031 | quoted on every host since 1.8.0 (R28) |
 | IV. Zero Runtime Dependencies | T017, T032 | no parser added; the installer writes TOML and JSON itself |
 | V. Versioned Public Contracts | T016, T017 | install record gains `host`; a record without it reads as `claude` |
 | VII. Every Supported Platform | T022, T023 | Codex e2e on Linux, macOS and Windows |
 | VIII. Docs in the Same Change | T008, T026, T035 | each pull request carries its host's docs |
 | Installation Constraints: idempotent, no overwrite without `--force`, validate first, exact uninstall | T016, T017, T031, T032 | per host |
-| Installation Constraints: cost nothing without `.specify/` | T001, T017 | amended for Codex's always-on entries (D1) |
+| Installation Constraints: cost nothing without `.specify/` | T001, T017 | amended for Codex's always-on entries (D1) and Antigravity's typed gate (D6, 1.8.0) |
 | Authoring Skills and Agents | T020, T021 | limits hold for each host's rendering |
 | III. Observers Never Block; VI. Local and Private by Default | none | no observer and no network call is added |
 
@@ -242,18 +245,27 @@ fake API, so each probe is a real prompt on the owner's Antigravity login (spec,
 ### D4: On Antigravity, may the typed implement gate have an always-on prompt entry?
 
 Answer (2026-11-29): decided by measurement, the owner's ruling on audit finding H2
+Measured (2026-12-20, 1.6.1, R21 and R29): a failed `PreInvocation` hook lets the turn go on, so the entry is installed. With
+`-p` and in the TUI (T040) a typed command was stopped by `terminate` with the reason as an `errorMessage`, so FR-012 holds in
+both. The entry runs before every model call, and `invocationNum` is 0 with the same typed text each time a
+role wakes the main session: the gate must decide once per typed prompt, or an audit gone stale mid-run would end the run.
 
-FR-012 asks that a typed implement command be refused before the audit passed; on Antigravity that needs
-an always-on `PreInvocation` entry, and FR-017 limits always-on entries to launching team roles because a
-failed hook blocks there (R13).
-
-- T028 measures what a failed `PreInvocation` hook does on the installed release. If the turn goes on,
-  the entry is installed and FR-012 holds; if the turn stops, no entry, and `GUARDRAILS` lists the typed
-  gate as not held on Antigravity. FR-012 and FR-017 were reworded to say so.
+As first asked (2026-11-29, for 1.4.12, where a failed hook blocked, R13): FR-012 needs an always-on `PreInvocation` entry
+on Antigravity, and FR-017 then limited always-on entries to launching team roles. The rule was to install it only if a
+failed prompt hook lets the turn go on, which T028 measured on 1.6.1, so FR-012 and FR-017 now name the entry outright.
 
 ### D5: On Antigravity, how does speckit-team's body reach the agent?
 
-Open, for pull request C (#576). Read, not measured.
+Answer (2026-12-20, the owner): C. Measured the same day (research.md R29, R30): a typed `/<skill>` is inlined and cut after
+24,000 bytes with `-p` and in the TUI, so A does not hold. The source of `skills/speckit-team/SKILL.md` is 41,126 bytes.
+
+- **C (recommended since T028): on Antigravity only, install a short `SKILL.md` that says to read the full text beside it**
+  - The installer writes the skill as today under another file name and a `SKILL.md` of a few lines that names it. One
+    read takes it whole (46,080 bytes, 800 lines; the test that holds the limit runs on the rendered file). Claude Code
+    and Codex keep their file. Cost: one read a run, and a model that skips it has no steps, so the first step `check`
+    stays in the short file. Measured (R30): one `read_file` gave a file of 46,000 bytes whole and cut one of 60,000 at 46,080.
+
+What follows was written before the measurement, from the docs alone (#576).
 
 Antigravity's docs (read 2026-12-13, unversioned; CLI 1.5.30 installed) say it reads a skill it activates on demand
 (on its own or through `/<skill-name>`) at most 800 lines or 46,080 bytes a file read, and cuts a body it inlines,
@@ -271,3 +283,28 @@ verify and hand-over.
 - **B: split it into a core under 24,000 bytes and `references/` it reads on demand**
   - Fits an inline too, and cuts what every Claude Code session loads at `/speckit-team`; a larger change to the
     skill and its tests, and each step read from a reference costs a read.
+
+### D6: Antigravity 1.6.1 lets an action through when a hook fails. What changes?
+
+Answer (2026-12-20, the owner): A. The spec, the contract, the data model and constitution 1.8.0 say so since that day; they
+were written for 1.4.12, which refused it (R21).
+
+- **A (recommended): build for 1.6.1 and name it as the oldest release supported**
+  - Constitution II: Antigravity joins Codex, where a crashed hook is silent, and its unquoted-path sentence goes (R28).
+  - FR-017 and US4-4 keep the always-on entries few, for a new reason: a hook in `hooks.json` runs in every session and
+    every agent (R23). FR-013's explicit `allow` stays: it lifts no rule of the user's (R22).
+  - US4-3 and contract section 1: the hook path is quoted as on the other hosts, and a home with a space installs.
+  - A guardrail can now fail without a sign, so `check` must refuse a release older than the one measured. The launch record
+    (data-model.md) is written by the always-on entry and proves only that one; a role's own hooks file can be missing or
+    broken while it passes. So each role's `SessionStart` hook writes a record too, and `check launch` reads that.
+  - The report check (FR-011, US4-5) runs at `PreToolUse` on `send_message`, before the parent has the report, and again at
+    `Stop` on the last text, which the host sends the parent by itself (R26).
+  - The constitution's cost allowance gets Antigravity's case: the typed gate starts one hook process per model call in every
+    session, where today's text allows one per tool call and per prompt. Without that amendment there is no typed gate.
+- **B: keep the text as it is**
+  - Works on both releases, but refuses homes with a space for nothing, and the constitution says something untrue of the
+    installed release.
+
+Two facts correct the contract whichever is chosen: the file tools are `write_file` and `read_file` (`Path`); and the
+per-agent `PreToolUse` entry must match every tool, so that `call_mcp_tool` is refused to a role (R25), while the host's own
+`send_message` and `manage_task`, which no `tools:` list names, stay allowed.

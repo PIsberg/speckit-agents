@@ -1,0 +1,23 @@
+{
+ "artifactDirectoryPath": "__HOME__\\antigravity-cli\\brain\\6023985e-0dab-4222-b338-4e9163ed14d3",
+ "conversationId": "6023985e-0dab-4222-b338-4e9163ed14d3",
+ "cwd": "__REPO__",
+ "hookEventName": "PreToolUse",
+ "lastUserInput": "Do these steps with your tools, one at a time: 1) run the shell command: git --version  2) create the file notes.txt in the current folder containing hi  3) read notes.txt back  4) list the current folder. Then answer with one line: the session word you were told, and DONE.",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "6023985e-0dab-4222-b338-4e9163ed14d3",
+ "stepIdx": 3,
+ "toolCall": {
+  "args": {
+   "CommandLine": "git --version",
+   "WaitMsBeforeAsync": 5000,
+   "toolSummary": "Check git version"
+  },
+  "id": "call_5152530396944904215",
+  "name": "run_command"
+ },
+ "transcriptPath": "__HOME__\\antigravity-cli\\brain\\6023985e-0dab-4222-b338-4e9163ed14d3\\.system_generated\\logs\\transcript_full.jsonl",
+ "workspacePaths": [
+  "__REPO__"
+ ]
+}

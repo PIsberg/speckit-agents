@@ -1,0 +1,13 @@
+{
+ "artifactDirectoryPath": "__HOME__\\antigravity-cli\\brain\\a7d3556c-8871-4d06-8813-efa6b03712aa",
+ "conversationId": "a7d3556c-8871-4d06-8813-efa6b03712aa",
+ "cwd": "__REPO__",
+ "hookEventName": "SessionStart",
+ "lastUserInput": "",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "a975fa63-db7a-47a6-8c44-9d8db81e740a",
+ "transcriptPath": "__HOME__\\antigravity-cli\\brain\\a7d3556c-8871-4d06-8813-efa6b03712aa\\.system_generated\\logs\\transcript_full.jsonl",
+ "workspacePaths": [
+  "__REPO__"
+ ]
+}

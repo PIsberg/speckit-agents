@@ -358,6 +358,40 @@ const fixture = (name, dir, over = {}) => {
 const PATCH = (...lines) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
 const heredoc = (patch) => `apply_patch <<'EOF'\n${patch}EOF`;
 
+// ---- 011 T028: Antigravity's payloads (FR-018) -----------------------------------------------------------
+// test/fixtures/hosts/antigravity/ holds payloads Antigravity CLI 1.6.1 sent a hook on 2026-12-20 (its README says
+// how). Its edge is not built yet; these are the facts of research.md R21 to R29 it will be built on.
+test('011 T028 FR-018: the payloads Antigravity sent carry each tool\'s path or command, tell a role from the main session, and name no role', () => {
+  const folder = path.join(ROOT, 'test', 'fixtures', 'hosts', 'antigravity');
+  const files = fs.readdirSync(folder).filter((f) => f.endsWith('.json'));
+  const text = Object.fromEntries(files.map((f) => [f.slice(0, -5), fs.readFileSync(path.join(folder, f), 'utf8')]));
+  const p = Object.fromEntries(Object.entries(text).map(([k, v]) => [k, JSON.parse(v)]));
+  for (const [name, t] of Object.entries(text)) assert.doesNotMatch(t, /[A-Za-z]:\\\\|\/Users\/|\/home\/|AppData/, `${name} holds no path of the machine it was recorded on`);
+  const args = (name, tool) => { assert.equal(p[name].toolCall.name, tool); return p[name].toolCall.args; };
+  assert.equal(args('PreToolUse-run_command-main', 'run_command').CommandLine, 'git --version');
+  assert.match(args('PreToolUse-write_file-main', 'write_file').Path, /^__REPO__.*notes\.txt$/);
+  assert.match(args('PreToolUse-read_file-main', 'read_file').Path, /^__REPO__.*notes\.txt$/);
+  const launch = args('PreToolUse-invoke_subagent-main', 'invoke_subagent');
+  assert.equal(launch.TypeName, 'probe-role');
+  assert.match(launch.Prompt, /node --version/);
+  // A role is told from the main session by its two ids, and by nothing that names it.
+  for (const [name, x] of Object.entries(p)) {
+    assert.equal(x.conversationId !== x.rootConversationId, name.endsWith('-role'), `${name}: the ids differ in a role only`);
+    assert.deepEqual(Object.keys(x).filter((k) => /agent|role|type/i.test(k)), [], `${name}: no field names the acting agent`);
+  }
+  // The report is the message the role sends; its stop carries none, and says whether a hook sent it back already.
+  const sent = args('PreToolUse-send_message-role', 'send_message');
+  assert.match(sent.Message, /node_version/);
+  assert.equal(sent.Recipient, p['PreToolUse-send_message-role'].rootConversationId);
+  assert.deepEqual([p['Stop-first-role'].continuationActive, p['Stop-again-role'].continuationActive], [false, true]);
+  assert.doesNotMatch(text['Stop-first-role'], /node_version/);
+  assert.deepEqual([p['PreInvocation-typed-main'].lastUserInput, p['PreInvocation-typed-main'].invocationNum], ['/probe-implement now', 0], 'a typed command arrives as typed');
+  // A wake-up looks like a new prompt but for initialNumSteps, which the gate reads the transcript at (data-model.md).
+  const [again, woken] = [p['PreInvocation-typed-again-main'], p['PreInvocation-woken-main']];
+  assert.deepEqual([again.invocationNum, again.initialNumSteps, woken.invocationNum, woken.initialNumSteps], [0, 5, 0, 5]);
+  assert.equal(woken.lastUserInput, p['PreToolUse-invoke_subagent-main'].lastUserInput, 'woken, the first prompt is sent again');
+});
+
 test('011 T012 FR-006: fromHost turns Codex\'s recorded payloads into the shape the hook decides on', async () => {
   const { fromHost } = await hosts();
   const dir = '/work/repo';

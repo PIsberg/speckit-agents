@@ -25,32 +25,37 @@
 - Q: How is the work run? → A: as answered on 2026-11-03, confirmed: in the main session, without launching subagents.
 - Q: What changed on main between 2026-11-03 and 2026-11-29 that this spec has to follow? → A: a ninth agent, load-tester, with `--load-test`; the team presets `--team build` and `--team lite`; `--team hybrid`; `install.mjs --models`; the hook's `phase` command, from which product-owner, architect and spec-auditor take Spec Kit's phase text; what the hook hands a starting role (the project block, the repository's commands, its assigned tasks, the previous role's report); a second hook script for the drift check; 856 tests where there were 554. FR-025 to FR-027, the Scope lists and the counts below follow from these. FR numbers are labels: the three new ones sit under "Holding the rules" out of order so that no existing number moves.
 - Q: The plan's decision D2 holds a PowerShell shell write only at the role's stop, and FR-008 said the scope rules see every route. Which stands? → A: D2, as answered; FR-008 and US1-2 now state the exception (constitution VII), and FR-008 names a route measured on 2026-11-29: a patch sent through Codex's shell tool reaches the hook as a shell command.
-- Q: On Antigravity FR-012 needs an always-on prompt hook, which FR-017 forbids. Which gives way? → A: decided by measurement: the entry is installed only if a failed prompt hook does not stop the turn; otherwise the typed implement command is listed as not held there. FR-012 and FR-017 say so.
-- Q: Are the measured host versions still the installed ones? → A: Codex CLI is still 0.166.0. Antigravity is 1.5.19, so its column below describes 1.4.12 and is measured again before the plan relies on a row (FR-018); the cost of those prompts is confirmed with the owner first.
+- Q: On Antigravity FR-012 needs an always-on prompt hook, which FR-017 forbids. Which gives way? → A: decided by measurement: the entry is installed only if a failed prompt hook does not stop the turn; otherwise the typed implement command is listed as not held there. FR-012 and FR-017 said so; superseded on 2026-12-20, when 1.6.1 was measured to let the turn go on (FR-012 and FR-017 now name the entry).
+- Q: Are the measured host versions still the installed ones? → A: Codex CLI is still 0.166.0. Antigravity is 1.5.19, so its column below described 1.4.12 and was measured again before the plan relied on a row (FR-018); the cost of those prompts is confirmed with the owner first. Superseded 2026-12-20: the column is 1.6.1's.
+
+### Session 2026-12-20
+
+- Q: Antigravity 1.6.1 lets an action through when a hook fails, where 1.4.12 refused it. What changes? → A: build for 1.6.1 and name it as the oldest release supported (plan D6). The table below now has 1.6.1's column.
+- Q: A typed skill is cut after 24,000 bytes on Antigravity. How does speckit-team reach the agent whole? → A: on Antigravity only, a short `SKILL.md` that says to read the full text beside it (plan D5).
 
 ## Measured Host Behaviour
 
-These facts decide the requirements below. "Measured" means observed on this machine on 2026-11-03; "read" means taken from the vendor's docs and not reproduced. The vendors' docs are silent or wrong on several of them, so each measured row becomes a test or a live check (FR-018) and is not trusted from this table.
+These facts decide the requirements below. "Measured" means observed on this machine, Codex's column on 2026-11-03 and Antigravity's on 2026-12-20 (1.4.12's answers are research.md R13); "read" means taken from the vendor's docs and not reproduced. The vendors' docs are silent or wrong on several of them, so each measured row becomes a test or a live check (FR-018) and is not trusted from this table.
 
-| Fact | Codex CLI 0.166.0 (fake API, $0) | Antigravity CLI 1.4.12 (real model, 3 small prompts) |
+| Fact | Codex CLI 0.166.0 (fake API, $0) | Antigravity CLI 1.6.1 (real model, 13 small prompts) |
 |---|---|---|
 | A hook fires for a tool call inside a subagent | yes, measured | yes, measured |
 | The hook can tell which role is acting | yes: the payload has the agent's id and type, measured | no field for it; hooks declared in an agent's own file fired only inside that agent, measured |
 | Per-agent hooks in the agent's definition | none documented, read | yes, measured |
-| Per-agent list of allowed tools | none documented, read | a documented field, read; enforcement not measured: the probe's agent listed only the shell tool and also used the message tool, which may be exempt |
-| Refusing a tool call | works, the command did not run, measured | empty output and a failed hook both stopped the call, measured; an explicit `deny` is documented, read, not measured |
-| What "allow" looks like | exit with no output, measured | must be said explicitly: empty output denied the call, measured |
-| A hook that crashes | the action proceeds with no message (fails open), measured | the action is blocked (fails closed), measured |
-| Rewriting a command before it runs | ignored: the original command ran, measured | documented, read, not measured |
-| Refusing a role's stop | the agent gets another turn, measured | documented, read, not measured |
+| Per-agent list of allowed tools | none documented, read | a role had no file tool its list left out; it also had the message tool and named a tool-server call, measured |
+| Refusing a tool call | works, the command did not run, measured | an explicit `deny` stopped the call and the model got the reason, measured |
+| What "allow" looks like | exit with no output, measured | `allow`, `{}` and no output all let the call run; `allow` does not lift an `ask` rule of the user's, measured |
+| A hook that crashes | the action proceeds with no message (fails open), measured | the action proceeds and only a log file says so (fails open), measured |
+| Rewriting a command before it runs | ignored: the original command ran, measured | the changed command ran, measured |
+| Refusing a role's stop | the agent gets another turn, measured | the agent gets another turn, but its message had reached the parent already, measured |
 | Exit code 2 refuses a call | no: the command ran, although the docs say it refuses, measured | not measured |
-| Hooks the user has not trusted | never run, and a non-interactive run printed nothing about it, measured | no such step seen, measured |
-| A quoted absolute hook path on Windows | works, measured | mangled, the hook failed and blocked the call; unquoted worked, measured |
-| How a subagent reports back | its final message, available to the stop hook, measured | a message tool to its parent, measured; the parent polled on a timer while it waited, measured |
-| Shell inside a subagent can run `node` | not checked | no: "not recognized" in that subagent's PowerShell although the hook's `node` ran, measured once, cause unknown |
+| Hooks the user has not trusted | never run, and a non-interactive run printed nothing about it, measured | with `-p` no such step; the terminal asks whether a folder not yet trusted is, measured, not answered |
+| A quoted absolute hook path on Windows | works, measured | works, with a space in it too, measured |
+| How a subagent reports back | its final message, available to the stop hook, measured | a message tool to its parent, and its last text when it goes idle; the parent made no model call while it waited, measured |
+| Shell inside a subagent can run `node` | not checked | yes, measured once; on 1.4.12 no, cause unknown |
 | A way to test without a real login | yes: a local fake API | none found |
 
-Also seen: on Antigravity the main agent, asked to run a shell command, reached for a third-party tool server when the shell tool was refused. It was the main agent, not a role, and the second call was refused too, but a rule that watches only the shell and edit tools would not cover that route to a write.
+Also seen, on 1.4.12: on Antigravity the main agent, asked to run a shell command, reached for a third-party tool server when the shell tool was refused. It was the main agent, not a role, and the second call was refused too, but a rule that watches only the shell and edit tools would not cover that route to a write.
 
 One caution on the exit code 2 row: the probe's hook wrote its reason to stderr and exited at once, so a lost reason may be why Codex ignored it. The team's hook answers with JSON, which was measured to work, so nothing here depends on exit codes.
 
@@ -119,9 +124,9 @@ A developer who moved from Gemini CLI to Antigravity installs the team for it an
 **Acceptance Scenarios**:
 
 1. **Given** Antigravity, **When** the user installs with that host selected, **Then** the roles, skills and hooks are in Antigravity's locations and the user's other named hooks are unchanged.
-2. **Given** any action the team has no objection to, **When** the hook answers, **Then** it says allow explicitly, so an ordinary tool call is never refused by an empty answer.
-3. **Given** a home folder with a space in its path on Windows, **When** the hook is wired, **Then** it runs, or the installer refuses before writing anything and says why.
-4. **Given** the hook script is broken or Node is missing, **When** the user works in a repository with no `.specify/` or runs no team agent, **Then** ordinary tool calls are not blocked, because the team's always-on entries are limited to launching team roles.
+2. **Given** any action the team has no objection to, **When** the hook answers, **Then** it says allow explicitly, so the answer never depends on how the release reads an empty one.
+3. **Given** a home folder with a space in its path on Windows, **When** the hook is wired, **Then** it runs.
+4. **Given** the hook script is broken or Node is missing, **When** the user works in a repository with no `.specify/` or runs no team agent, **Then** ordinary tool calls are not blocked, and the team's always-on entries are limited to launching team roles and the typed gate.
 5. **Given** a role's report comes through the host's message tool, **When** it reaches the hook, **Then** it is judged by the same rule as a report on Claude Code: the last-line check, the `RESULT:` count, the verdict record.
 6. **Given** a role runs in the background, **When** the main session waits, **Then** it does not spend a request per poll beyond what the host requires, and the measured cost of the wait is stated in the docs.
 
@@ -191,8 +196,8 @@ A user installs for one host, then a second, then removes one. Each uninstall re
 - **FR-009**: On a host with no per-agent tool list, a role MUST be refused any tool outside its lane's allowed tools, including third-party tool servers.
 - **FR-010**: The main session's launch of a role MUST be refused on a host where the launch can hand over the parent's conversation, if it asks for that.
 - **FR-011**: The audit gate, the retry limit, the lane checks at a role's stop, the report checks and the drift check at `APPROVED` MUST hold on both new hosts, or be listed under FR-014 with the reason.
-- **FR-012**: A user typing the implement command in the main session before the audit passed MUST be refused on both new hosts, unless the user asked for the no-agents mode. On Antigravity this holds only when a failed prompt hook is measured not to stop the turn (FR-017); otherwise FR-014's table lists it as not held.
-- **FR-013**: The hook's answer MUST be valid for the host on every path, including no objection, empty input, malformed input and an internal error, so a host that reads empty output as a refusal never refuses an ordinary call and a host that reads a crash as approval is covered by FR-015.
+- **FR-012**: A user typing the implement command in the main session before the audit passed MUST be refused on both new hosts, unless the user asked for the no-agents mode.
+- **FR-013**: The hook's answer MUST be valid for the host on every path, including no objection, empty input, malformed input and an internal error, so no host reads an empty answer as a refusal, and a host that reads a crash as approval is covered by FR-015.
 - **FR-025**: A role that takes its Spec Kit phase text from the hook's `phase` command on Claude Code (product-owner, architect, spec-auditor) MUST get the same text on each new host. Where the role's shell cannot run the command, the run MUST stop with the reason, so an audit never runs without Spec Kit's detection passes unnoticed. *(added 2026-11-29)*
 - **FR-026**: What the hook hands a starting role on Claude Code (the project block, the repository's commands, its assigned tasks, the previous role's report) MUST reach the role on each new host by a route measured there, or be listed item by item in FR-014's table as not held; the role then reads the files itself. *(added 2026-11-29)*
 - **FR-027**: A flag whose effect the hook takes from a role's launch text (`--team`, `--project`, `--security`, `--load-test`) MUST have that effect on each new host or be refused at the run's first step with the reason. It MUST NOT be accepted and ignored. *(added 2026-11-29)*
@@ -200,9 +205,9 @@ A user installs for one host, then a second, then removes one. Each uninstall re
 **Never silently off**
 
 - **FR-014**: The docs MUST include a table of every guardrail against every host, each cell one of held, weaker with the reason, or not held with the reason, and each held cell MUST name the test or live check behind it. A test MUST fail if the table and the installed guardrails disagree.
-- **FR-015**: The first step of `/speckit-team` and `/speckit-patch` MUST stop the run if the hooks of the current host are not in force: untrusted, trusted for an older version, switched off, or not installed.
+- **FR-015**: The first step of `/speckit-team` and `/speckit-patch` MUST stop the run if the hooks of the current host are not in force: untrusted, trusted for an older version, switched off, or not installed. On Antigravity it MUST also refuse a release older than the pinned one, and the run MUST stop after its first launch when the launched role's own hooks left no record.
 - **FR-016**: That first step MUST tell the user which rules are weaker on this host before any work is done, and MUST warn when the host's version is newer than the version the team was last checked on.
-- **FR-017**: On Antigravity, the team's always-on entries MUST be limited to launching team roles, so a broken hook or a missing Node cannot block a user's ordinary tool calls in every repository. An always-on entry on the user's prompt MAY be added only when a failed prompt hook is measured not to stop the turn.
+- **FR-017**: On Antigravity, the team's always-on entries MUST be limited to launching team roles and the typed gate, because such an entry runs in every session of the user's, and an entry in a workspace's `hooks.json` was measured to run in the agents it launches too. The typed gate runs before every model call, so it MUST decide once per typed prompt and never stop a turn already under way.
 
 **Proving it**
 
@@ -213,7 +218,7 @@ A user installs for one host, then a second, then removes one. Each uninstall re
 
 **Documents and the constitution**
 
-- **FR-022**: The constitution MUST be amended before implementation so its rules name hosts rather than only Claude Code, including principle II's fail-open premise and its quoted-path rule, which Antigravity contradicts on Windows, and the amendment MUST be proposed for the owner's merge.
+- **FR-022**: The constitution MUST be amended before implementation so its rules name hosts rather than only Claude Code, including principle II's fail-open premise and its quoted-path rule, and the amendment MUST be proposed for the owner's merge.
 - **FR-023**: README.md, CLAUDE.md, `docs/rules.md`, `docs/architecture.md` and the installer's help MUST describe the hosts in the same change that adds each host, and README.md's first lines MUST stop describing the project as Claude Code only once a host ships.
 - **FR-024**: Cost and quality figures in `docs/measurements.md` MUST stay marked as Claude Code results; none may be presented as holding on another host until measured there.
 
