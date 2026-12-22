@@ -538,7 +538,9 @@ test('patch (#632): the git directory is protected however a command reaches it,
   const { dir } = cmdRepo();
   for (const command of ['cd .git && rm -rf speckit-team', 'rm -rf .git/speck*', 'rm -rf .git', 'rm -rf .gi?', 'rm -rf .*', 'find .git -name "speckit*" -exec rm -r {} +',
     'D=.git; rm -rf $D/hooks', 'rm -rf $PWD/.git/speckit-team', 'echo x > "$PWD/.git/config"', 'echo x > .git/config', 'git config -f .git/config a.b c',
-    'find . -name "speckit-team" -exec rm -rf {} +', 'find . -delete', 'find . -name "*.json" -delete', 'find . -path "*speckit*" -print0 | xargs -0 rm -rf', "a=( # it's\n b ); rm -rf .g*", 'git config core.hooksPath x', 'if true; then rm -rf .git; fi', 'cd src; rm -rf ../.git/*']) {
+    'find . -name "speckit-team" -exec rm -rf {} +', 'find . -delete', 'find . -name "*.json" -delete', 'find . -path "*speckit*" -print0 | xargs -0 rm -rf', 'find . -iname "SPECKIT*" -exec rm -r {} +', 'find . -name "*.tmp" -o -type f -delete',
+    'find . -not -path "./.git/hooks/*" -delete', 'find . -not -name .git -delete', 'find . -not -path "./.git/*" -o -delete', 'find . -name "*.sample" -delete', 'a=(x\\ #); rm -rf .g*\n b)',
+    'git config --comment -f .git/config a.b c', 'git config -zf .git/config a.b c', 'git config core.hooksPath -f', "a=( # it's\n b ); rm -rf .g*", 'git config core.hooksPath x', 'if true; then rm -rf .git; fi', 'cd src; rm -rf ../.git/*']) {
     assert.match(why(bash(dir, command)) ?? 'allowed', /may not run a command (that writes in the git directory|on the fast track's state)/, command);
   }
   for (const [command, name] of [['git reset --har HEAD~1', 'git reset --hard'], ['git reset --h', 'git reset --hard'], ['X=--hard; git reset $X', 'git reset --hard'], ['git reset --merge', 'git reset --merge'],

@@ -4098,12 +4098,13 @@ function doubleEnd(src, i) {
 // `inDouble` is for a ${...} that stands in them.
 function balanced(src, i, openCh, closeCh, inDouble = false) {
   let depth = 0;
+  let escaped = -1;
   for (let k = i; k < src.length; k++) {
-    if (src[k] === '\\') { k++; continue; }
+    if (src[k] === '\\') { escaped = ++k; continue; }
     if (src[k] === "'" && !inDouble) { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
     if (src[k] === '"') { k = doubleEnd(src, k) - 1; continue; }
     // A comment in a $(...) or an array ends at its line; an apostrophe in it opens nothing.
-    if (src[k] === '#' && openCh === '(' && /[\s;(]/.test(src[k - 1] ?? '')) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; continue; }
+    if (src[k] === '#' && openCh === '(' && escaped !== k - 1 && /[\s;&|(]/.test(src[k - 1] ?? '')) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; continue; }
     if (src[k] === '$' && src[k + 1] === '(') { k = balanced(src, k + 1, '(', ')')[1] - 1; continue; }
     if (src[k] === openCh) depth++;
     else if (src[k] === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1, true];
@@ -4383,6 +4384,20 @@ const GIT_READS = new Set(['annotate', 'archive', 'blame', 'cat-file', 'check-at
   'log', 'ls-files', 'ls-remote', 'ls-tree', 'merge-base', 'merge-tree', 'name-rev', 'patch-id', 'range-diff', 'request-pull', 'rev-list', 'rev-parse',
   'shortlog', 'show', 'show-branch', 'show-index', 'show-ref', 'status', 'stripspace', 'var', 'verify-commit', 'verify-pack', 'verify-tag', 'version', 'whatchanged']);
 const GIT_CONFIG_VALUED = ['-f', '--file', '--blob', '--type', '--default', '--comment', '--value', '--url'];
+const GIT_CONFIG_WORDS = ['get', 'list', 'set', 'unset', 'rename-section', 'remove-section', 'edit'];
+// The file `git config -f` names, read as git reads it: options end at the first name, a subcommand aside, and the
+// value of another option (--comment -f) is not one. Undefined without one.
+function configFile(a) {
+  let file;
+  for (let k = 0; k < a.length && a[k] !== '--'; k++) {
+    const w = a[k];
+    if (!w.startsWith('-')) { if (k === 0 && GIT_CONFIG_WORDS.includes(w)) continue; break; }
+    if (longIs(w, '--file', 5)) file = w.includes('=') ? w.slice(w.indexOf('=') + 1) : a[++k];
+    else if (w.startsWith('--')) { if (!w.includes('=') && GIT_CONFIG_VALUED.some((v) => v.startsWith('--') && longIs(w, v))) k++; }
+    else if (w.includes('f')) file = w.slice(w.indexOf('f') + 1) || a[++k];
+  }
+  return file;
+}
 const GIT_TREE = new Set(['add', 'am', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'commit-tree', 'fetch',
   'filter-branch', 'gc', 'init', 'merge', 'notes', 'prune', 'pull', 'push', 'rebase', 'replace', 'reset', 'revert', 'stash', 'submodule',
   'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'worktree',
@@ -4933,8 +4948,7 @@ function writesOf(cmds, command, assigned) {
       } else if (GIT_TREE.has(sub)) {
         if (gitReadsOnly(sub, ga)) continue;
         // `git config -f file` writes the file it names, judged like any other.
-        const inFile = sub === 'config' ? ga.flatMap((w, j) => (longIs(w, '--file') ? [w.includes('=') ? w.slice(w.indexOf('=') + 1) : ga[j + 1]]
-          : /^-f/.test(w) ? [w.length > 2 ? w.slice(2) : ga[j + 1]] : [])).at(-1) : undefined;
+        const inFile = sub === 'config' ? configFile(ga) : undefined;
         if (inFile !== undefined) { at(inFile, base); continue; }
         found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
         // The configuration of this repository names programs git runs (core.hooksPath, an alias): no role's to set.
@@ -5430,7 +5444,7 @@ function gitDirCommand(command, shell) {
     if (shell !== 'powershell') return `a command the hook could not read (${e?.message ?? e})`;
     return /\.git(?![\w-])/i.test(command) ? named : null;
   }
-  const glob = (p) => new RegExp(`^${p.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.').replace(/\[[^\]]*\]?/g, '.')}$`);
+  const glob = (p) => new RegExp(`^${p.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.').replace(/\[[^\]]*\]?/g, '.')}$`, 'i');
   const holds = (abs) => {
     if (inGitDir(abs) || /^\.git(\/|$)/.test(repoRel(abs) ?? '')) return true;
     const c = canonical(abs);
@@ -5448,18 +5462,38 @@ function gitDirCommand(command, shell) {
   // What find or xargs hands on is not named: refused when a word leads into the git directory, or when a find that
   // starts above it could hand on something kept there.
   const parsed = shellCommands(command, null, null, 0, {}, true);
-  // A folder find is told to leave out (-not -path "./.git/*", -path ./.git -prune) is not one it reaches.
-  const left = (w, k) => /^-i?(name|path|wholename)$/.test(w[k - 1] ?? '') && (/^(!|-not)$/.test(w[k - 2] ?? '') || w[k + 1] === '-prune');
-  const cmds = parsed.map((c) => { const rest = c.filter((_, k) => !left(c, k)); rest.writes = c.writes; rest.skipsGit = c.some((w, k) => left(c, k) && /(^|\/)\.git(\/|$)/.test(w)); return rest; });
+  // A find told to leave the whole git directory out does not reach it: `-not -path "./.git/*"` with no `-o` beside it,
+  // or `-path ./.git -prune -o` first. Any other form is read as if nothing were left out.
+  const skipsGit = (w) => {
+    if (program(w[0] ?? '') !== 'find') return false;
+    const ors = w.filter((x) => /^(-o|-or|,)$/.test(x)).length;
+    const first = w.findIndex((x, k) => k > 0 && /^[-(!]/.test(x));
+    if (ors === 1 && /^-(path|name)$/.test(w[first]) && /^(\.\/|\*\/)?\.git$/.test(w[first + 1] ?? '') && w[first + 2] === '-prune' && /^-o/.test(w[first + 3] ?? '')) return true;
+    return !ors && w.some((x, k) => /^(\.|\*)\/\.git\/\*$/.test(x) && w[k - 1] === '-path' && /^(!|-not)$/.test(w[k - 2] ?? ''));
+  };
+  const cmds = parsed.filter((c) => !skipsGit(unprefixed(c)));
   if (cmds.some((c) => [...c, ...(c.writes ?? [])].some((w) => /(^|[\\/])\.git([\\/]|$)/i.test(w) || (!w.includes(DYN) && !w.startsWith('-') && inGitDir(path.resolve(cwd, w)))))) return named;
-  const kept = ['.git', 'speckit-team', 'config', 'hooks', 'patch', 'index', 'HEAD', 'p1.json'];
-  const finds = cmds.filter((c) => !c.skipsGit).map((c) => unprefixed(c)).filter((w) => program(w[0] ?? '') === 'find');
+  const finds = cmds.map((c) => unprefixed(c)).filter((w) => program(w[0] ?? '') === 'find');
   return finds.some((w) => {
     const first = w.findIndex((x, k) => k > 0 && /^[-(!]/.test(x)); const roots = w.slice(1, first < 0 ? undefined : first);
     if (!(roots.length ? roots : ['.']).some((r) => r.includes(DYN) || holds(path.resolve(cwd, r)))) return false;
+    // Allowed when every file it can reach there has a name its one pattern does not match.
     const patterns = w.filter((_, k) => /^-i?(name|path|wholename)$/.test(w[k - 1] ?? ''));
-    return !patterns.length || patterns.some((p) => kept.some((name) => glob(p.split('/').findLast(Boolean) ?? p).test(name)));
+    if (!patterns.length || w.some((x) => /^(-o|-or|,|!|-not)$/.test(x))) return true;
+    const kept = gitDirNames();
+    return patterns.every((p) => kept.some((name) => glob(p.split('/').findLast(Boolean) ?? p).test(name)));
   }) ? named : null;
+}
+// The names of the files and folders in the git directory, its objects by their kinds only.
+function gitDirNames() {
+  const names = ['.git', 'speckit-team', 'x.pack', 'x.idx', 'x.rev', 'p1.json'];
+  const walk = (d) => {
+    let entries;
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) { names.push(e.name); if (e.isDirectory() && e.name !== 'objects') walk(path.join(d, e.name)); }
+  };
+  gitDirs.forEach(walk);
+  return names;
 }
 function treeCommand(command, start) {
   if (typeof command !== 'string') return null;

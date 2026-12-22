@@ -839,7 +839,7 @@ test('scope on Bash (#632): a write is read after then, do and !, in (( )) and $
     assert.equal(bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor' }), null, command);
   }
   // What the shell itself would refuse as unfinished is not guessed at.
-  assert.match(whyDenied(bash(dir, tests, 'echo ${x:-a; cp a.txt b', who)) ?? 'allowed', /too involved to read/);
+  for (const command of ['echo ${x:-a; cp a.txt b', 'a=(x; cp a.txt b']) assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /too involved to read/, command);
 });
 
 test('scope on Bash (#632): git commands that write outside the old list, and a method called further down a PowerShell value', () => {
