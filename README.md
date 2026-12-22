@@ -1551,7 +1551,10 @@ Every agent with a lane check gets its record from the `start` entry in `setting
 For test-writer, implementer and load-tester the gate used to take it at their first tool call, and a first call whose
 hook did not finish (past its timeout the host lets the call through) left none, so the lane check at Stop said
 nothing ([#587](https://github.com/PIsberg/speckit-agents/issues/587)); the gate still takes it for a worktree launch, in
-the agent's own tree, and a lane check with no record now says it could not run. product-owner
+the agent's own tree, and a lane check with no record now says it could not run. It says the same when git
+cannot list the changed files (a broken index), as do the uncommitted-tree check, the check for uncommitted test files
+before implementer, and the fast track, which refuses the call; a list longer than 1 MiB, such as an untracked folder
+no `.gitignore` names, used to be read as no change at all. product-owner
 and architect work before the audit and have no gate, and `lane only` at their Stop holds them to the prefixes of their `scope only`
 rule (`specs/` and `.specify/feature.json`; `specs/` and `CLAUDE.md`), whatever wrote the file
 ([#88](https://github.com/PIsberg/speckit-agents/issues/88)). It costs one hook process per launch

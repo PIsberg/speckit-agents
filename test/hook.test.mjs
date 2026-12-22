@@ -1651,6 +1651,61 @@ test('#380: SubagentStart prunes per-agent and per-session records older than 30
   assert.equal(fs.existsSync(later), true, 'not again within a day');
 });
 
+// A git listing over Node's 1 MiB default for a child's output threw, was read as "nothing changed", and the lane check
+// and the secret scan passed in silence: an untracked folder no .gitignore names is enough.
+test('lane Stop: a list of untracked files longer than 1 MiB hides neither an out-of-lane file nor a secret', () => {
+  const many = (dir) => {
+    const folder = path.join(dir, 'specs', `out-${'x'.repeat(120)}`);
+    fs.mkdirSync(folder);
+    for (let i = 0; i < 7500; i++) fs.writeFileSync(path.join(folder, `${i}-${'y'.repeat(20)}`), '');
+  };
+  const { dir, write: w } = repo();
+  subagentStart(dir, 'long1');
+  many(dir);
+  w('src/new.js', 'x\n');
+  const lane = laneOnly(dir, 'long1', ['specs/']);
+  assert.equal(lane?.decision, 'block', JSON.stringify(lane)?.slice(0, 300));
+  assert.match(lane.reason, /outside its lane: src\/new\.js\./);
+  fs.rmSync(path.join(dir, 'src', 'new.js'));
+  w('specs/key.js', `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}\n`);
+  const secret = laneOnly(dir, 'long1', ['specs/']);
+  assert.equal(secret?.decision, 'block', JSON.stringify(secret)?.slice(0, 300));
+  assert.match(secret.reason, /secret or credential patterns in: specs\/key\.js/);
+});
+
+// Constitution II: a guardrail that cannot run says so. A broken index makes every listing fail while HEAD still reads.
+test('a git listing that fails is said, never read as nothing changed', () => {
+  const breakIndex = (dir) => fs.writeFileSync(path.join(dir, '.git', 'index'), 'not an index, and long enough to be read as one');
+  const ended = repo();
+  subagentStart(ended.dir, 'bad1');
+  ended.write('src/new.js', 'x\n');
+  breakIndex(ended.dir);
+  assert.match(msg(laneOnly(ended.dir, 'bad1', ['specs/'])), /lane check could not run for architect: git could not list the changed files/);
+
+  const started = repo();
+  breakIndex(started.dir);
+  subagentStart(started.dir, 'bad2');
+  assert.match(msg(laneOnly(started.dir, 'bad2', ['specs/'])), /lane check could not run for architect: its start record is incomplete/);
+
+  const launch = repo();
+  pass(launch.dir);
+  breakIndex(launch.dir);
+  assert.match(msg(run(launch.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: 'implementer', prompt: 'Round 1: T002', run_in_background: false } })), /uncommitted test files could not be checked before implementer: git could not list the changed files/);
+
+  const gate = repo();
+  gate.write('src/wip.js', 'x\n');
+  subagentStart(gate.dir, 'bad3', 'spec-gatekeeper');
+  breakIndex(gate.dir);
+  assert.match(msg(run(gate.dir, ['ends', '--record', 'APPROVED', 'REJECTED'], { hook_event_name: 'SubagentStop', agent_id: 'bad3', agent_type: 'spec-gatekeeper', last_assistant_message: 'ok\n\nAPPROVED' })),
+    /uncommitted-tree check could not run for .*: git could not list the changed files/);
+
+  const patch = repo();
+  breakIndex(patch.dir);
+  assert.match(reasonOf(run(patch.dir, ['patch'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'bad4', agent_type: 'patcher' })),
+    /Fast track: the budget cannot be measured: git could not list the changed files/);
+});
+
 test('#380: a state folder that cannot be listed is skipped, and the start goes on', () => {
   const { dir } = repo();
   const sd = stateDir(dir);

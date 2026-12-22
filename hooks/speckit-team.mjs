@@ -282,10 +282,11 @@ const WIRED = {
 };
 const who = input.agent_type || 'the main session';
 
+// maxBuffer: with Node's default of 1 MiB a longer answer throws, so a long list of untracked files read as none.
 const git = (cwd, ...a) => {
   try {
     return execFileSync('git', ['-c', 'core.quotepath=off', ...a], {
-      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20,
     }).trim();
   } catch {
     return null;
@@ -539,7 +540,7 @@ const validStart = (base) => base && typeof base === 'object' && Array.isArray(b
 // spec-gatekeeper's start: the shared record plus the hash of each lockfile already changed.
 function gateStartRecord() {
   const start = startRecord();
-  if (start) start.locks = Object.fromEntries(start.dirty.filter((rel) => LOCKFILE.test(rel)).map((rel) => [rel, stateOf(rel)]));
+  if (start?.dirty) start.locks = Object.fromEntries(start.dirty.filter((rel) => LOCKFILE.test(rel)).map((rel) => [rel, stateOf(rel)]));
   return start;
 }
 const gateOutput = (feat) => {
@@ -549,14 +550,17 @@ const gateOutput = (feat) => {
 const startLock = (base, rel) => (base.locks && typeof base.locks === 'object' ? base.locks[rel] : undefined);
 // A lockfile as an earlier run left it, when this run started.
 const leftByGates = (base, wrote, rel) => typeof wrote[rel] === 'string' && wrote[rel] === startLock(base, rel);
-// { files }; { unreadable } when a start record exists but cannot be read; { missing } without one.
+// { files }; { unreadable } when a start record exists but cannot be read; { missing } without one; { unlisted } when
+// git cannot list what is uncommitted now.
 function uncommittedAtStart(base, feat) {
   if (base === undefined) return { missing: true };
   if (!validStart(base)) return { unreadable: true };
   const wrote = gateOutput(feat);
   const before = base.dirty.filter((rel) => !NOT_GATED(rel) && !leftByGates(base, wrote, rel));
   if (!before.length) return { files: [] };
-  const now = new Set(changedSince('HEAD'));
+  const changed = changedSince('HEAD');
+  if (!changed) return { unlisted: true };
+  const now = new Set(changed);
   const untracked = new Set(lines(git(root, 'ls-files', '--others', '--exclude-standard')));
   return { files: before.filter((rel) => now.has(rel) && !(untracked.has(rel) && NOT_CODE_UNTRACKED(rel))).sort() };
 }
@@ -566,7 +570,10 @@ function keepGateOutput(base, feat) {
   if (!validStart(base)) return;
   const wrote = gateOutput(feat);
   const files = {};
-  for (const rel of changedSince('HEAD')) {
+  const changed = changedSince('HEAD');
+  // Unknown, so the record of the run before stays.
+  if (!changed) return;
+  for (const rel of changed) {
     if (!LOCKFILE.test(rel) || (base.dirty.includes(rel) && !leftByGates(base, wrote, rel))) continue;
     const h = stateOf(rel);
     if (h) files[rel] = h;
@@ -1307,7 +1314,8 @@ function auditProblem() {
 
 // No rename detection: a rename is listed by its new path only, and a test moved out of the test tree
 // would read as one new production file.
-// A lane's start: HEAD and the files already changed then, which its check leaves out; null without a HEAD.
+// A lane's start: HEAD and the files already changed then, which its check leaves out; null without a HEAD. `dirty` is
+// null when git could not list them, which every reader of the record calls incomplete or unreadable.
 function startRecord() {
   const sha = git(root, 'rev-parse', 'HEAD');
   return sha ? { sha, dirty: changedSince('HEAD') } : null;
@@ -1325,11 +1333,12 @@ function eolFlips(base) {
   return [...all].filter(([rel, n]) => !isTest(rel) && !rel.startsWith('specs/') && !rel.startsWith('.specify/') && n > (real.get(rel) ?? 0))
     .map(([rel]) => `${rel} changed its line endings (to ${readOr(path.join(root, rel), '').includes('\r\n') ? 'CRLF' : 'LF'})`);
 }
+// Null when git cannot list them: read as an empty list, every check of the changed files would pass in silence.
+const UNLISTED = 'git could not list the changed files';
 function changedSince(base) {
-  return [...new Set([
-    ...lines(git(root, 'diff', '--no-renames', '--name-only', base)),
-    ...lines(git(root, 'ls-files', '--others', '--exclude-standard')),
-  ])];
+  const tracked = git(root, 'diff', '--no-renames', '--name-only', base);
+  const untracked = git(root, 'ls-files', '--others', '--exclude-standard');
+  return tracked === null || untracked === null ? null : [...new Set([...lines(tracked), ...lines(untracked)])];
 }
 
 // The auditor to run next: in a skill-agents request its role skill, since an agent launch is denied there (#606).
@@ -1423,7 +1432,9 @@ function laneOutside(base, rule, prefixes, whoName) {
   // `none`, a read-only role's (#412): every changed file is outside.
   const fits = (rel) => (rule === 'only' ? inPrefixes(prefixes, rel) : rule === 'none' ? false
     : inLane(rule, rel) && !(rule === 'load' && oldDirLoad(rel, base.sha)));
-  return { outside: changedSince(base.sha).filter((rel) => !base.dirty.includes(rel) && !fits(rel)) };
+  const changed = changedSince(base.sha);
+  if (!changed) return no(`${UNLISTED}.`);
+  return { outside: changed.filter((rel) => !base.dirty.includes(rel) && !fits(rel)) };
 }
 
 // The main session's assistant texts after a role's start offset, or null when the transcript cannot be read.
@@ -1488,6 +1499,7 @@ function recordReport(rec, last = null, where = 'stop') {
   keepGateOutput(rec, feat);
   const unclean = atStart.files ?? [];
   if (atStart.unreadable) addNote(uncommittedUnread('the spec-gatekeeper role'));
+  if (atStart.unlisted) addNote(uncommittedUnread('the spec-gatekeeper role', UNLISTED));
   if (drifted?.problems?.length || unclean.length) {
     const name = 'the spec-gatekeeper role';
     const why = [drifted?.problems?.length ? driftRefusal(name, drifted.problems) : null, unclean.length ? uncommittedRefusal(name, unclean) : null];
@@ -3022,7 +3034,9 @@ function holdTests(id, prompt, launch, again) {
   // `stub` on a line of its own or before a task ID, as the skill writes it, not a line of failing output.
   if (/^\s*stub\b[:,]?[ \t]*(T\d{3,}|$)/m.test(prompt)) return;
   const f = testsHeldFile(id);
-  const files = git(root, 'rev-parse', 'HEAD') ? changedSince('HEAD').filter((rel) => isTest(rel) && !isLoadTest(rel)).sort() : [];
+  const changed = git(root, 'rev-parse', 'HEAD') ? changedSince('HEAD') : [];
+  if (!changed) { addNote(`speckit-team: uncommitted test files could not be checked before implementer: ${UNLISTED}.`); return; }
+  const files = changed.filter((rel) => isTest(rel) && !isLoadTest(rel)).sort();
   if (!files.length) { try { fs.rmSync(f, { force: true }); } catch { /* no record to remove */ } return; }
   const had = readState(f);
   const said = Array.isArray(had?.files) ? had.files : [];
@@ -3290,7 +3304,7 @@ if (mode === 'ends') {
       writeJson(loadFile(activeFeat), { word, feature: activeFeat, head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
     }
     const notes = [drifted?.failed ? driftUnchecked(gk, drifted.failed) : null,
-      drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, atStart.unreadable ? uncommittedUnread(gk) : atStart.missing ? uncommittedUnread(gk, 'no start record (its SubagentStart was not seen)') : null,
+      drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, atStart.unreadable ? uncommittedUnread(gk) : atStart.unlisted ? uncommittedUnread(gk, UNLISTED) : atStart.missing ? uncommittedUnread(gk, 'no start record (its SubagentStart was not seen)') : null,
       faultNote, citedNote].filter(Boolean);
     if (notes.length) emit({ systemMessage: notes.join('\n') });
     if (recordActivity) recordActivity('record');
@@ -3628,7 +3642,7 @@ if (mode === 'lane') {
   }
   // #489: block accidental secret or credential patterns in changed files at lane Stop.
   const changed = Array.isArray(base.dirty) && typeof base.sha === 'string' && /^[0-9a-f]{40,64}$/.test(base.sha)
-    ? changedSince(base.sha).filter((rel) => !base.dirty.includes(rel)) : [];
+    ? (changedSince(base.sha) ?? []).filter((rel) => !base.dirty.includes(rel)) : [];
   const secrets = secretsInFiles(changed);
   const secretAsked = path.join(stateDir, 'agents', `${agentKey}.secret-asked`);
   if (secrets.length && !fs.existsSync(secretAsked)) {
@@ -5341,7 +5355,9 @@ if (mode === 'patch') {
   if (!fs.existsSync(f)) {
     const sha = git(root, 'rev-parse', 'HEAD');
     if (!sha) deny('Fast track: this repo has no commit to measure the change from. Commit first, or use /speckit-team.');
-    const dirty = Object.fromEntries(changedSince('HEAD').map((rel) => [rel, stateOf(rel)]));
+    const changed = changedSince('HEAD');
+    if (!changed) deny(`Fast track: the budget cannot be measured: ${UNLISTED}. Report this and stop.`);
+    const dirty = Object.fromEntries(changed.map((rel) => [rel, stateOf(rel)]));
     fs.mkdirSync(path.dirname(f), { recursive: true });
     // #444: the start commit's test patterns and whether it is this repo, read once instead of on every call.
     const testPaths = git(root, 'cat-file', 'blob', `${sha}:.specify/test-paths`) ?? '';
