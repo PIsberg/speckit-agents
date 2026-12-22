@@ -3493,29 +3493,36 @@ function projectInstructions(room) {
   if (Buffer.byteLength(whole) <= room) return whole;
   return [`Project instructions (speckit-team #268): this repository's CLAUDE.md files and rules are too long to give here, and this agent does not load them itself. Before your first other step, read each of these files whole, in this order: ${files.map((f) => `${f.name} (${f.text.length} characters)`).join(', ')}.`, ...rest].join('\n\n');
 }
-// #492: zero-copy agent-to-agent report handoff at SubagentStart.
-function upstreamReport(type, launch) {
+// #492: zero-copy agent-to-agent report handoff at SubagentStart. Each report with the line that names its file, for a
+// start that has no room for it.
+function upstreamReports(type, launch) {
   const feat = feature();
-  if (!feat) return '';
+  if (!feat) return [];
   const readRep = (role) => { const r = readState(reportFile(role)); return r && r.feature === feat && typeof r.text === 'string' ? r : null; };
   const parts = [];
+  const add = (role, word, r) => parts.push({ text: `Upstream ${role} report (${word}):\n${r.text}`,
+    short: `Upstream ${role} report (${word}): too long to give here. Before your first other step, read its \`text\` in ${reportFile(role).split(path.sep).join('/')}.` });
   if (type === 'implementer' && !launch?.stub) {
     const tw = readRep('test-writer');
-    if (tw && (tw.word === 'RED' || tw.word === 'FIXED')) parts.push(`Upstream test-writer report (${tw.word}):\n${tw.text}`);
+    if (tw && (tw.word === 'RED' || tw.word === 'FIXED')) add('test-writer', tw.word, tw);
     const gk = readRep('spec-gatekeeper');
-    if (gk && gk.word === 'REJECTED') parts.push(`Upstream spec-gatekeeper report (${gk.word}):\n${gk.text}`);
+    if (gk && gk.word === 'REJECTED') add('spec-gatekeeper', gk.word, gk);
     const sr = readRep('security-reviewer');
-    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL')) parts.push(`Upstream security-reviewer report (${sr.word}):\n${sr.text}`);
+    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL')) add('security-reviewer', sr.word, sr);
   } else if (type === 'product-owner' || type === 'architect') {
     const v = readState(verdictFile(feat));
     const sa = readRep('spec-auditor');
-    if (sa && sa.word === 'FAIL' && v?.verdict === 'FAIL') parts.push(`Upstream spec-auditor report (FAIL):\n${sa.text}`);
+    if (sa && sa.word === 'FAIL' && v?.verdict === 'FAIL') add('spec-auditor', 'FAIL', sa);
     const sr = readRep('security-reviewer');
     const sec = readState(securityFile(feat));
-    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL') && sec?.verdict === 'FAIL') parts.push(`Upstream security-reviewer report (FAIL):\n${sr.text}`);
+    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL') && sec?.verdict === 'FAIL') add('security-reviewer', 'FAIL', sr);
   }
-  return parts.join('\n\n');
+  return parts;
 }
+// A project's or a module's block with the line that names the command printing it, which every role's scope rule lets
+// it run, for a start that has no room for the block.
+const cliBlock = (kind, name, text) => ({ text, short: `The ${kind} ${name}, which the user chose for this request and which applies to your role, is too long to give here. `
+  + `Before your first other step, run \`node "${process.argv[1].split(path.sep).join('/')}" ${kind} ${name}\` and read its whole output.` });
 
 if (mode === 'start') {
   pruneState();
@@ -3550,13 +3557,25 @@ if (mode === 'start') {
   if (!type || !id || !SESSION_ID.test(id)) { if (note) emit({}); process.exit(0); }
   const meta = META_AGENTS.includes(type) ? repoMeta() : '';
   const slice = (type === 'implementer' || type === 'test-writer') ? assignedSlice(type, claimedLaunch) : '';
-  const handoff = upstreamReport(type, claimedLaunch);
+  const reports = upstreamReports(type, claimedLaunch);
   const writer = HOST === 'claude' && WRITER_AGENTS.includes(type);
-  const give = (block, quiet) => {
-    const others = [block, meta, slice, handoff].filter(Boolean).join('\n\n');
-    let instructions = '';
-    try { instructions = writer ? projectInstructions(CONTEXT_ROOM - Buffer.byteLength(others) - 2) : ''; } catch { /* starts without them */ }
-    const context = [instructions, others].filter(Boolean).join('\n\n');
+  // While the whole is over CONTEXT_ROOM, the longest block that has a short form takes it. The project's instructions
+  // give way first: projectInstructions names its files when they do not fit beside the blocks. Not on another host,
+  // whose limit is not measured.
+  const give = (chosen, quiet) => {
+    const parts = [...chosen, { text: meta }, { text: slice }, ...reports].filter((p) => p.text);
+    let context;
+    for (;;) {
+      const others = parts.map((p) => p.text).join('\n\n');
+      let instructions = '';
+      try { instructions = writer ? projectInstructions(CONTEXT_ROOM - Buffer.byteLength(others) - 2) : ''; } catch { /* starts without them */ }
+      context = [instructions, others].filter(Boolean).join('\n\n');
+      if (HOST !== 'claude' || Buffer.byteLength(context) <= CONTEXT_ROOM) break;
+      const long = parts.filter((p) => p.short && p.short.length < p.text.length).sort((a, b) => b.text.length - a.text.length)[0];
+      if (!long) break;
+      long.text = long.short;
+      delete long.short;
+    }
     if (context || !quiet) emit({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } });
     if (note) emit({});
   };
@@ -3569,15 +3588,15 @@ if (mode === 'start') {
     for (const name of mods.names) {
       const m = renderModule(name);
       if (m.refused) addNote(`speckit-team: module ${name} could not be given to ${type} (${m.refused}); it starts without it.`);
-      else if (m.roles.includes(type)) moduleBlocks.push(m.block);
+      else if (m.roles.includes(type)) moduleBlocks.push(cliBlock('module', name, m.block));
     }
   }
   const rec = readState(projectFile(id));
-  if (rec === undefined) { give(moduleBlocks.join('\n\n'), !moduleBlocks.length); if (recordActivity) recordActivity('start'); process.exit(0); }
+  if (rec === undefined) { give(moduleBlocks, !moduleBlocks.length); if (recordActivity) recordActivity('start'); process.exit(0); }
   if (!rec || typeof rec !== 'object') emit({ systemMessage: `speckit-team: the project record ${projectFile(id)} is unreadable; ${type} starts without project context.` });
   const r = renderProject(rec.name);
   if (r.refused) emit({ systemMessage: `speckit-team: project ${rec.name} could not be given to ${type} (${r.refused}); it starts without project context.` });
-  give([r.block, ...moduleBlocks].join('\n\n'));
+  give([cliBlock('project', rec.name, r.block), ...moduleBlocks]);
 }
 
 if (mode === 'lane' && args[0] === 'role') {

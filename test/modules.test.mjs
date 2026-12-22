@@ -366,6 +366,43 @@ test('014 FR-009 D-P5 US1 scenario 5: the project block comes first, then the mo
   assert.match(want, /take precedence over it/, 'each block ranks itself below the constitution, the guardrails, the request and the project');
 });
 
+// Claude Code moves an additionalContext of 10,000 characters or more to a file and shows its first 2 KB (#268). The
+// shipped Jira module is 9.3 KB alone, so product-owner and architect started with 2 KB of it.
+test('014 FR-007 C6: blocks that do not fit in a start together are named with the command that prints them, never cut by Claude Code', () => {
+  const { dir, write } = moduleRepo();
+  write('.specify/modules/jira.md', jira());
+  write('CLAUDE.md', 'ROOT FILE\n');
+  write('package.json', JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .' } }));
+  write('.specify/projects/billing/instructions.md', 'Money is never a float.\n'.repeat(320));
+  const shown = (kind, name) => new RegExp(`Before your first other step, run \`(node "[^"]+" ${kind} ${name})\` and read its whole output`);
+  const launch = (role, lines) => { launchAs(dir, role, `x\n${lines}`); return startAs(dir, role, { agent_id: `${role}-${lines.length}` }); };
+  for (const role of ['product-owner', 'architect']) {
+    const ctx = contextOf(launch(role, 'Module: jira'));
+    assert.ok(Buffer.byteLength(ctx) < 10000, `${role}: ${ctx.length} characters`);
+    assert.match(ctx, shown('module', 'jira'), role);
+    assert.doesNotMatch(ctx, /## Hierarchy/, `${role} gets no part of a module it is told to read`);
+    assert.match(ctx, /ROOT FILE/, `${role}: the project's instructions fit again`);
+  }
+  assert.match(contextOf(startAs(dir, 'architect', { agent_id: 'commands' })), /^- npm test: node --test$/m, 'the repository commands stay');
+  for (const role of ['product-owner', 'architect', 'spec-auditor']) {
+    const ctx = contextOf(launch(role, 'Project: billing\nModule: jira'));
+    assert.ok(Buffer.byteLength(ctx) < 10000, `${role}: ${ctx.length} characters`);
+    assert.match(ctx, shown('module', 'jira'), `${role}: the longer block is the one named`);
+    assert.match(ctx, /Money is never a float/, `${role}: the project's block fits then`);
+  }
+  const two = contextOf(launch('architect', 'Project: billing\nModule: jira, one'));
+  assert.match(two, /ONE MODULE TEXT/, 'a short module stays whole');
+  // The command prints the block, and every role that may be told to run it may.
+  const printed = spawnSync('bash', ['-c', shown('module', 'jira').exec(two)[1]], { cwd: dir, encoding: 'utf8' });
+  assert.equal(printed.status, 0, printed.stderr);
+  assert.equal(printed.stdout.trimEnd(), blockOf(dir, 'module', 'jira').trimEnd());
+  const cmd = shown('module', 'jira').exec(two)[1];
+  for (const rule of [['only', 'specs/', 'CLAUDE.md'], ['none'], ['tests'], ['no-tests'], ['load']]) {
+    const out = run(dir, ['scope', ...rule], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: cmd }, agent_id: 'x', agent_type: 'architect' });
+    assert.notEqual(out?.hookSpecificOutput?.permissionDecision, 'deny', `scope ${rule[0]}: ${JSON.stringify(out)}`);
+  }
+});
+
 test('014 FR-008 SC-006 US1 scenario 4: with no Module line a start is byte for byte what it is in a repo with no modules', () => {
   const { dir } = moduleRepo();
   launchAs(dir, 'architect', 'x\nProject: billing\nModule: one');

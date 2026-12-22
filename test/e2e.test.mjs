@@ -528,6 +528,29 @@ test('014 T007 FR-007: a Module line hands a repository module to the role it na
   assert.ok(r.requests['e2e auditor'][0], `spec-auditor was launched: ${story(r)}`);
   assert.doesNotMatch(context('e2e auditor'), /E2E MODULE TEXT/, 'a role the module does not name starts without it');
 });
+
+// The shipped Jira module (9.3 KB) beside the repository's CLAUDE.md passed 10,000 characters, so Claude Code gave
+// product-owner and architect the first 2 KB of it.
+test('014 FR-007: the shipped jira module reaches its roles whole or as a command to read it, never as a 2 KB preview', { skip: noClaude, timeout: 180_000 }, async () => {
+  const s = setup();
+  s.write('CLAUDE.md', 'E2E PROJECT CLAUDE MD\n');
+  git(s.repo, 'add', '-A');
+  git(s.repo, 'commit', '-qm', 'instructions');
+  const launch = (type, marker) => call('Agent', { description: type, subagent_type: type, prompt: `${marker}: go\nModule: jira`, run_in_background: false });
+  const r = await session(s, {
+    [MAIN]: [launch('product-owner', 'e2e owner'), launch('spec-auditor', 'e2e auditor')],
+    'e2e owner': [say('READY FOR PLAN')],
+    'e2e auditor': [say('No findings.\nVERDICT: PASS')],
+  });
+  const context = (k) => strings(r.requests[k][0] ?? []).join('\n');
+  assert.ok(r.requests['e2e owner'][0], `product-owner was launched: ${story(r)}`);
+  assert.doesNotMatch(context('e2e owner'), /persisted-output/, `product-owner's context was moved to a file: ${story(r)}`);
+  assert.match(context('e2e owner'), /run `node "[^"]+" module jira` and read its whole output/);
+  assert.match(context('e2e owner'), /E2E PROJECT CLAUDE MD/);
+  assert.doesNotMatch(context('e2e auditor'), /persisted-output/);
+  assert.match(context('e2e auditor'), /run `node "[^"]+" module jira` and read its whole output/, 'the module alone is within 200 characters of the limit');
+});
+
 // Claude Code moves a hook's additionalContext of 10,000 characters or more to a file and shows its first 2 KB
 // (2.1.333: 8,928 characters came whole, 10,158 did not). Project files that big are named for the agent to read.
 test('#268: project instructions too long for the hook are named for the agent to read, never cut by Claude Code', { skip: noClaude, timeout: 180_000 }, async () => {

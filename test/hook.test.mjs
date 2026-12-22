@@ -6907,6 +6907,27 @@ test('#492: accepted reports are persisted under reports/<role>.json and automat
   assert.match(metaOf(imStart), /Upstream test-writer report \(RED\):[\s\S]*AssertionError: expected 1 to equal 2/);
 });
 
+// The reports are up to 4,000 characters each, so three of them alone passed the 10,000 at which Claude Code shows 2 KB.
+test('#492: upstream reports that do not fit in a start are named with their file, and the assigned tasks stay whole', () => {
+  const { dir, write: w } = metaRepo();
+  pass(dir);
+  w('CLAUDE.md', 'ROOT FILE\n');
+  fs.mkdirSync(path.join(stateDir(dir), 'reports'), { recursive: true });
+  const put = (role, word, letter) => fs.writeFileSync(path.join(stateDir(dir), 'reports', `${role}.json`),
+    JSON.stringify({ role, feature: 'specs/001-demo', word, text: letter.repeat(4000) }));
+  put('test-writer', 'RED', 'r');
+  put('spec-gatekeeper', 'REJECTED', 'g');
+  put('security-reviewer', 'VERDICT: FAIL', 's');
+  const ctx = ctxOf(dir, 'implementer', 'long492');
+  assert.ok(Buffer.byteLength(ctx) < 10000, `${ctx.length} characters`);
+  assert.equal((ctx.match(/(?:r{4000}|g{4000}|s{4000})/g) ?? []).length, 2, 'two of the three fit whole');
+  const named = /^Upstream [a-z-]+ report \([^)]+\): too long to give here\. Before your first other step, read its `text` in (.+\.json)\.$/m.exec(ctx);
+  assert.ok(named, ctx.slice(0, 600));
+  assert.equal(JSON.parse(fs.readFileSync(named[1], 'utf8')).text.length, 4000, 'the file it names holds the report');
+  assert.match(ctx, /ROOT FILE/);
+  assert.match(ctx, /^- npm test: node --test$/m);
+});
+
 // #493: enforce scoped test execution in worktree implementers and surface single-file test runner in repoMeta.
 test('#493: worktree implementers are denied bare full-suite test commands and allowed scoped test commands; repoMeta surfaces Single test file', () => {
   const { dir } = metaRepo();
