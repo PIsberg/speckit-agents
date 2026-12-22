@@ -2981,7 +2981,9 @@ function dryRunDecisions(feat) {
   const r = recordRecommended(planText, specText, planRel, specRel, '2026-01-01');
   return r.problems.length ? `Open Decisions check: ${r.problems.join('; ')}. Fix the formatting in ${planRel} so decisions --recommended can record them.` : null;
 }
-// #489: when security-reviewer is in the session's team (not default skill-agents/hybrid unless --security was active), architect waits for security-reviewer (phase: spec) PASS on the current spec.md.
+// #489: when security-reviewer is in the session's team (not default skill-agents/hybrid unless --security was active), architect
+// waits for security-reviewer's last verdict on the feature to be PASS. Not tied to the spec's text: the answers of the spec
+// stop are written into spec.md after the review, so the record's specFingerprint differs in every run that had a question.
 function holdSecuritySpec(feat) {
   if (!feat) return;
   const t = teamOf();

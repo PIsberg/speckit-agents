@@ -1606,7 +1606,7 @@ check accepted the run. Both are safe to delete. The fast track never writes `ve
 `retries/` or `ends/`. Files under `agents/`, `team/`, `project/`, `module/`, `choice/`, `reports/`, `tests-held/`, `launches/`,
 `notices/`, `role/`, `patch/` and `patch-clean/` older than 30 days
 are removed at the next agent launch, at most once a day (`.pruned` records when); `verdicts/`, `retries/`,
-`ends/`, `audit/` and `gate-output/` hold a feature's standing and are never pruned
+`ends/`, `audit/`, `security/`, `load/` and `gate-output/` hold a feature's standing and are never pruned
 ([#380](https://github.com/PIsberg/speckit-agents/issues/380); one checkout had 147 files in `agents/` after 6
 weeks). That is inside `.git`, so it is never committed, and it is shared by every worktree of
 the repo, which lets parallel implementers in worktrees pass the same gate.
