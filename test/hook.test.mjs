@@ -6944,7 +6944,10 @@ test('#493: worktree implementers are denied bare full-suite test commands and a
   run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'implementer', agent_id: 'im493_wt', session_id: 's493' });
 
   // Bare unfiltered full-suite commands are denied in worktree implementer
-  for (const cmd of ['npm test', 'npm run test', 'pnpm test', 'yarn test', 'bun test', 'pytest', 'cargo test', 'node --test']) {
+  for (const cmd of ['npm test', 'npm run test', 'pnpm test', 'yarn test', 'bun test', 'pytest', 'cargo test', 'node --test',
+    // The forms an agent types: its output cut or kept, a variable set for it, npm's short name, a group, a quiet flag.
+    'npm test 2>&1 | tail -20', 'npm test > out.txt 2>&1', 'npm test &> out.txt', 'CI=1 npm test', "env CI='1' FOO=a pytest -q", 'npm t', 'npm run test --silent',
+    '(npm test)', 'cd app && npm test 2>&1', 'npm ci; { npm test; }', 'time npm test', 'cargo test --workspace', 'npm test --']) {
     const out = run(dir, ['gate', 'retries', 'scope', 'no-tests'], {
       hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: cmd },
       agent_id: 'im493_wt', agent_type: 'implementer', session_id: 's493',
@@ -6954,7 +6957,9 @@ test('#493: worktree implementers are denied bare full-suite test commands and a
   }
 
   // Scoped test file commands are allowed in worktree implementer
-  for (const cmd of ['node --test test/a.test.js', 'npm test -- test/a.test.js', 'pytest tests/test_a.py', 'cargo test slice_a']) {
+  for (const cmd of ['node --test test/a.test.js', 'npm test -- test/a.test.js', 'pytest tests/test_a.py', 'cargo test slice_a',
+    'node --test test/a.test.js 2>&1 | tail -20', 'CI=1 npm test -- test/a.test.js > out.txt', 'pytest -q -k slice_a', 'pytest --lf', 'node --test --test-name-pattern=a',
+    'cargo test --test slice_a', 'npm run test:unit', 'npm run typecheck 2>&1', 'echo "npm test"', 'git log --grep "npm test"']) {
     const out = run(dir, ['gate', 'retries', 'scope', 'no-tests'], {
       hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: cmd },
       agent_id: 'im493_wt', agent_type: 'implementer', session_id: 's493',

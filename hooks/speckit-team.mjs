@@ -2480,8 +2480,10 @@ if (mode === 'gate') {
   // #493: deny bare unfiltered full-suite test commands in a worktree implementer.
   if (event === 'PreToolUse' && input.tool_name === 'Bash' && input.agent_type === 'implementer' && agentKey && readState(launchFile(agentKey))?.worktree === true) {
     const cmd = str(input.tool_input?.command) ?? '';
-    const BARE_TEST = /^\s*(?:npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|bun\s+(?:run\s+)?test|pytest|cargo\s+test|node\s+--test)\s*$/;
-    if (cmd.split(/[;&|\n]+/).some((seg) => BARE_TEST.test(seg))) {
+    // Each command as typed, less its redirections, the group it opens or closes and what is set or timed before it.
+    const BARE_TEST = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|t)|pytest|cargo\s+test|node\s+--test)(?:\s+(?:-q|-v+|-x|-s|--quiet|--verbose|--silent|--all|--workspace|--))*$/;
+    const plain = (seg) => seg.trim().replace(/^[({\s]+|[)}\s]+$/g, '').replace(/^(?:(?:env|time|[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"]*))\s+)+/, '');
+    if (cmd.replace(/(?:\d*>>?&\d|&>>?\s*\S+|\d*(?:>>?|<)\s*[^\s&|;<>]+)/g, ' ').split(/[;&|\n]+/).some((seg) => BARE_TEST.test(plain(seg)))) {
       deny('Worktree test scope: do not run the full test suite in a worktree (sibling slices are not built here). Pass only your slice\'s test file path(s) to the test runner.');
     }
   }
