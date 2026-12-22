@@ -57,14 +57,17 @@ export type SpeckitStats = {
 ## Price table (`hooks/model.ts: PRICES`, D4)
 
 USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing, fetched
-2026-11-01. `cacheWrite` is the 5-minute write rate.
+2026-12-22 (first on 2026-11-01): every row equals the page, except `claude-haiku-3-5`, which the page no longer lists. `cacheWrite` is the 5-minute write rate.
 
 | Key | input | cacheWrite | cacheRead | output |
 |---|---|---|---|---|
+| `claude-fable-5-2` | 8 | 10 | 0.20 | 40 |
+| `claude-mythos-5-2` | 8 | 10 | 0.20 | 40 |
 | `claude-fable-5-1` | 10 | 12.50 | 0.25 | 50 |
 | `claude-mythos-5-1` | 10 | 12.50 | 0.25 | 50 |
 | `claude-fable-5` | 10 | 12.50 | 1 | 50 |
 | `claude-mythos-5` | 10 | 12.50 | 1 | 50 |
+| `claude-opus-5-6` | 4 | 5 | 0.20 | 20 |
 | `claude-opus-5-5` | 4 | 5 | 0.20 | 20 |
 | `claude-opus-5` | 5 | 6.25 | 0.50 | 25 |
 | `claude-opus-4-8` | 5 | 6.25 | 0.50 | 25 |
@@ -73,6 +76,7 @@ USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pr
 | `claude-opus-4-5` | 5 | 6.25 | 0.50 | 25 |
 | `claude-opus-4-1` | 15 | 18.75 | 1.50 | 75 |
 | `claude-opus-4` | 15 | 18.75 | 1.50 | 75 |
+| `claude-sonnet-5-6` | 2 | 2.50 | 0.10 | 10 |
 | `claude-sonnet-5-5` | 2 | 2.50 | 0.10 | 10 |
 | `claude-sonnet-5` | 2 | 2.50 | 0.20 | 10 |
 | `claude-sonnet-4-6` | 3 | 3.75 | 0.30 | 15 |
@@ -82,9 +86,9 @@ USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pr
 | `claude-haiku-4-5` | 1 | 1.25 | 0.10 | 5 |
 | `claude-haiku-3-5` | 0.80 | 1 | 0.08 | 4 |
 
-The current models' ids (`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`,
-`claude-haiku-5-5`) are from the models overview page, same day; the others follow the same pattern
-and are not checked.
+The ids `claude-fable-5-2`, `claude-mythos-5-2`, `claude-opus-5-6` and `claude-sonnet-5-6` (2026-12-22) and
+`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5` (2026-11-01) are from the docs; the
+others follow the same pattern and are not checked.
 
 **Matching** (`priceOf`): drop everything up to and including `anthropic.` (Bedrock), then a trailing
 `-v<n>` or `-v<n>:<n>`, `@<8 digits>` (Vertex) or `-<8 digits>` (a dated id); the rest must equal a key

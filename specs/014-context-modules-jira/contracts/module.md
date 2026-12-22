@@ -68,7 +68,9 @@ order named a blank line and its block. Any module refused: that refusal alone, 
   does not render adds the note `speckit-team: the Module line names <name>, which is not a module (<refusal>); agents start without it`.
   At a patcher launch the record is removed and never written.
 - At `SubagentStart` of a team role: each recorded module whose roles include the agent's type is rendered again and
-  its block joined after the project block (D-P5). A module that no longer renders: systemMessage
+  its block joined after the project block (D-P5). Claude Code and Codex (#626) both pass a hook's context whole only up to about
+  10,000 characters, so blocks that do not fit together give way longest first to a line naming the command that prints them
+  (C3), until the whole is within 9,800 bytes (added 2026-12-22). A module that no longer renders: systemMessage
   `speckit-team: module <name> could not be given to <type> (<refusal>); it starts without it.` An unreadable record:
   `speckit-team: the module record <path> is unreadable; <type> starts without modules.` No record: the context is
   byte for byte what it was before this feature (SC-006).

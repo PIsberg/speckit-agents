@@ -282,10 +282,11 @@ const WIRED = {
 };
 const who = input.agent_type || 'the main session';
 
+// maxBuffer: with Node's default of 1 MiB a longer answer throws, so a long list of untracked files read as none.
 const git = (cwd, ...a) => {
   try {
     return execFileSync('git', ['-c', 'core.quotepath=off', ...a], {
-      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20,
     }).trim();
   } catch {
     return null;
@@ -539,7 +540,7 @@ const validStart = (base) => base && typeof base === 'object' && Array.isArray(b
 // spec-gatekeeper's start: the shared record plus the hash of each lockfile already changed.
 function gateStartRecord() {
   const start = startRecord();
-  if (start) start.locks = Object.fromEntries(start.dirty.filter((rel) => LOCKFILE.test(rel)).map((rel) => [rel, stateOf(rel)]));
+  if (start?.dirty) start.locks = Object.fromEntries(start.dirty.filter((rel) => LOCKFILE.test(rel)).map((rel) => [rel, stateOf(rel)]));
   return start;
 }
 const gateOutput = (feat) => {
@@ -549,14 +550,17 @@ const gateOutput = (feat) => {
 const startLock = (base, rel) => (base.locks && typeof base.locks === 'object' ? base.locks[rel] : undefined);
 // A lockfile as an earlier run left it, when this run started.
 const leftByGates = (base, wrote, rel) => typeof wrote[rel] === 'string' && wrote[rel] === startLock(base, rel);
-// { files }; { unreadable } when a start record exists but cannot be read; { missing } without one.
+// { files }; { unreadable } when a start record exists but cannot be read; { missing } without one; { unlisted } when
+// git cannot list what is uncommitted now.
 function uncommittedAtStart(base, feat) {
   if (base === undefined) return { missing: true };
   if (!validStart(base)) return { unreadable: true };
   const wrote = gateOutput(feat);
   const before = base.dirty.filter((rel) => !NOT_GATED(rel) && !leftByGates(base, wrote, rel));
   if (!before.length) return { files: [] };
-  const now = new Set(changedSince('HEAD'));
+  const changed = changedSince('HEAD');
+  if (!changed) return { unlisted: true };
+  const now = new Set(changed);
   const untracked = new Set(lines(git(root, 'ls-files', '--others', '--exclude-standard')));
   return { files: before.filter((rel) => now.has(rel) && !(untracked.has(rel) && NOT_CODE_UNTRACKED(rel))).sort() };
 }
@@ -566,7 +570,10 @@ function keepGateOutput(base, feat) {
   if (!validStart(base)) return;
   const wrote = gateOutput(feat);
   const files = {};
-  for (const rel of changedSince('HEAD')) {
+  const changed = changedSince('HEAD');
+  // Unknown, so the record of the run before stays.
+  if (!changed) return;
+  for (const rel of changed) {
     if (!LOCKFILE.test(rel) || (base.dirty.includes(rel) && !leftByGates(base, wrote, rel))) continue;
     const h = stateOf(rel);
     if (h) files[rel] = h;
@@ -1307,7 +1314,8 @@ function auditProblem() {
 
 // No rename detection: a rename is listed by its new path only, and a test moved out of the test tree
 // would read as one new production file.
-// A lane's start: HEAD and the files already changed then, which its check leaves out; null without a HEAD.
+// A lane's start: HEAD and the files already changed then, which its check leaves out; null without a HEAD. `dirty` is
+// null when git could not list them, which every reader of the record calls incomplete or unreadable.
 function startRecord() {
   const sha = git(root, 'rev-parse', 'HEAD');
   return sha ? { sha, dirty: changedSince('HEAD') } : null;
@@ -1325,11 +1333,12 @@ function eolFlips(base) {
   return [...all].filter(([rel, n]) => !isTest(rel) && !rel.startsWith('specs/') && !rel.startsWith('.specify/') && n > (real.get(rel) ?? 0))
     .map(([rel]) => `${rel} changed its line endings (to ${readOr(path.join(root, rel), '').includes('\r\n') ? 'CRLF' : 'LF'})`);
 }
+// Null when git cannot list them: read as an empty list, every check of the changed files would pass in silence.
+const UNLISTED = 'git could not list the changed files';
 function changedSince(base) {
-  return [...new Set([
-    ...lines(git(root, 'diff', '--no-renames', '--name-only', base)),
-    ...lines(git(root, 'ls-files', '--others', '--exclude-standard')),
-  ])];
+  const tracked = git(root, 'diff', '--no-renames', '--name-only', base);
+  const untracked = git(root, 'ls-files', '--others', '--exclude-standard');
+  return tracked === null || untracked === null ? null : [...new Set([...lines(tracked), ...lines(untracked)])];
 }
 
 // The auditor to run next: in a skill-agents request its role skill, since an agent launch is denied there (#606).
@@ -1423,7 +1432,9 @@ function laneOutside(base, rule, prefixes, whoName) {
   // `none`, a read-only role's (#412): every changed file is outside.
   const fits = (rel) => (rule === 'only' ? inPrefixes(prefixes, rel) : rule === 'none' ? false
     : inLane(rule, rel) && !(rule === 'load' && oldDirLoad(rel, base.sha)));
-  return { outside: changedSince(base.sha).filter((rel) => !base.dirty.includes(rel) && !fits(rel)) };
+  const changed = changedSince(base.sha);
+  if (!changed) return no(`${UNLISTED}.`);
+  return { outside: changed.filter((rel) => !base.dirty.includes(rel) && !fits(rel)) };
 }
 
 // The main session's assistant texts after a role's start offset, or null when the transcript cannot be read.
@@ -1488,6 +1499,7 @@ function recordReport(rec, last = null, where = 'stop') {
   keepGateOutput(rec, feat);
   const unclean = atStart.files ?? [];
   if (atStart.unreadable) addNote(uncommittedUnread('the spec-gatekeeper role'));
+  if (atStart.unlisted) addNote(uncommittedUnread('the spec-gatekeeper role', UNLISTED));
   if (drifted?.problems?.length || unclean.length) {
     const name = 'the spec-gatekeeper role';
     const why = [drifted?.problems?.length ? driftRefusal(name, drifted.problems) : null, unclean.length ? uncommittedRefusal(name, unclean) : null];
@@ -1615,6 +1627,38 @@ function missingTestModule(text) {
   return null;
 }
 
+// #489: zero-dependency secret/credential pattern scan for the changed files of an agent, a role and the fast track. Above
+// closeRole and the modes that call it: a const read before its line has run throws, and a hook that throws fails open.
+const SECRET_PATTERNS = [
+  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{30,}\b/,
+  /\bsk-ant-[A-Za-z0-9_-]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}/,
+  /\bxox[abeoprs]-[A-Za-z0-9-]{20,}/,
+  /\bAIza[A-Za-z0-9_-]{35}/,
+  /\b[sr]k_live_[A-Za-z0-9]{20,}\b/,
+];
+const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/i;
+function secretsInFiles(rels) {
+  const hits = [];
+  for (const rel of rels) {
+    if (isTest(rel) || isDoc(rel)) continue;
+    if (ENV_FILE.test(rel) && fs.existsSync(path.join(root, rel))) { hits.push(`${rel} (.env file)`); continue; }
+    const text = readOr(path.join(root, rel), '');
+    if (SECRET_PATTERNS.some((re) => re.test(text))) hits.push(rel);
+  }
+  return hits;
+}
+// The files changed since a start record, less those already changed then; none when the record or git cannot say.
+const changedByRun = (base) => (Array.isArray(base.dirty) && typeof base.sha === 'string' && /^[0-9a-f]{40,64}$/.test(base.sha)
+  ? (changedSince(base.sha) ?? []).filter((rel) => !base.dirty.includes(rel)) : []);
+const secretWhy = (name, secrets) => `Secret scan: ${name} added secret or credential patterns in: ${secrets.join(', ')}. `
+  + 'Remove the hardcoded secret or .env file before finishing.';
+// The files, never the value: this text is kept in transcripts.
+const secretStands = (name, secrets) => `WARNING: ${name} left secret or credential patterns in: ${secrets.join(', ')}. Remove them before you commit.`;
+
 // Close the acting role (contract section 6) at a Skill call ('skill': denies on a lane violation, else
 // returns), at a gate's Agent launch in a hybrid request ('agent', #428: as 'skill', with the launch prompt's first line where `args` has its own, #510) or at
 // Stop ('stop': blocks on one, else removes the record and ends the hook).
@@ -1645,6 +1689,7 @@ function closeRole(rec, at, gate = null) {
   recordReport(rec, handedOver(at), at);
   if (gate) gate();
   const [rule, ...prefixes] = ROLE_LANES[rec.role];
+  const secrets = secretsInFiles(changedByRun(rec));
   {
     const r = laneOutside(rec, rule, prefixes, rec.role);
     if ('problem' in r) { addNote(`speckit-team: ${r.problem}`); return done(); }
@@ -1656,8 +1701,14 @@ function closeRole(rec, at, gate = null) {
         if (sendBackOnce(rec, 'lane')) block(text);
       }
       drop();
+      if (secrets.length) addNote(secretStands(rec.role, secrets));
       emit({ systemMessage: `WARNING: ${rec.role} left changes outside its lane: ${r.outside.join(', ')}` });
     }
+  }
+  // #489: as the agent's at its Stop, sent back once and then said.
+  if (secrets.length) {
+    if (!LANE_WARN_ONLY.has(rec.role)) refuseOnce(rec, at, 'secret', secretWhy(rec.role, secrets));
+    addNote(secretStands(rec.role, secrets));
   }
   // #316: the test-writer role's RED or FIXED, as the agent's at `ends` (#315): blocked once at Stop, denied
   // once at the next role call (the record keeps it, so the same call made again goes through), then said.
@@ -2468,8 +2519,10 @@ if (mode === 'gate') {
   // #493: deny bare unfiltered full-suite test commands in a worktree implementer.
   if (event === 'PreToolUse' && input.tool_name === 'Bash' && input.agent_type === 'implementer' && agentKey && readState(launchFile(agentKey))?.worktree === true) {
     const cmd = str(input.tool_input?.command) ?? '';
-    const BARE_TEST = /^\s*(?:npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+(?:run\s+)?test|bun\s+(?:run\s+)?test|pytest|cargo\s+test|node\s+--test)\s*$/;
-    if (cmd.split(/[;&|\n]+/).some((seg) => BARE_TEST.test(seg))) {
+    // Each command as typed, less its redirections, the group it opens or closes and what is set or timed before it.
+    const BARE_TEST = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|t)|pytest|cargo\s+test|node\s+--test)(?:\s+(?:-q|-v+|-x|-s|--quiet|--verbose|--silent|--all|--workspace|--))*$/;
+    const plain = (seg) => seg.trim().replace(/^[({\s]+|[)}\s]+$/g, '').replace(/^(?:(?:env|time|[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"]*))\s+)+/, '');
+    if (cmd.replace(/(?:\d*>>?&\d|&>>?\s*\S+|\d*(?:>>?|<)\s*[^\s&|;<>]+)/g, ' ').split(/[;&|\n]+/).some((seg) => BARE_TEST.test(plain(seg)))) {
       deny('Worktree test scope: do not run the full test suite in a worktree (sibling slices are not built here). Pass only your slice\'s test file path(s) to the test runner.');
     }
   }
@@ -2967,7 +3020,9 @@ function dryRunDecisions(feat) {
   const r = recordRecommended(planText, specText, planRel, specRel, '2026-01-01');
   return r.problems.length ? `Open Decisions check: ${r.problems.join('; ')}. Fix the formatting in ${planRel} so decisions --recommended can record them.` : null;
 }
-// #489: when security-reviewer is in the session's team (not default skill-agents/hybrid unless --security was active), architect waits for security-reviewer (phase: spec) PASS on the current spec.md.
+// #489: when security-reviewer is in the session's team (not default skill-agents/hybrid unless --security was active), architect
+// waits for security-reviewer's last verdict on the feature to be PASS. Not tied to the spec's text: the answers of the spec
+// stop are written into spec.md after the review, so the record's specFingerprint differs in every run that had a question.
 function holdSecuritySpec(feat) {
   if (!feat) return;
   const t = teamOf();
@@ -3022,7 +3077,9 @@ function holdTests(id, prompt, launch, again) {
   // `stub` on a line of its own or before a task ID, as the skill writes it, not a line of failing output.
   if (/^\s*stub\b[:,]?[ \t]*(T\d{3,}|$)/m.test(prompt)) return;
   const f = testsHeldFile(id);
-  const files = git(root, 'rev-parse', 'HEAD') ? changedSince('HEAD').filter((rel) => isTest(rel) && !isLoadTest(rel)).sort() : [];
+  const changed = git(root, 'rev-parse', 'HEAD') ? changedSince('HEAD') : [];
+  if (!changed) { addNote(`speckit-team: uncommitted test files could not be checked before implementer: ${UNLISTED}.`); return; }
+  const files = changed.filter((rel) => isTest(rel) && !isLoadTest(rel)).sort();
   if (!files.length) { try { fs.rmSync(f, { force: true }); } catch { /* no record to remove */ } return; }
   const had = readState(f);
   const said = Array.isArray(had?.files) ? had.files : [];
@@ -3290,7 +3347,7 @@ if (mode === 'ends') {
       writeJson(loadFile(activeFeat), { word, feature: activeFeat, head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
     }
     const notes = [drifted?.failed ? driftUnchecked(gk, drifted.failed) : null,
-      drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, atStart.unreadable ? uncommittedUnread(gk) : atStart.missing ? uncommittedUnread(gk, 'no start record (its SubagentStart was not seen)') : null,
+      drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, atStart.unreadable ? uncommittedUnread(gk) : atStart.unlisted ? uncommittedUnread(gk, UNLISTED) : atStart.missing ? uncommittedUnread(gk, 'no start record (its SubagentStart was not seen)') : null,
       faultNote, citedNote].filter(Boolean);
     if (notes.length) emit({ systemMessage: notes.join('\n') });
     if (recordActivity) recordActivity('record');
@@ -3308,10 +3365,10 @@ if (mode === 'ends') {
 // settings.json entry records it here, at SubagentStart, for the lane check at their Stop (#88, #412). Never a decision.
 // The same entry starts every team agent with its session's project, if the launch named one (feature
 // 007): the block goes to the agent as additionalContext. Never a decision.
-// #380: per-agent markers (agents/), per-session records (team/, project/, choice/, tests-held/) and the fast track's start records
-// (patch/) are kept only while a run may still read them. The SubagentStart entry, one process per launch, removes those
-// older than PRUNE_DAYS, at most once a day (a .pruned stamp). Never verdicts/, retries/, ends/ or audit/: they hold a
-// feature's standing. Nothing here may throw, since a hook that crashes fails open.
+// #380: per-agent markers (agents/), per-session records (team/, project/, choice/, tests-held/, launches/, notices/, role/) and
+// the fast track's records (patch/, patch-clean/) are kept only while a run may still read them. The SubagentStart entry, one process per launch, removes those
+// older than PRUNE_DAYS, at most once a day (a .pruned stamp). Never verdicts/, retries/, ends/, audit/, gate-output/, security/ or load/: they
+// hold a feature's standing. Nothing here may throw, since a hook that crashes fails open.
 const PRUNE_DAYS = 30;
 const DAY_MS = 86400000;
 function pruneState(now = Date.now()) {
@@ -3319,7 +3376,7 @@ function pruneState(now = Date.now()) {
   const stamp = path.join(stateDir, '.pruned');
   try { if (now - fs.statSync(stamp).mtimeMs < DAY_MS) return; } catch { /* never pruned here */ }
   const cutoff = now - PRUNE_DAYS * DAY_MS;
-  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'reports', 'tests-held']) {
+  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'patch-clean', 'reports', 'tests-held', 'launches', 'notices', 'role']) {
     let names;
     try { names = fs.readdirSync(path.join(stateDir, d)); } catch { continue; }
     for (const n of names) {
@@ -3357,7 +3414,7 @@ function repoMeta() {
   let runs = [];
   try {
     for (const f of fs.readdirSync(wf).filter((n) => /\.ya?ml$/.test(n)).sort()) {
-      runs.push(...[...readOr(path.join(wf, f), '').matchAll(/^\s*-?\s*run:\s*(\S.*)$/gm)].map((m) => m[1].replace(/^['"]|['"]$/g, '').trim()).filter((r) => r && r !== '|' && r !== '>'));
+      runs.push(...[...readOr(path.join(wf, f), '').matchAll(/^\s*-?\s*run:\s*(\S.*)$/gm)].map((m) => m[1].replace(/^['"]|['"]$/g, '').trim()).filter((r) => r && !/^[|>][-+\d]*(?:\s+#.*)?$/.test(r)));
     }
   } catch { /* no workflows */ }
   runs = [...new Set(runs)].slice(0, 6);
@@ -3479,29 +3536,36 @@ function projectInstructions(room) {
   if (Buffer.byteLength(whole) <= room) return whole;
   return [`Project instructions (speckit-team #268): this repository's CLAUDE.md files and rules are too long to give here, and this agent does not load them itself. Before your first other step, read each of these files whole, in this order: ${files.map((f) => `${f.name} (${f.text.length} characters)`).join(', ')}.`, ...rest].join('\n\n');
 }
-// #492: zero-copy agent-to-agent report handoff at SubagentStart.
-function upstreamReport(type, launch) {
+// #492: zero-copy agent-to-agent report handoff at SubagentStart. Each report with the line that names its file, for a
+// start that has no room for it.
+function upstreamReports(type, launch) {
   const feat = feature();
-  if (!feat) return '';
+  if (!feat) return [];
   const readRep = (role) => { const r = readState(reportFile(role)); return r && r.feature === feat && typeof r.text === 'string' ? r : null; };
   const parts = [];
+  const add = (role, word, r) => parts.push({ text: `Upstream ${role} report (${word}):\n${r.text}`,
+    short: `Upstream ${role} report (${word}): too long to give here. Before your first other step, read its \`text\` in ${reportFile(role).split(path.sep).join('/')}.` });
   if (type === 'implementer' && !launch?.stub) {
     const tw = readRep('test-writer');
-    if (tw && (tw.word === 'RED' || tw.word === 'FIXED')) parts.push(`Upstream test-writer report (${tw.word}):\n${tw.text}`);
+    if (tw && (tw.word === 'RED' || tw.word === 'FIXED')) add('test-writer', tw.word, tw);
     const gk = readRep('spec-gatekeeper');
-    if (gk && gk.word === 'REJECTED') parts.push(`Upstream spec-gatekeeper report (${gk.word}):\n${gk.text}`);
+    if (gk && gk.word === 'REJECTED') add('spec-gatekeeper', gk.word, gk);
     const sr = readRep('security-reviewer');
-    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL')) parts.push(`Upstream security-reviewer report (${sr.word}):\n${sr.text}`);
+    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL')) add('security-reviewer', sr.word, sr);
   } else if (type === 'product-owner' || type === 'architect') {
     const v = readState(verdictFile(feat));
     const sa = readRep('spec-auditor');
-    if (sa && sa.word === 'FAIL' && v?.verdict === 'FAIL') parts.push(`Upstream spec-auditor report (FAIL):\n${sa.text}`);
+    if (sa && sa.word === 'FAIL' && v?.verdict === 'FAIL') add('spec-auditor', 'FAIL', sa);
     const sr = readRep('security-reviewer');
     const sec = readState(securityFile(feat));
-    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL') && sec?.verdict === 'FAIL') parts.push(`Upstream security-reviewer report (FAIL):\n${sr.text}`);
+    if (sr && (sr.word === 'VERDICT: FAIL' || sr.word === 'FAIL') && sec?.verdict === 'FAIL') add('security-reviewer', 'FAIL', sr);
   }
-  return parts.join('\n\n');
+  return parts;
 }
+// A project's or a module's block with the line that names the command printing it, which every role's scope rule lets
+// it run, for a start that has no room for the block.
+const cliBlock = (kind, name, text) => ({ text, short: `The ${kind} ${name}, which the user chose for this request and which applies to your role, is too long to give here. `
+  + `Before your first other step, run \`node "${process.argv[1].split(path.sep).join('/')}"${HOST === 'claude' ? '' : ` --host ${HOST}`} ${kind} ${name}\` and read its whole output.` });
 
 if (mode === 'start') {
   pruneState();
@@ -3536,13 +3600,25 @@ if (mode === 'start') {
   if (!type || !id || !SESSION_ID.test(id)) { if (note) emit({}); process.exit(0); }
   const meta = META_AGENTS.includes(type) ? repoMeta() : '';
   const slice = (type === 'implementer' || type === 'test-writer') ? assignedSlice(type, claimedLaunch) : '';
-  const handoff = upstreamReport(type, claimedLaunch);
+  const reports = upstreamReports(type, claimedLaunch);
   const writer = HOST === 'claude' && WRITER_AGENTS.includes(type);
-  const give = (block, quiet) => {
-    const others = [block, meta, slice, handoff].filter(Boolean).join('\n\n');
-    let instructions = '';
-    try { instructions = writer ? projectInstructions(CONTEXT_ROOM - Buffer.byteLength(others) - 2) : ''; } catch { /* starts without them */ }
-    const context = [instructions, others].filter(Boolean).join('\n\n');
+  // While the whole is over CONTEXT_ROOM, the longest block that has a short form takes it. The project's instructions
+  // give way first: projectInstructions names its files when they do not fit beside the blocks. On every host: Codex
+  // cuts the middle out of a context of more than about 10,000 characters (#626, measured on 0.166.0).
+  const give = (chosen, quiet) => {
+    const parts = [...chosen, { text: meta }, { text: slice }, ...reports].filter((p) => p.text);
+    let context;
+    for (;;) {
+      const others = parts.map((p) => p.text).join('\n\n');
+      let instructions = '';
+      try { instructions = writer ? projectInstructions(CONTEXT_ROOM - Buffer.byteLength(others) - 2) : ''; } catch { /* starts without them */ }
+      context = [instructions, others].filter(Boolean).join('\n\n');
+      if (Buffer.byteLength(context) <= CONTEXT_ROOM) break;
+      const long = parts.filter((p) => p.short && p.short.length < p.text.length).sort((a, b) => b.text.length - a.text.length)[0];
+      if (!long) break;
+      long.text = long.short;
+      delete long.short;
+    }
     if (context || !quiet) emit({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } });
     if (note) emit({});
   };
@@ -3555,15 +3631,15 @@ if (mode === 'start') {
     for (const name of mods.names) {
       const m = renderModule(name);
       if (m.refused) addNote(`speckit-team: module ${name} could not be given to ${type} (${m.refused}); it starts without it.`);
-      else if (m.roles.includes(type)) moduleBlocks.push(m.block);
+      else if (m.roles.includes(type)) moduleBlocks.push(cliBlock('module', name, m.block));
     }
   }
   const rec = readState(projectFile(id));
-  if (rec === undefined) { give(moduleBlocks.join('\n\n'), !moduleBlocks.length); if (recordActivity) recordActivity('start'); process.exit(0); }
+  if (rec === undefined) { give(moduleBlocks, !moduleBlocks.length); if (recordActivity) recordActivity('start'); process.exit(0); }
   if (!rec || typeof rec !== 'object') emit({ systemMessage: `speckit-team: the project record ${projectFile(id)} is unreadable; ${type} starts without project context.` });
   const r = renderProject(rec.name);
   if (r.refused) emit({ systemMessage: `speckit-team: project ${rec.name} could not be given to ${type} (${r.refused}); it starts without project context.` });
-  give([r.block, ...moduleBlocks].join('\n\n'));
+  give([cliBlock('project', rec.name, r.block), ...moduleBlocks]);
 }
 
 if (mode === 'lane' && args[0] === 'role') {
@@ -3573,26 +3649,6 @@ if (mode === 'lane' && args[0] === 'role') {
   const rec = readState(roleFile(id));
   if (rec === undefined) process.exit(0);
   closeRole(rec, 'stop');
-}
-
-// #489: zero-dependency secret/credential pattern scan for changed files at lane and patch Stop.
-const SECRET_PATTERNS = [
-  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/,
-  /\bghp_[A-Za-z0-9]{30,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{30,}\b/,
-  /\bsk-ant-[A-Za-z0-9_-]{20,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-];
-const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/i;
-function secretsInFiles(rels) {
-  const hits = [];
-  for (const rel of rels) {
-    if (isTest(rel) || isDoc(rel)) continue;
-    if (ENV_FILE.test(rel) && fs.existsSync(path.join(root, rel))) { hits.push(`${rel} (.env file)`); continue; }
-    const text = readOr(path.join(root, rel), '');
-    if (SECRET_PATTERNS.some((re) => re.test(text))) hits.push(rel);
-  }
-  return hits;
 }
 
 if (mode === 'lane') {
@@ -3627,16 +3683,13 @@ if (mode === 'lane') {
     }
   }
   // #489: block accidental secret or credential patterns in changed files at lane Stop.
-  const changed = Array.isArray(base.dirty) && typeof base.sha === 'string' && /^[0-9a-f]{40,64}$/.test(base.sha)
-    ? changedSince(base.sha).filter((rel) => !base.dirty.includes(rel)) : [];
-  const secrets = secretsInFiles(changed);
+  const secrets = secretsInFiles(changedByRun(base));
   const secretAsked = path.join(stateDir, 'agents', `${agentKey}.secret-asked`);
-  if (secrets.length && !fs.existsSync(secretAsked)) {
+  if (secrets.length && !fs.existsSync(secretAsked) && !LANE_WARN_ONLY.has(input.agent_type)) {
     let first = !input.stop_hook_active;
     try { writeJson(secretAsked, {}); first = true; } catch { /* the flag decides */ }
     if (first) {
-      block(`Secret scan: ${who} added secret or credential patterns in: ${secrets.join(', ')}. `
-        + 'Remove the hardcoded secret or .env file before finishing.');
+      block(secretWhy(who, secrets));
     }
   }
   // #465: the architect is sent back once while a requirement of spec.md has no test task, before the audit reads it.
@@ -3672,7 +3725,9 @@ if (mode === 'lane') {
   fs.rmSync(planAsked, { force: true });
   fs.rmSync(roundsAsked, { force: true });
   fs.rmSync(dryAsked, { force: true });
-  if (outside.length) emit({ systemMessage: `WARNING: ${who} left changes outside its lane: ${outside.join(', ')}` });
+  const left = [outside.length ? `WARNING: ${who} left changes outside its lane: ${outside.join(', ')}` : null,
+    secrets.length ? secretStands(who, secrets) : null].filter(Boolean);
+  if (left.length) emit({ systemMessage: left.join('\n') });
   process.exit(0);
 }
 
@@ -5341,7 +5396,9 @@ if (mode === 'patch') {
   if (!fs.existsSync(f)) {
     const sha = git(root, 'rev-parse', 'HEAD');
     if (!sha) deny('Fast track: this repo has no commit to measure the change from. Commit first, or use /speckit-team.');
-    const dirty = Object.fromEntries(changedSince('HEAD').map((rel) => [rel, stateOf(rel)]));
+    const changed = changedSince('HEAD');
+    if (!changed) deny(`Fast track: the budget cannot be measured: ${UNLISTED}. Report this and stop.`);
+    const dirty = Object.fromEntries(changed.map((rel) => [rel, stateOf(rel)]));
     fs.mkdirSync(path.dirname(f), { recursive: true });
     // #444: the start commit's test patterns and whether it is this repo, read once instead of on every call.
     const testPaths = git(root, 'cat-file', 'blob', `${sha}:.specify/test-paths`) ?? '';

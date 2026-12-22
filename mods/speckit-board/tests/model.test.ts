@@ -480,6 +480,11 @@ test('010 priceOf matches a listed key exactly after dropping the id decorations
   expect(priceOf('gpt-5')).toBeUndefined()
   expect(priceOf('')).toBeUndefined()
   expect(priceOf('claude-sonnet-5-5')).toEqual({ input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 })
+  // The models of the pricing page on 2026-12-22: without a row each showed its cost as n/a.
+  expect(priceOf('claude-fable-5-2')).toEqual({ input: 8, cacheWrite: 10, cacheRead: 0.2, output: 40 })
+  expect(priceOf('claude-mythos-5-2')).toEqual({ input: 8, cacheWrite: 10, cacheRead: 0.2, output: 40 })
+  expect(priceOf('claude-opus-5-6')).toEqual({ input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 })
+  expect(priceOf('claude-sonnet-5-6')).toEqual({ input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 })
   expect(priceOf('claude-haiku-3-5')).toEqual({ input: 0.8, cacheWrite: 1, cacheRead: 0.08, output: 4 })
 })
 

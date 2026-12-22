@@ -543,16 +543,19 @@ export function noticeText(n: Notice, dir = ''): string {
   }
 }
 
-// USD per million tokens, https://platform.claude.com/docs/en/about-claude/pricing, 2026-11-01.
+// USD per million tokens, https://platform.claude.com/docs/en/about-claude/pricing, 2026-12-22.
 // `cacheWrite` is the 5-minute write rate. specs/010-context-cost-stats/data-model.md "Price table".
 export type Price = { input: number; cacheWrite: number; cacheRead: number; output: number }
 const price = (input: number, cacheWrite: number, cacheRead: number, output: number): Price =>
   ({ input, cacheWrite, cacheRead, output })
 export const PRICES: Readonly<Record<string, Price>> = {
+  'claude-fable-5-2': price(8, 10, 0.2, 40),
+  'claude-mythos-5-2': price(8, 10, 0.2, 40),
   'claude-fable-5-1': price(10, 12.5, 0.25, 50),
   'claude-mythos-5-1': price(10, 12.5, 0.25, 50),
   'claude-fable-5': price(10, 12.5, 1, 50),
   'claude-mythos-5': price(10, 12.5, 1, 50),
+  'claude-opus-5-6': price(4, 5, 0.2, 20),
   'claude-opus-5-5': price(4, 5, 0.2, 20),
   'claude-opus-5': price(5, 6.25, 0.5, 25),
   'claude-opus-4-8': price(5, 6.25, 0.5, 25),
@@ -561,6 +564,7 @@ export const PRICES: Readonly<Record<string, Price>> = {
   'claude-opus-4-5': price(5, 6.25, 0.5, 25),
   'claude-opus-4-1': price(15, 18.75, 1.5, 75),
   'claude-opus-4': price(15, 18.75, 1.5, 75),
+  'claude-sonnet-5-6': price(2, 2.5, 0.1, 10),
   'claude-sonnet-5-5': price(2, 2.5, 0.1, 10),
   'claude-sonnet-5': price(2, 2.5, 0.2, 10),
   'claude-sonnet-4-6': price(3, 3.75, 0.3, 15),

@@ -1639,9 +1639,11 @@ test('#380: SubagentStart prunes per-agent and per-session records older than 30
   const sd = stateDir(dir);
   const old = (Date.now() - 40 * 86400000) / 1000;
   const put = (rel, age) => { const f = path.join(sd, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '{}'); if (age) fs.utimesSync(f, age, age); return f; };
-  const stale = ['agents/a1.ends-ok', 'agents/a1.json', 'team/s0.json', 'project/s0.json', 'choice/s0.json', 'patch/p1.json'].map((r) => put(r, old));
+  const stale = ['agents/a1.ends-ok', 'agents/a1.json', 'team/s0.json', 'project/s0.json', 'choice/s0.json', 'patch/p1.json',
+    'launches/s0.json', 'notices/s0.jsonl', 'role/s0.json', 'role/s0.lane.0123456789abcdef.claim', 'patch-clean/p1.json'].map((r) => put(r, old));
   const fresh = ['agents/a2.result', 'team/s1.json'].map((r) => put(r));
-  const standing = ['verdicts/001-demo.json', 'retries/001-demo.json', 'ends/001-demo.json', 'audit/001-demo.json'].map((r) => put(r, old));
+  const standing = ['verdicts/001-demo.json', 'retries/001-demo.json', 'ends/001-demo.json', 'audit/001-demo.json',
+    'gate-output/001-demo.json', 'security/001-demo.json', 'load/001-demo.json'].map((r) => put(r, old));
   const start = () => run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'test-writer', agent_id: 'tw1', session_id: 's1' });
   assert.equal(start(), null, 'never a decision');
   for (const f of stale) assert.equal(fs.existsSync(f), false, `${f} pruned`);
@@ -1649,6 +1651,61 @@ test('#380: SubagentStart prunes per-agent and per-session records older than 30
   const later = put('agents/a3.result', old);
   start();
   assert.equal(fs.existsSync(later), true, 'not again within a day');
+});
+
+// A git listing over Node's 1 MiB default for a child's output threw, was read as "nothing changed", and the lane check
+// and the secret scan passed in silence: an untracked folder no .gitignore names is enough.
+test('lane Stop: a list of untracked files longer than 1 MiB hides neither an out-of-lane file nor a secret', () => {
+  const many = (dir) => {
+    const folder = path.join(dir, 'specs', `out-${'x'.repeat(120)}`);
+    fs.mkdirSync(folder);
+    for (let i = 0; i < 7500; i++) fs.writeFileSync(path.join(folder, `${i}-${'y'.repeat(20)}`), '');
+  };
+  const { dir, write: w } = repo();
+  subagentStart(dir, 'long1');
+  many(dir);
+  w('src/new.js', 'x\n');
+  const lane = laneOnly(dir, 'long1', ['specs/']);
+  assert.equal(lane?.decision, 'block', JSON.stringify(lane)?.slice(0, 300));
+  assert.match(lane.reason, /outside its lane: src\/new\.js\./);
+  fs.rmSync(path.join(dir, 'src', 'new.js'));
+  w('specs/key.js', `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}\n`);
+  const secret = laneOnly(dir, 'long1', ['specs/']);
+  assert.equal(secret?.decision, 'block', JSON.stringify(secret)?.slice(0, 300));
+  assert.match(secret.reason, /secret or credential patterns in: specs\/key\.js/);
+});
+
+// Constitution II: a guardrail that cannot run says so. A broken index makes every listing fail while HEAD still reads.
+test('a git listing that fails is said, never read as nothing changed', () => {
+  const breakIndex = (dir) => fs.writeFileSync(path.join(dir, '.git', 'index'), 'not an index, and long enough to be read as one');
+  const ended = repo();
+  subagentStart(ended.dir, 'bad1');
+  ended.write('src/new.js', 'x\n');
+  breakIndex(ended.dir);
+  assert.match(msg(laneOnly(ended.dir, 'bad1', ['specs/'])), /lane check could not run for architect: git could not list the changed files/);
+
+  const started = repo();
+  breakIndex(started.dir);
+  subagentStart(started.dir, 'bad2');
+  assert.match(msg(laneOnly(started.dir, 'bad2', ['specs/'])), /lane check could not run for architect: its start record is incomplete/);
+
+  const launch = repo();
+  pass(launch.dir);
+  breakIndex(launch.dir);
+  assert.match(msg(run(launch.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: 'implementer', prompt: 'Round 1: T002', run_in_background: false } })), /uncommitted test files could not be checked before implementer: git could not list the changed files/);
+
+  const gate = repo();
+  gate.write('src/wip.js', 'x\n');
+  subagentStart(gate.dir, 'bad3', 'spec-gatekeeper');
+  breakIndex(gate.dir);
+  assert.match(msg(run(gate.dir, ['ends', '--record', 'APPROVED', 'REJECTED'], { hook_event_name: 'SubagentStop', agent_id: 'bad3', agent_type: 'spec-gatekeeper', last_assistant_message: 'ok\n\nAPPROVED' })),
+    /uncommitted-tree check could not run for .*: git could not list the changed files/);
+
+  const patch = repo();
+  breakIndex(patch.dir);
+  assert.match(reasonOf(run(patch.dir, ['patch'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'bad4', agent_type: 'patcher' })),
+    /Fast track: the budget cannot be measured: git could not list the changed files/);
 });
 
 test('#380: a state folder that cannot be listed is skipped, and the start goes on', () => {
@@ -6457,6 +6514,12 @@ test('#466: SubagentStart gives the building and checking agents the repo\'s com
     assert.equal(run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: type, agent_id: `n-${type}`, session_id: 's1' }), null, type);
   }
 });
+test('#466: a CI step written as a YAML block names no command, whatever its indicators', () => {
+  const { dir, write: w } = metaRepo();
+  w('.github/workflows/ci.yml', `jobs:\n  t:\n    steps:\n      - run: npm ci\n${['|', '>', '|-', '>-', '|+', '|2-', '|- # two commands'].map((b) => `      - run: ${b}\n          npm run build\n`).join('')}      - run: npm test\n`);
+  const ctx = metaOf(run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'architect', agent_id: 'yaml', session_id: 's1' }));
+  assert.match(ctx, /^- CI runs: npm ci; npm test$/m);
+});
 
 test('#466: nothing to name gives no block, a broken package.json is skipped, and a long command is cut', () => {
   const { dir, write: w } = repo();
@@ -6741,6 +6804,77 @@ test('#489: lane Stop blocks accidental secret/credential patterns or .env files
   assert.match(stop.reason, /secret|credential|src\/main\/Config\.java/i);
 });
 
+// The send-back is once, as for a file outside the lane, so what stays must be said: it passed in silence.
+test('#489: a secret left in place after the send-back is named in a warning, and spec-gatekeeper is only warned', () => {
+  const { dir, write: w } = repo();
+  pass(dir);
+  const tok = `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}`;
+  const begin = (id) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, agent_id: id });
+  const stop = (id, type, lane) => run(dir, ['lane', lane], { hook_event_name: 'SubagentStop', agent_id: id, agent_type: type, stop_hook_active: true });
+  begin('left');
+  begin('gk');
+  w('src/main/Config.java', `class Config { String t = "${tok}"; }\n`);
+  assert.equal(stop('left', 'implementer', 'no-tests')?.decision, 'block');
+  const again = stop('left', 'implementer', 'no-tests');
+  assert.notEqual(again?.decision, 'block', 'sent back once');
+  assert.match(msg(again), /WARNING: implementer left secret or credential patterns in: src\/main\/Config\.java/);
+  assert.ok(!JSON.stringify(again).includes(tok), 'the value itself is never repeated');
+  const gk = stop('gk', 'spec-gatekeeper', 'none');
+  assert.notEqual(gk?.decision, 'block', 'a test run must not block its close (009 D7)');
+  assert.match(msg(gk), /left changes outside its lane: src\/main\/Config\.java/);
+  assert.match(msg(gk), /WARNING: spec-gatekeeper left secret or credential patterns in: src\/main\/Config\.java/);
+});
+// In --team skill-agents and hybrid the writers are roles of the main session, closed by `lane role` or the next call:
+// neither scanned, so a token an implementer role wrote went on to the commit.
+test('#489: the secret scan reads what a role changed, at the call that closes it and at Stop', () => {
+  const { dir } = repo();
+  pass(dir);
+  skillAgentsTeam(dir);
+  const text = `export const t = 'ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}';\n`;
+  const SENT = /^Secret scan: implementer added secret or credential patterns in: src\/key\.js\./;
+  const LEFT = /WARNING: implementer left secret or credential patterns in: src\/key\.js/;
+  putRole(dir, 'implementer');
+  putFile(dir, 'src/key.js', text);
+  const next = skillCall(dir, 'speckit-role-spec-gatekeeper');
+  assert.ok(denied(next), JSON.stringify(next));
+  assert.match(reasonOf(next), SENT);
+  assert.equal(roleRec(dir).role, 'implementer', 'the record stays');
+  const same = skillCall(dir, 'speckit-role-spec-gatekeeper');
+  assert.ok(!denied(same), 'denied once');
+  assert.match(msg(same), LEFT);
+  putRole(dir, 'implementer');
+  const stop = stopRole(dir);
+  assert.equal(stop?.decision, 'block', JSON.stringify(stop));
+  assert.match(stop.reason, SENT);
+  const last = stopRole(dir, { stop_hook_active: true });
+  assert.notEqual(last?.decision, 'block');
+  assert.match(msg(last), LEFT);
+  assert.ok(!hasRole(dir), 'the record is removed');
+  // One that was there when the role started is not this role's.
+  putRole(dir, 'implementer', { dirty: ['src/key.js'] });
+  assert.doesNotMatch(JSON.stringify(stopRole(dir)) ?? '', /secret/i);
+});
+
+// Each value is put together here, so this file holds none for a scanner to find.
+test('#489: the secret scan knows the token forms of GitHub, GitLab, Slack, Google and Stripe, and leaves their names alone', () => {
+  const long = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+  const { dir, write: w } = repo();
+  pass(dir);
+  const stop = (id, text) => {
+    run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, agent_id: id });
+    w('src/main/Config.java', text);
+    const out = run(dir, ['lane', 'no-tests'], { hook_event_name: 'SubagentStop', agent_id: id, agent_type: 'implementer' });
+    fs.rmSync(path.join(dir, 'src', 'main', 'Config.java'));
+    return out;
+  };
+  const secrets = { ghs: `ghs_${long}`, gho: `gho_${long}`, gitlab: `glpat-${long.slice(0, 20)}`, slack: ['xoxb', '123456789012', long.slice(0, 24)].join('-'),
+    google: `AIza${long.slice(0, 35)}`, stripe: ['sk', 'live', long.slice(0, 24)].join('_'), pem: ['-----BEGIN', 'ENCRYPTED PRIVATE', 'KEY-----'].join(' ') };
+  for (const [name, value] of Object.entries(secrets)) {
+    assert.match(stop(`sec-${name}`, `class Config { String t = "${value}"; }\n`)?.reason ?? '', /^Secret scan: implementer added secret or credential patterns in: src\/main\/Config\.java\./, name);
+  }
+  assert.equal(stop('sec-none', `// ghs_ and glpat- tokens, sk_live_ keys, xoxb- and AIza prefixes; sk_test_${long.slice(0, 24)}\n`)?.decision, undefined, 'a prefix alone, or a test key, is no secret');
+});
+
 // #490: inject assigned tasks.md slice and cited spec.md FR definitions at SubagentStart for test-writer and implementer.
 test('#490: SubagentStart injects assigned tasks.md slice for test-writer and implementer, and cited FR lines for test-writer', () => {
   const { dir, write: w } = repo();
@@ -6852,6 +6986,27 @@ test('#492: accepted reports are persisted under reports/<role>.json and automat
   assert.match(metaOf(imStart), /Upstream test-writer report \(RED\):[\s\S]*AssertionError: expected 1 to equal 2/);
 });
 
+// The reports are up to 4,000 characters each, so three of them alone passed the 10,000 at which Claude Code shows 2 KB.
+test('#492: upstream reports that do not fit in a start are named with their file, and the assigned tasks stay whole', () => {
+  const { dir, write: w } = metaRepo();
+  pass(dir);
+  w('CLAUDE.md', 'ROOT FILE\n');
+  fs.mkdirSync(path.join(stateDir(dir), 'reports'), { recursive: true });
+  const put = (role, word, letter) => fs.writeFileSync(path.join(stateDir(dir), 'reports', `${role}.json`),
+    JSON.stringify({ role, feature: 'specs/001-demo', word, text: letter.repeat(4000) }));
+  put('test-writer', 'RED', 'r');
+  put('spec-gatekeeper', 'REJECTED', 'g');
+  put('security-reviewer', 'VERDICT: FAIL', 's');
+  const ctx = ctxOf(dir, 'implementer', 'long492');
+  assert.ok(Buffer.byteLength(ctx) < 10000, `${ctx.length} characters`);
+  assert.equal((ctx.match(/(?:r{4000}|g{4000}|s{4000})/g) ?? []).length, 2, 'two of the three fit whole');
+  const named = /^Upstream [a-z-]+ report \([^)]+\): too long to give here\. Before your first other step, read its `text` in (.+\.json)\.$/m.exec(ctx);
+  assert.ok(named, ctx.slice(0, 600));
+  assert.equal(JSON.parse(fs.readFileSync(named[1], 'utf8')).text.length, 4000, 'the file it names holds the report');
+  assert.match(ctx, /ROOT FILE/);
+  assert.match(ctx, /^- npm test: node --test$/m);
+});
+
 // #493: enforce scoped test execution in worktree implementers and surface single-file test runner in repoMeta.
 test('#493: worktree implementers are denied bare full-suite test commands and allowed scoped test commands; repoMeta surfaces Single test file', () => {
   const { dir } = metaRepo();
@@ -6868,7 +7023,10 @@ test('#493: worktree implementers are denied bare full-suite test commands and a
   run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'implementer', agent_id: 'im493_wt', session_id: 's493' });
 
   // Bare unfiltered full-suite commands are denied in worktree implementer
-  for (const cmd of ['npm test', 'npm run test', 'pnpm test', 'yarn test', 'bun test', 'pytest', 'cargo test', 'node --test']) {
+  for (const cmd of ['npm test', 'npm run test', 'pnpm test', 'yarn test', 'bun test', 'pytest', 'cargo test', 'node --test',
+    // The forms an agent types: its output cut or kept, a variable set for it, npm's short name, a group, a quiet flag.
+    'npm test 2>&1 | tail -20', 'npm test > out.txt 2>&1', 'npm test &> out.txt', 'CI=1 npm test', "env CI='1' FOO=a pytest -q", 'npm t', 'npm run test --silent',
+    '(npm test)', 'cd app && npm test 2>&1', 'npm ci; { npm test; }', 'time npm test', 'cargo test --workspace', 'npm test --']) {
     const out = run(dir, ['gate', 'retries', 'scope', 'no-tests'], {
       hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: cmd },
       agent_id: 'im493_wt', agent_type: 'implementer', session_id: 's493',
@@ -6878,7 +7036,9 @@ test('#493: worktree implementers are denied bare full-suite test commands and a
   }
 
   // Scoped test file commands are allowed in worktree implementer
-  for (const cmd of ['node --test test/a.test.js', 'npm test -- test/a.test.js', 'pytest tests/test_a.py', 'cargo test slice_a']) {
+  for (const cmd of ['node --test test/a.test.js', 'npm test -- test/a.test.js', 'pytest tests/test_a.py', 'cargo test slice_a',
+    'node --test test/a.test.js 2>&1 | tail -20', 'CI=1 npm test -- test/a.test.js > out.txt', 'pytest -q -k slice_a', 'pytest --lf', 'node --test --test-name-pattern=a',
+    'cargo test --test slice_a', 'npm run test:unit', 'npm run typecheck 2>&1', 'echo "npm test"', 'git log --grep "npm test"']) {
     const out = run(dir, ['gate', 'retries', 'scope', 'no-tests'], {
       hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: cmd },
       agent_id: 'im493_wt', agent_type: 'implementer', session_id: 's493',
