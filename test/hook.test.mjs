@@ -6810,6 +6810,12 @@ test('#625: a PASS counts only for the spec its review started from, in the spec
   const result = fresh();
   assert.doesNotMatch(msg(securityReview(result.dir, 'a2', 's1', PASS, { phase: 'phase: result' })) ?? '', /not recorded/);
   assert.ok(denied(arch(result.dir)), 'the result review never passes the spec');
+  // A launch that never started (the user declined it) leaves its record; the next review must not take its phase.
+  const stale = fresh();
+  assert.ok(!denied(run(stale.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: 'security-reviewer', prompt: 'Team: product-owner, architect, implementer, security-reviewer\nphase: spec\nspecs/001-demo' } })));
+  securityReview(stale.dir, 'a8', 's1', PASS, { phase: 'phase: result' });
+  assert.ok(denied(arch(stale.dir)), 'the phase is that of the latest launch');
   const none = fresh();
   assert.match(msg(securityReview(none.dir, 'a3', 's1', PASS, { phase: 'look at it' })), /not recorded.*phase: spec/s);
   assert.ok(denied(arch(none.dir)), 'no phase named');
@@ -6842,6 +6848,17 @@ test('#625: the security-reviewer role is held to the same: the phase, the text 
   say(loose.t, 'VERDICT: PASS once the access rule is written');
   assert.match(whyDenied(arch(loose)), /no final line that is exactly one of: VERDICT: PASS, VERDICT: FAIL/);
   assert.ok(denied(arch(loose)), 'a conditional pass is none, also at the second call');
+  const turned = start('phase: spec\nspecs/001-demo');
+  say(turned.t, 'First pass.\n\nVERDICT: PASS');
+  say(turned.t, 'VERDICT: FAIL because FR-001 names no role');
+  assert.ok(denied(arch(turned)));
+  assert.ok(denied(arch(turned)), 'an earlier PASS does not outlive a later FAIL');
+  const prose = start('The spec phase, spec-gatekeeper included, is over.\nphase: result\nspecs/001-demo');
+  say(prose.t, 'No findings.\n\nVERDICT: PASS');
+  assert.ok(denied(arch(prose, 'VERDICT: PASS\nplan')), 'the phase is a line, not a word in a sentence');
+  const both = start('phase: result\nphase: spec\nspecs/001-demo');
+  say(both.t, 'No findings.\n\nVERDICT: PASS');
+  assert.ok(denied(arch(both, 'VERDICT: PASS\nplan')), 'two phases are none');
   const result = start('phase: result\nspecs/001-demo');
   say(result.t, 'No findings.\n\nVERDICT: PASS');
   assert.ok(denied(arch(result, 'VERDICT: PASS\nplan')), 'the result review never passes the spec');

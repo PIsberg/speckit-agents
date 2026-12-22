@@ -1111,9 +1111,14 @@ const saveReport = (role, feat, word, text) => {
 };
 const specFingerprint = (feat) => createHash('sha256').update(readOr(path.join(root, feat, 'spec.md'), '<missing>').replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
 // #625: what a security review is about, taken when it starts: the phase its launch prompt or `args` names, and the spec.md
-// it reads. As the audit's start record (#77): a verdict stamped at the end would pass text nobody reviewed.
+// it reads. As the audit's start record (#77): a verdict stamped at the end would pass text nobody reviewed. The phase is a
+// line of its own, and two that differ are none.
+const phaseIn = (prompt) => {
+  const named = new Set([...prompt.matchAll(/^[ \t*`-]*phase:[ \t]*(spec|result)[ \t*`.]*\r?$/gim)].map((m) => m[1].toLowerCase()));
+  return named.size === 1 ? [...named][0] : null;
+};
 const securityStart = (feat, prompt) => ({ feature: feat, specFingerprint: feat ? specFingerprint(feat) : null,
-  phase: /\bphase\W{0,4}(spec|result)\b/i.exec(prompt ?? '')?.[1].toLowerCase() ?? null });
+  phase: phaseIn(prompt ?? '') });
 // Record the verdict of a spec review for holdSecuritySpec; returns why a PASS was not, or null. A result review leaves the
 // spec's verdict as it is: its findings are implementer's, and its PASS says nothing about the spec.
 function recordSecurity(who, feat, verdict, start, by) {
@@ -1122,7 +1127,7 @@ function recordSecurity(who, feat, verdict, start, by) {
     : start.feature !== feat || start.specFingerprint !== specFingerprint(feat) ? `${feat}/spec.md changed after it started reading`
       : start.phase !== 'spec' ? 'its launch named no phase' : null;
   if (verdict === 'PASS' && why) {
-    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${why}, so it passes no spec. Run it again with \`phase: spec\` in its prompt before the architect.`;
+    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${why}, so it passes no spec. Run it again with \`phase: spec\` on a line of its own in its prompt before the architect.`;
   }
   writeJsonAtomic(securityFile(feat), { verdict, word: `VERDICT: ${verdict}`, feature: feat, specFingerprint: specFingerprint(feat), head: git(root, 'rev-parse', 'HEAD'), at: new Date().toISOString(), ...by });
   return null;
@@ -1906,10 +1911,10 @@ function lastWord(text) {
   const last = text.trim().split('\n').pop() ?? '';
   return last.replace(/^[\s*>#`]+|[\s*`.]+$/g, '').toUpperCase();
 }
-// The verdict the last of a security review's texts to end on one ends on, or undefined. Exact, as the agent's `ends` asks:
-// "VERDICT: PASS once ..." is none.
+// The verdict of a security review's texts, or undefined: the last of them with a VERDICT line has to end on it exactly, as
+// the agent's `ends` asks. "VERDICT: PASS once ..." is none, and an earlier PASS does not outlive a later line.
 function securityWord(texts) {
-  return /^VERDICT: (PASS|FAIL)$/.exec([...texts].reverse().map(lastWord).find((w) => /^VERDICT: (PASS|FAIL)$/.test(w)) ?? '')?.[1];
+  return /^VERDICT: (PASS|FAIL)$/.exec(lastWord([...texts].reverse().find((t) => verdictIn(t)) ?? ''))?.[1];
 }
 // The last line of a text that is only APPROVED or REJECTED once markdown is stripped, or null: a word
 // inside a sentence is not one.
@@ -1931,7 +1936,8 @@ function recordLaunch(sid, prompt, role = 'implementer') {
   locked(f, () => {
     const prev = readState(f);
     const now = Date.now();
-    const kept = (Array.isArray(prev) ? prev : []).filter((l) => now - Date.parse(l?.at) < 30 * 60_000);
+    const kept = (Array.isArray(prev) ? prev : []).filter((l) => now - Date.parse(l?.at) < 30 * 60_000
+      && !(role === 'security-reviewer' && l.role === role)); // #625: one review at a time, so an older one never started
     writeJsonAtomic(f, [...kept, { role, ...launchOf(prompt), ...(role === 'security-reviewer' ? { phase: securityStart(null, prompt).phase } : {}), at: new Date(now).toISOString() }], 1000);
   });
 }
