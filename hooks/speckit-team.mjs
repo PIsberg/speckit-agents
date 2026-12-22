@@ -3324,10 +3324,10 @@ if (mode === 'ends') {
 // settings.json entry records it here, at SubagentStart, for the lane check at their Stop (#88, #412). Never a decision.
 // The same entry starts every team agent with its session's project, if the launch named one (feature
 // 007): the block goes to the agent as additionalContext. Never a decision.
-// #380: per-agent markers (agents/), per-session records (team/, project/, choice/, tests-held/) and the fast track's start records
-// (patch/) are kept only while a run may still read them. The SubagentStart entry, one process per launch, removes those
-// older than PRUNE_DAYS, at most once a day (a .pruned stamp). Never verdicts/, retries/, ends/ or audit/: they hold a
-// feature's standing. Nothing here may throw, since a hook that crashes fails open.
+// #380: per-agent markers (agents/), per-session records (team/, project/, choice/, tests-held/, launches/, notices/, role/) and
+// the fast track's records (patch/, patch-clean/) are kept only while a run may still read them. The SubagentStart entry, one process per launch, removes those
+// older than PRUNE_DAYS, at most once a day (a .pruned stamp). Never verdicts/, retries/, ends/, audit/, gate-output/, security/ or load/: they
+// hold a feature's standing. Nothing here may throw, since a hook that crashes fails open.
 const PRUNE_DAYS = 30;
 const DAY_MS = 86400000;
 function pruneState(now = Date.now()) {
@@ -3335,7 +3335,7 @@ function pruneState(now = Date.now()) {
   const stamp = path.join(stateDir, '.pruned');
   try { if (now - fs.statSync(stamp).mtimeMs < DAY_MS) return; } catch { /* never pruned here */ }
   const cutoff = now - PRUNE_DAYS * DAY_MS;
-  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'reports', 'tests-held']) {
+  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'patch-clean', 'reports', 'tests-held', 'launches', 'notices', 'role']) {
     let names;
     try { names = fs.readdirSync(path.join(stateDir, d)); } catch { continue; }
     for (const n of names) {

@@ -1639,9 +1639,11 @@ test('#380: SubagentStart prunes per-agent and per-session records older than 30
   const sd = stateDir(dir);
   const old = (Date.now() - 40 * 86400000) / 1000;
   const put = (rel, age) => { const f = path.join(sd, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '{}'); if (age) fs.utimesSync(f, age, age); return f; };
-  const stale = ['agents/a1.ends-ok', 'agents/a1.json', 'team/s0.json', 'project/s0.json', 'choice/s0.json', 'patch/p1.json'].map((r) => put(r, old));
+  const stale = ['agents/a1.ends-ok', 'agents/a1.json', 'team/s0.json', 'project/s0.json', 'choice/s0.json', 'patch/p1.json',
+    'launches/s0.json', 'notices/s0.jsonl', 'role/s0.json', 'role/s0.lane.0123456789abcdef.claim', 'patch-clean/p1.json'].map((r) => put(r, old));
   const fresh = ['agents/a2.result', 'team/s1.json'].map((r) => put(r));
-  const standing = ['verdicts/001-demo.json', 'retries/001-demo.json', 'ends/001-demo.json', 'audit/001-demo.json'].map((r) => put(r, old));
+  const standing = ['verdicts/001-demo.json', 'retries/001-demo.json', 'ends/001-demo.json', 'audit/001-demo.json',
+    'gate-output/001-demo.json', 'security/001-demo.json', 'load/001-demo.json'].map((r) => put(r, old));
   const start = () => run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'test-writer', agent_id: 'tw1', session_id: 's1' });
   assert.equal(start(), null, 'never a decision');
   for (const f of stale) assert.equal(fs.existsSync(f), false, `${f} pruned`);
