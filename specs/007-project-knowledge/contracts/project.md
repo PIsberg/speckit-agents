@@ -106,7 +106,7 @@ block or the instructions into a prompt.
 - A typed `/speckit-team` removes the session's project record, as it removes the team record.
 - `SubagentStart` (the existing `start` entry, matcher widened to the seven roles): with a project
   record for the session, render the block and return it as `additionalContext`; a block that does not fit
-  in Claude Code's 10,000 characters beside the start's others is named by the command that prints it
+  in the host's 10,000 characters (Claude Code, Codex) beside the start's others is named by the command that prints it
   (added 2026-12-22). If rendering
   refuses (the project was removed mid-run), return no context and a `systemMessage` with the
   reason. Never a decision. The lane start record stays limited to product-owner and architect.

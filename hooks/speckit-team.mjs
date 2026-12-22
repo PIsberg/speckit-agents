@@ -3565,7 +3565,7 @@ function upstreamReports(type, launch) {
 // A project's or a module's block with the line that names the command printing it, which every role's scope rule lets
 // it run, for a start that has no room for the block.
 const cliBlock = (kind, name, text) => ({ text, short: `The ${kind} ${name}, which the user chose for this request and which applies to your role, is too long to give here. `
-  + `Before your first other step, run \`node "${process.argv[1].split(path.sep).join('/')}" ${kind} ${name}\` and read its whole output.` });
+  + `Before your first other step, run \`node "${process.argv[1].split(path.sep).join('/')}"${HOST === 'claude' ? '' : ` --host ${HOST}`} ${kind} ${name}\` and read its whole output.` });
 
 if (mode === 'start') {
   pruneState();
@@ -3603,8 +3603,8 @@ if (mode === 'start') {
   const reports = upstreamReports(type, claimedLaunch);
   const writer = HOST === 'claude' && WRITER_AGENTS.includes(type);
   // While the whole is over CONTEXT_ROOM, the longest block that has a short form takes it. The project's instructions
-  // give way first: projectInstructions names its files when they do not fit beside the blocks. Not on another host,
-  // whose limit is not measured.
+  // give way first: projectInstructions names its files when they do not fit beside the blocks. On every host: Codex
+  // cuts the middle out of a context of more than about 10,000 characters (#626, measured on 0.166.0).
   const give = (chosen, quiet) => {
     const parts = [...chosen, { text: meta }, { text: slice }, ...reports].filter((p) => p.text);
     let context;
@@ -3613,7 +3613,7 @@ if (mode === 'start') {
       let instructions = '';
       try { instructions = writer ? projectInstructions(CONTEXT_ROOM - Buffer.byteLength(others) - 2) : ''; } catch { /* starts without them */ }
       context = [instructions, others].filter(Boolean).join('\n\n');
-      if (HOST !== 'claude' || Buffer.byteLength(context) <= CONTEXT_ROOM) break;
+      if (Buffer.byteLength(context) <= CONTEXT_ROOM) break;
       const long = parts.filter((p) => p.short && p.short.length < p.text.length).sort((a, b) => b.text.length - a.text.length)[0];
       if (!long) break;
       long.text = long.short;

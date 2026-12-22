@@ -877,7 +877,7 @@ and conventions, and never your personal `~/.claude/CLAUDE.md`
 Claude Code asks you before it follows an import outside it and the hook cannot ask), and the rules in `.claude/rules/` that name
 no `paths:`, whole, with one line naming each rule that does and its paths, which the agent reads when
 it works on one. Claude Code moves a hook's context of 10,000 characters or more to a file and shows
-its first 2 KB, so when the files do not fit beside the hook's other blocks, the agent gets their names
+its first 2 KB (Codex cuts out its middle), so when the files do not fit beside the hook's other blocks, the agent gets their names
 and sizes to read first instead.
 
 What the architect found is handed on in `tasks.md`: every task names the file and symbol of each
@@ -1255,9 +1255,10 @@ Step 0's `check team --module '<names>'` (with `--project '<name>'` in the same 
 anything is launched, and prints each module's block after the project's. Every launch prompt then carries a
 `Module: <names>` line after `Project:`, never the text. At the launch the hook records the names for the session;
 at `SubagentStart` it gives each module's block, after the project block, to the agents whose role the module names,
-and to no other. Claude Code shows an agent the first 2 KB of a context of 10,000 characters or more, so blocks that do
+and to no other. Claude Code shows an agent the first 2 KB of a context of 10,000 characters or more, and Codex cuts the middle out of one
+([#626](https://github.com/PIsberg/speckit-agents/issues/626)), so blocks that do
 not fit together are given as one line each, the longest first: the agent is told to run
-`node hooks/speckit-team.mjs module <name>` (or `project <name>`) before anything else and read its whole output. The
+`node hooks/speckit-team.mjs module <name>` (or `project <name>`; with `--host codex` before it on Codex) before anything else and read its whole output. The
 shipped `jira` module, 9.3 KB, always comes that way. A module deleted or grown past the limit between the launch and the start is named in a message,
 and the agent starts without it. In `--team skill-agents`, in `--team hybrid` (the writer roles) and in
 `--team noagents` the session holds every module's block and follows a module only while acting as a role it names
@@ -2035,7 +2036,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 1050 tests:
+`npm test` runs 1051 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -2044,7 +2045,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 32 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; what Antigravity's recorded payloads carry; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/modules.test.mjs`](test/modules.test.mjs) | 30 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 11 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
-| [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 15 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 13 of the 15 fail on Windows (12 of 14 elsewhere, where the PowerShell case is skipped), and the other two, the skills loaded and the untrusted hooks, depend on no hook |
+| [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 16 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 13 of the 15 fail on Windows (12 of 14 elsewhere, where the PowerShell case is skipped), and the other two, the skills loaded and the untrusted hooks, depend on no hook |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 186 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 12 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 289 tests under `claude plugin test` |

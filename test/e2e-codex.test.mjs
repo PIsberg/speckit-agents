@@ -256,6 +256,27 @@ test('011 T022 FR-026: on Codex, what the start hook hands a role is in the role
   assert.match(shown(r.requests['e2e impl'][0]), /Repository commands \(speckit-team[^\n]*\n- npm test: node --test e2e-codex-marker/, story(r));
 });
 
+// #626: Codex cuts the middle out of a hook's context of more than about 10,000 characters ("…N tokens truncated…", 9,017
+// whole and 12,000 cut on 0.166.0), so a role lost part of its module without a word. The block that does not fit is
+// named by the command that prints it, and the role's own shell runs that command.
+test('#626: on Codex, a start context too long for Codex names the module\'s command instead of losing its middle', { skip: noCodex, timeout: 180_000 }, async () => {
+  const s = setup();
+  const state = (rel, v) => { const f = path.join(s.repo, '.git', 'speckit-team', rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)); };
+  state('verdicts/001-x.json', { verdict: 'FAIL' });
+  state('reports/spec-auditor.json', { word: 'FAIL', feature: 'specs/001-x', text: `REPORT-START ${'finding '.repeat(400)}REPORT-END` });
+  const hook = s.hook.replaceAll('\\', '/');
+  const r = await session(s, {
+    [MAIN]: [launch('architect', 'e2e arch', { message: 'e2e arch: go\n\nModule: jira' }), waitFor(), say('Main done.')],
+    'e2e arch': [shell(`node "${hook}" --host codex module jira`), say('Read it.')],
+  });
+  assert.ok(r.requests['e2e arch'].length >= 2, story(r));
+  const first = shown(r.requests['e2e arch'][0]);
+  assert.doesNotMatch(first, /tokens truncated/, `Codex cut the start context: ${story(r)}`);
+  assert.match(first, /REPORT-START [^\n]*REPORT-END/, story(r));
+  assert.ok(first.includes(`run \`node "${hook}" --host codex module jira\` and read its whole output`), `the module's command: ${first.slice(-3000)}`);
+  assert.match(shown(r.requests['e2e arch'][1]), /Module jira/i, `the role may run it: ${story(r)}`);
+});
+
 test('011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell', { skip: noCodex, timeout: 330_000 }, async () => {
   const s = setup();
   recordPass(s);
