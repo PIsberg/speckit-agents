@@ -1914,7 +1914,7 @@ function lastWord(text) {
 // The verdict of a security review's texts, or undefined: the last of them with a VERDICT line has to end on it exactly, as
 // the agent's `ends` asks. "VERDICT: PASS once ..." is none, and an earlier PASS does not outlive a later line.
 function securityWord(texts) {
-  return /^VERDICT: (PASS|FAIL)$/.exec(lastWord([...texts].reverse().find((t) => verdictIn(t)) ?? ''))?.[1];
+  return /^VERDICT: (PASS|FAIL)$/.exec(lastWord([...texts].reverse().find((t) => t.split('\n').some((l) => lastWord(l).startsWith('VERDICT'))) ?? ''))?.[1];
 }
 // The last line of a text that is only APPROVED or REJECTED once markdown is stripped, or null: a word
 // inside a sentence is not one.

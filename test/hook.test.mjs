@@ -6853,6 +6853,10 @@ test('#625: the security-reviewer role is held to the same: the phase, the text 
   say(turned.t, 'VERDICT: FAIL because FR-001 names no role');
   assert.ok(denied(arch(turned)));
   assert.ok(denied(arch(turned)), 'an earlier PASS does not outlive a later FAIL');
+  const ticked = start('phase: spec\nspecs/001-demo');
+  say(ticked.t, 'First pass.\n\nVERDICT: PASS');
+  say(ticked.t, 'C1: no access rule.\n\n`VERDICT: FAIL`');
+  assert.ok(denied(arch(ticked)), 'nor one in backticks');
   const prose = start('The spec phase, spec-gatekeeper included, is over.\nphase: result\nspecs/001-demo');
   say(prose.t, 'No findings.\n\nVERDICT: PASS');
   assert.ok(denied(arch(prose, 'VERDICT: PASS\nplan')), 'the phase is a line, not a word in a sentence');
