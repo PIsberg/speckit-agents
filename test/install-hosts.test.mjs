@@ -490,3 +490,158 @@ test('011 T031 US4-2 US4-3: the installed Antigravity hooks hold a role to its l
   assert.equal(write('src/main/New.java').decision, 'deny');
   assert.equal(write('specs/001-demo/plan.md').decision, 'allow');
 });
+
+// ---- 011 T033: in force, experimental, and the edges on Antigravity (contracts/hosts.md section 4) ----------------
+const BIN = tmp('skih-agybin-');
+const agyVersion = (version) => { fs.writeFileSync(path.join(BIN, 'agy.cmd'), version === null ? '@exit /b 1\r\n' : `@echo agy ${version}\r\n`); fs.writeFileSync(path.join(BIN, 'agy'), version === null ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\necho agy ${version}\n`, { mode: 0o755 }); };
+const PINNED = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).config.antigravity;
+function agyTeam() {
+  agyVersion(PINNED);
+  const dir = path.join(tmp(), 'config');
+  assert.equal(agyInstall(dir).status, 0);
+  const hook = path.join(dir, 'hooks', 'speckit-team.mjs');
+  const r = repo();
+  const PATH = `${BIN}${path.delimiter}${process.env.PATH}`;
+  const check = (...args) => { const c = spawnSync(process.execPath, [hook, '--host', 'antigravity', 'check', ...args], { cwd: r.dir, encoding: 'utf8', env: { ...process.env, PATH, Path: PATH, SPECKIT_TEAM_LAUNCH_WAIT_MS: '300' } }); return { status: c.status, out: `${c.stdout}${c.stderr}` }; };
+  const fire = (role, p) => { const c = spawnSync(process.execPath, [hook, '--host', 'antigravity', ...(role ? ['--role', role] : []), 'role'], { encoding: 'utf8', cwd: r.dir,
+    input: JSON.stringify({ conversationId: 'root1', rootConversationId: 'root1', cwd: r.dir, workspacePaths: [r.dir], ...p }) }); assert.equal(c.status, 0, c.stderr); return JSON.parse(c.stdout); };
+  const launch = (role, p = {}) => fire(null, { hookEventName: 'PreToolUse', toolCall: { name: 'invoke_subagent', args: { TypeName: role, Prompt: 'Idea: x', Role: 'r' } }, ...p });
+  const start = (role, id, p = {}) => fire(role, { hookEventName: 'SessionStart', conversationId: id, ...p });
+  return { dir, hook, repo: r, check, fire, launch, start, launched: path.join(r.dir, '.git', 'speckit-team', 'launched') };
+}
+
+test('011 T033 FR-015: on Antigravity, check stops the run when an installed agent, its hooks file or the hook group is missing or changed', () => {
+  const t = agyTeam();
+  const ok = t.check('team');
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.out, /experimental/);
+  const broken = (rel, change, said) => {
+    const f = path.join(t.dir, rel); const was = fs.readFileSync(f, 'utf8');
+    if (change === null) fs.rmSync(f); else fs.writeFileSync(f, change(was));
+    const c = t.check('team');
+    fs.writeFileSync(f, was);
+    assert.equal(c.status, 1, `${rel}: ${c.out}`);
+    assert.match(c.out, said, rel);
+    assert.match(c.out, /node install\.mjs --host antigravity/, rel);
+  };
+  broken('agents/implementer.md', (s) => s.replace('hooks:\n  - ./implementer-hooks.json\n', ''), /agents\/implementer\.md/);
+  broken('agents/implementer-hooks.json', null, /agents\/implementer-hooks\.json/);
+  broken('agents/architect-hooks.json', () => '{}\n', /agents\/architect-hooks\.json/);
+  broken('hooks.json', () => '{}\n', /hooks\.json/);
+  broken('hooks.json', (s) => { const o = JSON.parse(s); o['speckit-agents'].enabled = false; return JSON.stringify(o); }, /hooks\.json/);
+  broken('hooks.json', () => '{ not json', /hooks\.json/);
+  broken('hooks/speckit-agents.install.json', null, /install record/);
+  // The user's own group beside it changes nothing.
+  const own = JSON.parse(read(t.dir, 'hooks.json'));
+  fs.writeFileSync(path.join(t.dir, 'hooks.json'), JSON.stringify({ mine: { Stop: [{ command: 'x' }] }, ...own }));
+  assert.equal(t.check('team').status, 0);
+});
+
+test('011 T033 FR-015 FR-016: on Antigravity, check refuses a release older than the one checked, warns of a newer one and says when it cannot tell', () => {
+  const t = agyTeam();
+  agyVersion('1.5.19');
+  const old = t.check('team');
+  assert.equal(old.status, 1, old.out);
+  assert.match(old.out, new RegExp(`1\\.5\\.19 is older than ${PINNED.replaceAll('.', '\\.')}`));
+  agyVersion('99.0.0');
+  const newer = t.check('team');
+  assert.equal(newer.status, 0, newer.out);
+  assert.match(newer.out, /^newer: antigravity 99\.0\.0 is newer than /m);
+  agyVersion(null);
+  const none = t.check('team');
+  assert.equal(none.status, 0, none.out);
+  assert.match(none.out, /^note: .*agy --version/m);
+});
+
+test('011 T033: check names a repository whose Spec Kit was set up for another assistant, and what to do', () => {
+  const t = agyTeam();
+  const as = (installed) => t.repo.write('.specify/integration.json', JSON.stringify({ installed_integrations: installed, integration: installed[0] }));
+  as(['claude']);
+  const c = t.check('team');
+  assert.equal(c.status, 0, c.out);
+  assert.match(c.out, /^note: .*Spec Kit.*claude.*specify init --here --integration agy/m);
+  as(['claude', 'agy']);
+  assert.doesNotMatch(t.check('team').out, /integration agy/);
+  t.repo.write('.specify/integration.json', '{ not json');
+  assert.equal(t.check('team').status, 0, 'one it cannot read says nothing');
+});
+
+test('011 T033: on Antigravity a launch is refused when the role\'s own hooks file is missing or not the installed one', () => {
+  const t = agyTeam();
+  assert.equal(t.launch('product-owner').decision, 'allow');
+  const f = path.join(t.dir, 'agents', 'product-owner-hooks.json'); const was = fs.readFileSync(f, 'utf8');
+  for (const change of [() => fs.rmSync(f), () => fs.writeFileSync(f, '{}')]) {
+    change();
+    const r = t.launch('product-owner');
+    assert.equal(r.decision, 'deny');
+    assert.match(r.reason, /product-owner-hooks\.json/);
+  }
+  fs.writeFileSync(f, was);
+  assert.equal(t.launch('product-owner').decision, 'allow');
+  assert.equal(t.launch('probe-role').decision, 'allow', 'an agent that is not the team\'s is left alone');
+});
+
+test('011 T033 FR-020: on Antigravity, check launch passes only when the launched role\'s own hooks left a record since it was asked for', () => {
+  const t = agyTeam();
+  assert.equal(t.check('launch').status, 1, 'nothing launched');
+  t.launch('product-owner');
+  const silent = t.check('launch');
+  assert.equal(silent.status, 1, silent.out);
+  assert.match(silent.out, /product-owner/);
+  assert.match(silent.out, /no guardrail/);
+  t.start('product-owner', 'c1');
+  const ok = t.check('launch');
+  assert.equal(ok.status, 0, ok.out);
+  // A second launch of the role needs a record of its own.
+  t.launch('product-owner');
+  assert.equal(t.check('launch').status, 1, 'the first one\'s record is older');
+  t.start('product-owner', 'c2');
+  assert.equal(t.check('launch').status, 0);
+  // One of another build, as from hooks of an earlier install, is none.
+  const f = path.join(t.launched, 'root1', 'c2.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), build: '000000000000' }));
+  assert.equal(t.check('launch').status, 1);
+  t.start('product-owner', 'c3');
+  assert.equal(t.check('launch').status, 0);
+  // A launch the gate refused was never asked for: this one names no phase of the security review.
+  const noPhase = { toolCall: { name: 'invoke_subagent', args: { TypeName: 'security-reviewer', Prompt: 'Team: product-owner, security-reviewer\ngo' } } };
+  assert.equal(t.launch('security-reviewer', noPhase).decision, 'deny');
+  assert.equal(t.check('launch').status, 0);
+  // Two sessions that launched just now cannot be told apart by a command with no payload.
+  t.launch('product-owner', { conversationId: 'root2', rootConversationId: 'root2' });
+  t.start('product-owner', 'c4', { rootConversationId: 'root2' });
+  const two = t.check('launch');
+  assert.equal(two.status, 1);
+  assert.match(two.out, /two sessions/);
+  // An older one is over.
+  const old = new Date(Date.now() - 11 * 60_000).toISOString();
+  const asked = path.join(t.launched, 'root1', 'asked-product-owner.json');
+  fs.writeFileSync(asked, JSON.stringify({ ...JSON.parse(fs.readFileSync(asked, 'utf8')), at: old }));
+  assert.equal(t.check('launch').status, 0);
+});
+
+test('011 T033: check launch is Antigravity\'s, and the records of a session long over are cleared', () => {
+  const c = codexTeam();
+  const r = spawnSync(process.execPath, [c.hook, '--host', 'codex', 'check', 'launch'], { cwd: c.repo.dir, encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /antigravity/i);
+  const t = agyTeam();
+  const state = path.join(t.repo.dir, '.git', 'speckit-team');
+  const long = new Date(Date.now() - 40 * 86_400_000);
+  for (const rel of ['launched/gone/asked-architect.json', 'launched/gone/c0.json', 'typed/gone.json']) {
+    fs.mkdirSync(path.dirname(path.join(state, rel)), { recursive: true });
+    fs.writeFileSync(path.join(state, rel), '{}');
+    fs.utimesSync(path.join(state, rel), long, long);
+  }
+  t.launch('product-owner'); t.start('product-owner', 'c1');
+  assert.ok(!fs.existsSync(path.join(state, 'launched', 'gone')));
+  assert.ok(!fs.existsSync(path.join(state, 'typed', 'gone.json')));
+  assert.ok(fs.existsSync(path.join(t.launched, 'root1', 'c1.json')));
+});
+
+test('011 T033 FR-025: the Antigravity notes tell a role to stop on a hook command that cannot run, and a gate that cannot run is reported as not run', () => {
+  const dir = path.join(tmp(), 'config');
+  assert.equal(agyInstall(dir).status, 0);
+  for (const role of ['product-owner', 'architect', 'spec-auditor']) assert.match(read(dir, `agents/${role}.md`), /If a `node` command these instructions name cannot run in your shell, stop and report that/, role);
+  assert.match(read(dir, 'agents/spec-gatekeeper.md'), /A gate of the repository whose command cannot run is reported as not run, never as passed/);
+});

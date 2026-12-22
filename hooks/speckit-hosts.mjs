@@ -17,11 +17,13 @@ import path from 'node:path';
 // hook's `phase` command reads (Codex: measured on Spec Kit 1.2.5, 2026-11-29; Antigravity the same release, 2026-12-22).
 // Absent: Claude Code's place only.
 // namesSession: a payload always tells the main session from an agent, so a call with no role is the main session's.
+// roleHooks: each agent carries its own hooks file, so the hook compares those files with the install and sees each start.
+// floor: the release the hooks were checked on is the oldest supported (plan D6).
 // ownTools: tools of the host's own that no `tools:` list names and a role keeps (research.md R25).
 export const HOSTS = {
   claude: { explicitAllow: false, rewrites: true, skillHooks: true },
   codex: { explicitAllow: false, rewrites: false, skillHooks: false, specKit: { integration: 'codex', skills: '.agents/skills' } },
-  antigravity: { explicitAllow: true, rewrites: true, skillHooks: false, namesSession: true, specKit: { integration: 'agy', skills: '.agents/skills' },
+  antigravity: { explicitAllow: true, rewrites: true, skillHooks: false, namesSession: true, roleHooks: true, floor: true, specKit: { integration: 'agy', skills: '.agents/skills' },
     ownTools: ['send_message', 'manage_task', 'list_resources', 'read_resource'] },
 };
 

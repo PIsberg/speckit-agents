@@ -239,7 +239,11 @@ if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].i
 let event = input.hook_event_name;
 // What the hook answers with, as its host reads it: Claude Code's JSON unless another host was named.
 const answerText = (obj) => (hostEdge ? hostEdge.toHost(HOST, event, obj) : JSON.stringify(obj));
-const sayAnswer = (obj) => { const text = answerText(obj); hostAnswered = true; if (text) process.stdout.write(text); };
+let refusedCall = false;
+const sayAnswer = (obj) => {
+  const text = answerText(obj); hostAnswered = true; refusedCall = obj?.hookSpecificOutput?.permissionDecision === 'deny' || obj?.decision === 'block';
+  if (text) process.stdout.write(text);
+};
 if (hostEdge?.HOSTS[HOST].explicitAllow && !CLI) {
   process.on('exit', (code) => {
     if (hostAnswered || code !== 0) return;
@@ -712,6 +716,17 @@ function readState(f) {
 }
 
 
+// What is wrong with the agent and hooks files of these roles in an install folder, against the hashes its record holds; null
+// for nothing. For a host whose roles carry their own hooks (Antigravity).
+function roleFilesProblem(home, build, roles) {
+  const rec = readState(path.join(home, 'hooks', 'speckit-agents.install.json'));
+  if (!rec || typeof rec !== 'object' || !rec.files || typeof rec.files !== 'object' || rec.build !== build) return 'the install record (hooks/speckit-agents.install.json) is missing, unreadable or of another build';
+  const bad = roles.flatMap((r) => [`agents/${r}.md`, `agents/${r}-hooks.json`]).filter((rel) => {
+    try { return createHash('sha256').update(fs.readFileSync(path.join(home, rel))).digest('hex') !== rec.files[rel]; } catch { return true; }
+  });
+  return bad.length ? `${bad.join(', ')} ${bad.length > 1 ? 'are' : 'is'} missing or not as installed` : null;
+}
+
 // 011 FR-007: `role`, the one command of a host whose hooks are global to every session and cannot be tied to an
 // agent (Codex). It finds the acting role in the payload's agent_type and runs the commands that role's Claude Code
 // frontmatter has for the event, and for every caller the commands Claude Code's settings.json gets; both come from
@@ -743,6 +758,25 @@ if (mode === 'role' && !inputProblem) {
     const launching = str(input.tool_input?.subagent_type);
     if ((teamAgents.includes(launching) && input.tool_input?.fork_context === true) || (!launching && teamAgents.includes(acting))) {
       deny(`speckit-team: ${launching ?? acting} starts from its prompt, not from this conversation: launch it with its agent type and without fork_context.`);
+    }
+  }
+  // 011 FR-020: on Antigravity a role's rules are in a hooks file of its own, and one that is not there, or fails, is
+  // skipped without a sign (R21). So a launch goes only while the role's files are the installed ones, and leaves a note
+  // that it was asked for, once nothing refused it; the role's own start leaves another. `check launch` compares them.
+  if (hostEdge?.HOSTS[HOST].roleHooks && SESSION_ID.test(str(input.session_id) ?? '')) {
+    const launching = event === 'PreToolUse' && !acting && input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
+    const noted = (name, role) => {
+      const f = path.join(commonDir, 'speckit-team', 'launched', input.session_id, `${name}.json`);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, JSON.stringify({ role, build: selfBuild, at: new Date().toISOString() }));
+    };
+    if (teamAgents.includes(launching)) {
+      const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
+      if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
+      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}`, launching); } catch { /* check launch then finds no launch, and stops the run */ } } });
+    }
+    if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
+      try { noted(keyOf(agentId), acting); } catch { /* the same */ }
     }
   }
   // FR-015: the first step of both pipeline skills is a shell call of this hook's `check`. When the host's hooks are
@@ -2181,11 +2215,37 @@ function repoState() {
   } else if (feat) out.push(`state: feature ${feat} (${featureCheckpoint(feat)})`);
   return out;
 }
+// 011 FR-020, `check launch`: whether the hooks of the role launched just now run. It has no payload, so it reads the
+// session with the newest launch, and with two that launched in the last ten minutes it cannot tell which is its own.
+function checkLaunch(build) {
+  if (!hostEdge?.HOSTS[HOST].roleHooks) projectRefuse('launch is for --host antigravity, where each role carries its own hooks.');
+  const dir = path.join(stateDir, 'launched');
+  const NEAR_MS = 10 * 60_000;
+  const read = (sid) => { try { return fs.readdirSync(path.join(dir, sid)).map((n) => ({ sid, n, ...readState(path.join(dir, sid, n)) })).map((r) => ({ ...r, t: Date.parse(r.at) })).filter((r) => r.role && r.t); } catch { return []; } };
+  let sids = []; try { sids = fs.readdirSync(dir); } catch { /* none */ }
+  const asked = sids.flatMap(read).filter((r) => r.n.startsWith('asked-')).sort((a, b) => b.t - a.t);
+  if (!asked.length) projectRefuse('no launch of a team role is on record: the launch was refused, or the team\'s hooks are not in force and no guardrail holds. Launch nothing more; run the first step\'s check and show its output.');
+  const recent = asked.filter((r) => r.sid === asked[0].sid ? asked[0].t - r.t < NEAR_MS : Date.now() - r.t < NEAR_MS);
+  if (new Set(recent.map((r) => r.sid)).size > 1) projectRefuse('two sessions launched a team role in this repository in the last 10 minutes, so this one\'s cannot be told apart. Run one at a time: stop the role, and start again when the other is done.');
+  // A role starts a moment after its launch, so its record is waited for: 20 s, or less where a test says so.
+  const asks = Number(process.env.SPECKIT_TEAM_LAUNCH_WAIT_MS);
+  const until = Date.now() + (asks > 0 ? Math.min(asks, 20_000) : 20_000);
+  let missing;
+  for (;;) {
+    const starts = read(asked[0].sid).filter((r) => !r.n.startsWith('asked-') && r.build === build);
+    missing = recent.filter((a) => !starts.some((r) => r.role === a.role && r.t >= a.t)).map((a) => a.role);
+    if (!missing.length || Date.now() >= until) break;
+    pause(200);
+  }
+  if (missing.length) projectRefuse(`${missing.join(', ')}: its own hooks left no sign of a start, so it runs with no guardrail. Stop it, take none of its work, and show the user this line.`);
+  projectSay(`speckit-team: check launch: ok, the hooks of ${recent.map((a) => a.role).join(', ')} are in force.`, 0);
+}
 if (mode === 'check') {
   const self = STAMP.exec(readOr(fileURLToPath(import.meta.url), ''));
   if (!self) projectRefuse('this hook is not an installed copy (it carries no build stamp). Install the team with node install.mjs and run the skill from it.');
   const [, version, build] = self;
   // #338: `check [team] --project <name>` also prints the project mode's block, so a skill's first step is one call.
+  if (args[0] === 'launch' && args.length === 1) checkLaunch(build);
   const team = args[0] === 'team';
   const rest = args.slice(team ? 1 : 0);
   // 014: --project <name> and --module <name>[,<name>...], in any order, each at most once (contracts/module.md C5).
@@ -2250,6 +2310,21 @@ if (mode === 'check') {
           + 'If they are trusted, see that codex features list shows hooks as true. Then run this again.');
       }
     }
+    const again = `Reinstall the team: node install.mjs --host ${HOST}.`;
+    if (hostEdge.HOSTS[HOST].roleHooks) {
+      hostLines.push(`experimental: the team on ${HOST} is experimental; docs/hosts.md of the speckit-agents repo says what holds there.`);
+      const bad = roleFilesProblem(TEAM_DIR, build, [...TEAM_ROLES, 'patcher']);
+      if (bad) problems.push(`${bad}, so a role would run without its guardrails. ${again}`);
+      const entries = readState(path.join(TEAM_DIR, 'hooks', 'speckit-agents.install.json'))?.hookEntries;
+      const group = readState(path.join(TEAM_DIR, 'hooks.json'))?.['speckit-agents'];
+      if (!group || !entries || JSON.stringify(group) !== JSON.stringify(entries)) problems.push(`the speckit-agents group of ${here}/hooks.json is missing or not as installed, so neither a launch nor a typed command is checked. ${again}`);
+    }
+    // The repository's Spec Kit, set up for another assistant only: its skills lie where this host does not look.
+    const kit = hostEdge.HOSTS[HOST].specKit?.integration;
+    const setUp = readState(path.join(root, '.specify', 'integration.json'))?.installed_integrations;
+    if (kit && Array.isArray(setUp) && setUp.length && setUp.every((x) => typeof x === 'string') && !setUp.includes(kit)) {
+      notes.push(`note: this repository's Spec Kit is set up for ${setUp.join(', ')}, not for ${HOST}, so its own commands are missing here: run specify init --here --integration ${kit}.`);
+    }
     // One line per reason, with every rule it covers.
     const weaker = new Map();
     for (const g of hostEdge.GUARDRAILS ?? []) {
@@ -2269,7 +2344,11 @@ if (mode === 'check') {
         env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } }).stdout ?? '')?.[0] ?? null;
     } catch { /* not on PATH */ }
     const [a, b] = [parts(installed), parts(pinned)];
-    if (a && b && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
+    const ahead = a && b ? a[0] - b[0] || a[1] - b[1] || a[2] - b[2] : null;
+    if (ahead > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
+    // Plan D6: an older Antigravity lets a call through, or refuses it, on other answers than the ones checked.
+    if (hostEdge.HOSTS[HOST].floor && ahead < 0) problems.push(`${HOST} ${installed} is older than ${pinned}, the oldest release the team's hooks are known to work on. Update it, then run this again.`);
+    if (hostEdge.HOSTS[HOST].floor && ahead === null) notes.push(`note: agy --version gave no version, so whether this release is one the hooks were checked on (${pinned ?? 'unknown'} or newer) is not known.`);
   }
   if (problems.length) projectSay(problems.map((p) => `speckit-team: check: ${p}`).join('\n'), 1);
   const shown = flags['--project'] !== undefined ? renderProject(flags['--project']) : null;
@@ -3466,18 +3545,21 @@ if (mode === 'ends') {
 // hold a feature's standing. Nothing here may throw, since a hook that crashes fails open.
 const PRUNE_DAYS = 30;
 const DAY_MS = 86400000;
+// 011: one folder a session under launched/, each pruned as the flat ones are and dropped when it is empty.
+const launchedDirs = () => { try { return fs.readdirSync(path.join(stateDir, 'launched')).map((d) => `launched/${d}`); } catch { return []; } };
 function pruneState(now = Date.now()) {
   if (!fs.existsSync(stateDir)) return;
   const stamp = path.join(stateDir, '.pruned');
   try { if (now - fs.statSync(stamp).mtimeMs < DAY_MS) return; } catch { /* never pruned here */ }
   const cutoff = now - PRUNE_DAYS * DAY_MS;
-  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'patch-clean', 'reports', 'tests-held', 'launches', 'notices', 'role']) {
+  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'patch-clean', 'reports', 'tests-held', 'launches', 'notices', 'role', 'typed', ...launchedDirs()]) {
     let names;
     try { names = fs.readdirSync(path.join(stateDir, d)); } catch { continue; }
     for (const n of names) {
       const f = path.join(stateDir, d, n);
       try { const s = fs.lstatSync(f); if (s.isFile() && s.mtimeMs < cutoff) fs.rmSync(f, { force: true }); } catch { /* the next file */ }
     }
+    if (d.startsWith('launched/')) { try { fs.rmdirSync(path.join(stateDir, d)); } catch { /* still in use */ } }
   }
   try {
     const st = fs.lstatSync(activityFile);
