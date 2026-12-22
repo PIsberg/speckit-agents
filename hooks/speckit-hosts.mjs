@@ -6,6 +6,7 @@
 // claude, so a Claude Code install neither has nor needs this file. What each host does, with its source:
 // specs/011-codex-agy-hosts/research.md; both directions: specs/011-codex-agy-hosts/contracts/hosts.md section 3.
 
+import fs from 'node:fs';
 import path from 'node:path';
 
 // explicitAllow: the host reads an empty answer as a refusal, so every path with no objection must say allow.
@@ -13,11 +14,15 @@ import path from 'node:path';
 // skillHooks: a skill may declare hooks of its own, which is where --team skill-agents and --team hybrid keep a
 // role's rules; where it may not, the hook stops a request typed with either.
 // specKit: the Spec Kit integration of the host and where it lays Spec Kit's own skills in a repository, which the
-// hook's `phase` command reads (Codex: measured on Spec Kit 1.2.5, 2026-11-29). Absent: Claude Code's place only.
+// hook's `phase` command reads (Codex: measured on Spec Kit 1.2.5, 2026-11-29; Antigravity the same release, 2026-12-22).
+// Absent: Claude Code's place only.
+// namesSession: a payload always tells the main session from an agent, so a call with no role is the main session's.
+// ownTools: tools of the host's own that no `tools:` list names and a role keeps (research.md R25).
 export const HOSTS = {
   claude: { explicitAllow: false, rewrites: true, skillHooks: true },
   codex: { explicitAllow: false, rewrites: false, skillHooks: false, specKit: { integration: 'codex', skills: '.agents/skills' } },
-  antigravity: { explicitAllow: true, rewrites: true, skillHooks: false },
+  antigravity: { explicitAllow: true, rewrites: true, skillHooks: false, namesSession: true, specKit: { integration: 'agy', skills: '.agents/skills' },
+    ownTools: ['send_message', 'manage_task', 'list_resources', 'read_resource'] },
 };
 
 // The files a Codex patch names: every `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:`
@@ -68,9 +73,9 @@ function shellPatch(command) {
 // inside the session's; nothing when it is the session's own; `unreadable` when it is anywhere else, is not text, or
 // is named twice. The session's folder stays the one the hook finds its repository from, whatever a call names: a
 // role must not choose the repository it is judged in (a nested one has no audit record and no lane).
-function folderOf(raw, ti) {
+function folderOf(raw, ti, keys = ['workdir', 'cwd', 'dir']) {
   if (!isObject(ti)) return {};
-  const named = ['workdir', 'cwd', 'dir'].filter((k) => ti[k] !== undefined && ti[k] !== null && ti[k] !== '');
+  const named = keys.filter((k) => ti[k] !== undefined && ti[k] !== null && ti[k] !== '');
   if (!named.length) return {};
   const base = typeof raw.cwd === 'string' && raw.cwd ? path.resolve(raw.cwd) : null;
   if (named.length > 1 || typeof ti[named[0]] !== 'string' || !base) return { unreadable: true };
@@ -139,11 +144,128 @@ function fromCodex(raw, platform) {
   return raw;
 }
 
-// A host's payload in Claude Code's shape. Antigravity's translation lands with its pull request (011 T030).
-export function fromHost(host, raw, platform = process.platform) {
-  return host === 'codex' && isObject(raw) ? fromCodex(raw, platform) : raw;
+// ---- Antigravity (011 T030; research.md R21 to R33, measured on 1.6.1) ----
+// The steps of a conversation's transcript, or null when it cannot be read. A line still being written is left out.
+function stepsOf(file) {
+  if (typeof file !== 'string' || !file) return null;
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  return text.split('\n').flatMap((l) => { try { const s = JSON.parse(l); return isObject(s) ? [s] : []; } catch { return []; } });
+}
+const isTyped = (s) => s.source === 'USER_EXPLICIT' && s.type === 'USER_INPUT';
+// A typed step's own key: its index with its time, since a conversation taken back a few steps uses an index again.
+const keyOfStep = (s) => `step-${s.step_index} ${s.created_at ?? ''}`.trim();
+// The step the user typed that this model call answers: its key; null when the call answers something else (a role's
+// message, the model's own tool call); undefined when the transcript does not say. A step a hook injected
+// (SYSTEM_SDK) is read past: a SessionStart hook of the user's own puts one after the first prompt.
+function typedStep(steps, before) {
+  if (!steps || !Number.isInteger(before)) return undefined;
+  const at = new Map(steps.map((s) => [s.step_index, s]));
+  for (let i = before - 1; i >= 0; i--) {
+    const s = at.get(i);
+    if (!s) return undefined;
+    if (s.source !== 'SYSTEM_SDK') return isTyped(s) ? keyOfStep(s) : null;
+  }
+  return undefined;
+}
+// The user's turn, for the hook's "has the user answered since": the last step they typed.
+const turnOf = (steps) => { const s = steps?.findLast(isTyped); return s ? { prompt_id: keyOfStep(s) } : {}; };
+// The last text of a role, which is what the host hands its parent when it goes idle (R26); a Stop payload has none.
+// Whether the transcript already holds the closing text when the Stop hook runs is not measured, so an unfinished
+// one is read again for up to a second.
+function lastText(file) {
+  const said = (s) => s.source === 'MODEL' && s.type === 'PLANNER_RESPONSE';
+  for (const until = Date.now() + 1000; ;) {
+    const steps = stepsOf(file);
+    const closed = steps?.findLast((s) => s.source === 'MODEL');
+    if (!steps || (closed && said(closed) && closed.content && !closed.tool_calls?.length) || Date.now() >= until) {
+      return steps?.findLast((s) => said(s) && typeof s.content === 'string' && s.content.trim())?.content;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+// A tool call by the name and the input the hook reads. `write_file`, `read_file`, `run_command`, `invoke_subagent` and
+// `send_message` were recorded; any other tool that by its name changes files is judged by the paths it names, and one
+// that names none is unreadable. A name this does not know stays as it is, so a role's tools line refuses it.
+const AGY_FOLDER = ['Cwd', 'cwd', 'WorkingDirectory', 'WorkDir', 'Dir'];
+function agyTool(raw, parent, platform) {
+  const call = isObject(raw.toolCall) ? raw.toolCall : {};
+  const name = typeof call.name === 'string' ? call.name : '';
+  const args = isObject(call.args) ? call.args : {};
+  const text = (v) => typeof v === 'string' && v !== '';
+  const id = text(call.id) ? { tool_use_id: call.id } : {};
+  if (name === 'run_command') {
+    const out = { ...id, tool_name: 'Bash', tool_input: { command: args.CommandLine } };
+    if (!text(args.CommandLine)) return { ...out, host_unreadable: 'the command of a run_command call' };
+    const folder = folderOf(raw, args, AGY_FOLDER);
+    if (folder.unreadable || folder.dir) return { ...out, host_unreadable: 'a shell command run from another folder than the session\'s (run it from the repository\'s folder)' };
+    return platform === 'win32' ? { ...out, tool_shell: 'powershell' } : out;
+  }
+  if (name === 'write_file' || name === 'read_file') {
+    const out = { ...id, tool_name: name === 'write_file' ? 'Write' : 'Read', tool_input: { file_path: args.Path, ...(name === 'write_file' ? { content: args.Content } : {}) } };
+    return text(args.Path) ? out : { ...out, host_unreadable: `the path of a ${name} call` };
+  }
+  if (name === 'invoke_subagent') {
+    const out = { ...id, tool_name: 'Agent', tool_input: { subagent_type: args.TypeName, prompt: args.Prompt, description: args.Role } };
+    return text(args.TypeName) ? out : { ...out, tool_input: { raw: JSON.stringify(args) }, host_unreadable: 'the agent an invoke_subagent call names' };
+  }
+  // A message to the conversation that launched the role is its report, before the parent has it (R26).
+  if (name === 'send_message' && parent !== null && (args.Recipient === parent || !text(args.Recipient))) {
+    return { ...id, tool_name: 'SubagentHandback', tool_input: { message: args.Message } };
+  }
+  // Its arguments for typing into a running command were not recorded, so any text beside the action and the task counts.
+  if (name === 'manage_task' && Object.entries(args).some(([k, v]) => !/^(Action|TaskId|toolSummary)$/.test(k) && (typeof v === 'string' ? v !== '' : isObject(v) || Array.isArray(v)))) {
+    return { ...id, tool_name: name, tool_family: 'Bash', tool_input: args, host_typed: true };
+  }
+  if (/write|edit|create|replace|delete|remove|move|rename|copy|patch|notebook/i.test(name)) {
+    const paths = Object.entries(args).filter(([k]) => /path|file|target|dest|source/i.test(k)).map(([, v]) => v);
+    return paths.length && paths.every(text) ? { ...id, tool_name: 'Edit', tool_input: { file_paths: paths } }
+      : { ...id, tool_name: 'Edit', tool_input: {}, host_unreadable: `the paths of a ${name} call` };
+  }
+  return { ...id, tool_name: name || undefined, tool_input: args };
+}
+// The payload names no agent (R24): `role` is the `--role` the installer wrote into that agent's own hook commands.
+// Without one the call came through an always-on entry, which also fires inside a launched agent (R23), where the two
+// ids differ; that agent's own entries decide there, so `host_skip` tells the hook to make no decision.
+function fromAntigravity(raw, platform, role) {
+  const event = raw.hookEventName;
+  const own = raw.conversationId;
+  const session = raw.rootConversationId ?? own;
+  const base = { hook_event_name: event, session_id: session, cwd: raw.cwd ?? raw.workspacePaths?.[0] };
+  if (role) Object.assign(base, { agent_type: role, agent_id: own, agent_transcript_path: raw.transcriptPath });
+  else if (own !== session) return { ...base, host_skip: true };
+  else base.transcript_path = raw.transcriptPath;
+  if (role && event === 'SessionStart') return { ...base, hook_event_name: 'SubagentStart' };
+  if (role && event === 'Stop') {
+    // A role the user or an error stopped is not told to go on: only a stop of its own making is sent back.
+    const ownStop = raw.terminationReason === undefined || raw.terminationReason === 'NO_TOOL_CALL';
+    return { ...base, hook_event_name: 'SubagentStop', stop_hook_active: raw.continuationActive === true || !ownStop, last_assistant_message: lastText(raw.transcriptPath) };
+  }
+  if (event === 'PreToolUse' || event === 'PostToolUse') {
+    const tool = agyTool(raw, role ? session : null, platform);
+    return { ...base, ...tool, ...(!role && tool.tool_name === 'Agent' ? turnOf(stepsOf(raw.transcriptPath)) : {}) };
+  }
+  if (!role && event === 'PreInvocation') {
+    // This fires before every model call, with the turn's prompt each time, a wake-up by a role included (R29). A
+    // command is judged at the call that answers its typing; at any other, what the team's hooks said inside a role is
+    // handed over, which on Claude Code is the return of the Agent call.
+    const relay = { ...base, hook_event_name: 'PostToolUse', tool_name: 'Agent' };
+    const m = typeof raw.lastUserInput === 'string' ? /^\s*\/(speckit[-.](?:implement|team))(?=\s|$)[ \t]*([\s\S]*)$/.exec(raw.lastUserInput) : null;
+    if (!m || raw.invocationNum > 0) return relay;
+    const step = typedStep(stepsOf(raw.transcriptPath), raw.initialNumSteps);
+    if (step === null) return relay;
+    return { ...base, hook_event_name: 'UserPromptExpansion', command_name: m[1], command_args: m[2].trim(), ...(step === undefined ? {} : { prompt_id: step, host_step: step, host_relay: relay }) };
+  }
+  return base;
 }
 
+// A host's payload in Claude Code's shape. `role` is the `--role` of an Antigravity agent's own hook command.
+export function fromHost(host, raw, platform = process.platform, role = null) {
+  if (!isObject(raw)) return raw;
+  return host === 'codex' ? fromCodex(raw, platform) : host === 'antigravity' ? fromAntigravity(raw, platform, role) : raw;
+}
+
+const AGY_ARGS = { command: 'CommandLine', file_path: 'Path', content: 'Content', prompt: 'Prompt', subagent_type: 'TypeName' };
 const joined = (...parts) => parts.filter((p) => typeof p === 'string' && p).join('\n');
 
 // What the hook emits (`out`, or null when it has no objection), as the text the host reads on stdout.
@@ -166,13 +288,19 @@ export function toHost(host, event, out) {
   if (event === 'PreToolUse' || event === undefined || event === null) {
     if (hso?.permissionDecision === 'deny') return JSON.stringify({ decision: 'deny', reason: joined(hso.permissionDecisionReason, say) });
     const answer = { decision: 'allow' };
-    if (hso?.updatedInput && typeof hso.updatedInput === 'object') answer.overwrite = hso.updatedInput;
+    // `overwrite` is merged into the call's own arguments, so a field Antigravity has no name for is left out.
+    if (isObject(hso?.updatedInput)) {
+      const kept = Object.entries(hso.updatedInput).filter(([k, v]) => Object.hasOwn(AGY_ARGS, k) && v !== undefined).map(([k, v]) => [AGY_ARGS[k], v]);
+      if (kept.length) answer.overwrite = Object.fromEntries(kept);
+    }
     if (say) answer.reason = say;
     return JSON.stringify(answer);
   }
   if (event === 'Stop' || event === 'SubagentStop') {
     return JSON.stringify(out?.decision === 'block' ? { decision: 'continue', reason: joined(out.reason, say) } : {});
   }
+  // A refused typed command: the reason is shown and the turn ends before any model call (R29, R32).
+  if (out?.decision === 'block') return JSON.stringify({ injectSteps: [{ errorMessage: { userMessage: joined(out.reason, say) } }], terminationBehavior: 'terminate' });
   const steps = [hso?.additionalContext, say].filter((t) => typeof t === 'string' && t).map((t) => ({ systemMessage: { systemMessage: t } }));
   return JSON.stringify(steps.length ? { injectSteps: steps } : {});
 }

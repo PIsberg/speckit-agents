@@ -131,7 +131,9 @@ const starterText = (name) => `# ${name}: project instructions\n\n`
 const ARGV = process.argv.slice(2);
 const HOST = ARGV[0] === '--host' ? String(ARGV[1] ?? '') : 'claude';
 // `role` (below) replaces both with the command the acting role's frontmatter has for the event.
-let [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
+// `--role <role>` after it names the agent whose own hooks file runs the command, on a host whose payload names none.
+const HOST_ROLE = HOST !== 'claude' && ARGV[2] === '--role' ? String(ARGV[3] ?? '') : null;
+let [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(HOST_ROLE === null ? 2 : 4) : ARGV;
 // `project` and `check` are run by the skills from Bash, not by Claude Code: they answer on stdout with
 // exit 0 or 1, written synchronously, since a pipe on Windows drops what is still queued at process.exit.
 const CLI = mode === 'project' || mode === 'module' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
@@ -170,9 +172,10 @@ if (HOST !== 'claude') {
     process.exit(0);
   }
   if (!inputProblem) {
-    sentTool = typeof input.tool_name === 'string' ? input.tool_name : null;
+    const sent = input.tool_name ?? input.toolCall?.name;
+    sentTool = typeof sent === 'string' ? sent : null;
     try {
-      const translated = hostEdge.fromHost(HOST, input);
+      const translated = hostEdge.fromHost(HOST, input, process.platform, HOST_ROLE);
       if (translated && typeof translated === 'object' && !Array.isArray(translated)) input = translated;
     } catch (e) {
       input = {};
@@ -184,6 +187,7 @@ if (HOST !== 'claude') {
 const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
 const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
 const SESSION_ID = /^[\w-]{1,128}$/;
+if (HOST_ROLE !== null && !inputProblem && ![...TEAM_ROLES, 'patcher'].includes(HOST_ROLE)) inputProblem = `unknown role "${HOST_ROLE}" after --role: reinstall the team (node install.mjs --host ${HOST})`;
 // 011, security review 2026-11-29: Codex puts the folder a call names for itself (its workdir) in the payload's
 // `cwd` (measured on 0.166.0, test/e2e-codex.test.mjs), and the hook finds its repository from `cwd`. A role could so
 // pick the repository it is judged in: a nested one with no audit record and no lane, or a folder that is none. So
@@ -230,7 +234,7 @@ if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].i
     startUnknown = `where ${input.agent_type} started could not be read (${e?.message ?? e})`;
   }
 }
-const event = input.hook_event_name;
+let event = input.hook_event_name;
 // What the hook answers with, as its host reads it: Claude Code's JSON unless another host was named.
 const answerText = (obj) => (hostEdge ? hostEdge.toHost(HOST, event, obj) : JSON.stringify(obj));
 const sayAnswer = (obj) => { const text = answerText(obj); hostAnswered = true; if (text) process.stdout.write(text); };
@@ -240,6 +244,8 @@ if (hostEdge?.HOSTS[HOST].explicitAllow && !CLI) {
     try { fs.writeSync(1, hostEdge.toHost(HOST, event, null)); } catch { /* nothing left to answer with */ }
   });
 }
+// An always-on entry of the main session that fired inside a launched agent: that agent's own entries decide.
+if (input.host_skip === true) process.exit(0);
 // A team role's tool call from a folder that cannot be checked against where the role started: refused here, before
 // the hook looks for a repository in a folder the role chose. Its report (a stop) is not a tool call and goes on.
 if (startUnknown && event === 'PreToolUse') {
@@ -723,6 +729,10 @@ if (mode === 'role' && !inputProblem) {
     deny(`speckit-team: ${acting}'s call cannot be checked: ${input.host_unreadable} could not be read, so it was not run. `
       + 'Make the change with one patch that names its files, or one file at a time.');
   }
+  // A launch whose agent cannot be read, from the main session: refused when it names a team agent anywhere.
+  if (event === 'PreToolUse' && !acting && input.tool_name === 'Agent' && str(input.host_unreadable) && teamAgents.some((r) => (str(input.tool_input?.raw) ?? '').includes(r))) {
+    deny(`speckit-team: this launch cannot be checked: ${input.host_unreadable} could not be read, so it was not run. Launch one agent, by its name.`);
+  }
   if (event === 'PreToolUse' && teamAgents.includes(acting) && input.host_typed === true) {
     deny(`speckit-team: ${acting} may not type into a running command: what the text does there cannot be checked. Run the step as one command that needs no input.`);
   }
@@ -744,11 +754,22 @@ if (mode === 'role' && !inputProblem) {
       fs.writeFileSync(path.join(armedDir, `${sid && SESSION_ID.test(sid) ? sid : 'session'}.json`), JSON.stringify({ build: selfBuild, host: HOST, at: new Date().toISOString() }));
     } catch { /* check then says the hooks are not in force, which is the safe reading */ }
   }
+  // Antigravity's prompt hook runs before every model call. The step the user typed is judged once, and typed again it is
+  // another step (data-model.md, the typed-prompt record); a record that cannot be written has it judged again.
+  if (event === 'UserPromptExpansion' && str(input.host_step) && SESSION_ID.test(str(input.session_id) ?? '')) {
+    const { host_step: step, host_relay: relay, ...typedInput } = input;
+    const typedFile = path.join(commonDir, 'speckit-team', 'typed', `${input.session_id}.json`);
+    if (readState(typedFile)?.step === step) { input = relay; event = relay.hook_event_name; } else {
+      input = typedInput;
+      try { fs.mkdirSync(path.dirname(typedFile), { recursive: true }); fs.writeFileSync(typedFile, JSON.stringify({ step, at: new Date().toISOString() })); } catch { /* judged again */ }
+    }
+  }
   // While a team role runs, a shell or write call that names no agent cannot be told from the role's own with its
   // identity dropped (spec 011, Edge Cases), so it is refused. The record is laid at the role's start, and goes at
   // its stop or when the wait for it returns.
+  // Not where a payload always tells the main session from an agent.
   const runSession = str(input.session_id);
-  const runningDir = runSession && SESSION_ID.test(runSession) ? path.join(commonDir, 'speckit-team', 'running', runSession) : null;
+  const runningDir = !hostEdge?.HOSTS[HOST].namesSession && runSession && SESSION_ID.test(runSession) ? path.join(commonDir, 'speckit-team', 'running', runSession) : null;
   const runningFile = (id) => path.join(runningDir, `${keyOf(id)}.json`);
   if (runningDir) {
     try {
@@ -793,8 +814,10 @@ if (mode === 'role' && !inputProblem) {
   if (roleTools && event === 'PreToolUse') {
     const family = str(input.tool_family) ?? str(input.tool_name);
     const writes = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
-    if (!roleTools.includes(family) && !(writes.includes(family) && roleTools.some((t) => writes.includes(t)))) {
-      const what = writes.includes(family) && sentTool !== family ? 'patch files' : `use ${sentTool ?? family}`;
+    // A report is never held back by the tools line, nor are the tools the host gives every agent.
+    const always = ['SubagentHandback', ...(hostEdge?.HOSTS[HOST].ownTools ?? [])];
+    if (!always.includes(input.tool_name) && !roleTools.includes(family) && !(writes.includes(family) && roleTools.some((t) => writes.includes(t)))) {
+      const what = HOST === 'codex' && writes.includes(family) && sentTool !== family ? 'patch files' : `use ${sentTool ?? family}`;
       deny(`speckit-team: ${acting} may not ${what}: its tools are ${roleTools.join(', ')}. Do the step with those, or report that it needs another role.`);
     }
   }

@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,12 +101,13 @@ test('011 T003 FR-006: toHost gives Claude Code and Codex the hook\'s JSON, and 
   assert.deepEqual(JSON.parse(toHost('antigravity', 'PostToolUse', null)), {});
   assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', deny)), { decision: 'deny', reason: 'not your lane' });
   assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', { ...deny, systemMessage: 'note' })), { decision: 'deny', reason: 'not your lane\nnote' });
-  assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', rewrite)), { decision: 'allow', overwrite: { command: 'export X=1\nls' } });
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', rewrite)), { decision: 'allow', overwrite: { CommandLine: 'export X=1\nls' } }, 'in the names of the call it is merged into');
   assert.deepEqual(JSON.parse(toHost('antigravity', 'PreToolUse', { systemMessage: 'note' })), { decision: 'allow', reason: 'note' });
   assert.deepEqual(JSON.parse(toHost('antigravity', 'SubagentStop', stop)), { decision: 'continue', reason: 'end with RED' });
   assert.deepEqual(JSON.parse(toHost('antigravity', 'Stop', null)), {});
   assert.deepEqual(JSON.parse(toHost('antigravity', 'SubagentStart', start)), { injectSteps: [{ systemMessage: { systemMessage: 'Project: demo' } }] });
   assert.deepEqual(JSON.parse(toHost('antigravity', 'SubagentStart', null)), {});
+  assert.deepEqual(JSON.parse(toHost('antigravity', 'UserPromptExpansion', stop)), { injectSteps: [{ errorMessage: { userMessage: 'end with RED' } }], terminationBehavior: 'terminate' });
 });
 
 // 011 T003, FR-013: a host that reads an empty answer as a refusal gets an explicit allow on every path the hook
@@ -123,8 +125,9 @@ test('011 T003 FR-013: through the hook, --host antigravity answers allow explic
     assert.doesNotThrow(() => JSON.parse(unknown.stdout), `${mode.join(' ')} on an unknown event answers JSON: ${unknown.stdout}`);
     assert.notEqual(JSON.parse(unknown.stdout).decision, 'deny');
   }
-  allow(raw(dir, ['--host', 'antigravity', 'scope', 'tests'], payload(dir, writeOf(dir, 'test/app.test.js'))), 'a write inside the lane');
-  const refused = raw(dir, ['--host', 'antigravity', 'scope', 'tests'], payload(dir, writeOf(dir, 'src/main/App.java')));
+  const sent = (rel) => raw(dir, ['--host', 'antigravity', '--role', 'test-writer', 'scope', 'tests'], JSON.stringify(agyCall('write_file', { Path: path.join(dir, rel), Content: '' }, dir)));
+  allow(sent('test/app.test.js'), 'a write inside the lane');
+  const refused = sent('src/main/App.java');
   const out = JSON.parse(refused.stdout);
   assert.equal(out.decision, 'deny', refused.stdout);
   const claude = JSON.parse(raw(dir, ['scope', 'tests'], payload(dir, writeOf(dir, 'src/main/App.java'))).stdout);
@@ -846,4 +849,248 @@ test('011 security: on Codex a role is judged in the folder it started in, whate
   // From the folder it started in, nothing changes.
   assert.equal(json(raw(dir, ROLE, from(dir, { tool_input: { command: 'git status --short' } }), hook)), null);
   assert.match(deniedBy(json(raw(dir, ROLE, from(dir, { tool_input: { command: 'echo x > src/main/New.java' } }), hook))) ?? '', /test-writer writes only test files/);
+});
+
+// ---- 011 T029: Antigravity's payloads and answers (contracts/hosts.md sections 2 and 3) -------------------------
+// Each case starts from a payload Antigravity CLI 1.6.1 sent (test/fixtures/hosts/antigravity/), with the tool call,
+// the ids or the transcript changed where it says so.
+const AFIX = path.join(ROOT, 'test', 'fixtures', 'hosts', 'antigravity');
+const tmpdir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'skagy-'));
+const agy = (name, dir, over = {}) => {
+  const p = JSON.parse(fs.readFileSync(path.join(AFIX, `${name}.json`), 'utf8').replaceAll('__REPO__', JSON.stringify(dir).slice(1, -1)));
+  return { ...p, cwd: dir, workspacePaths: [dir], transcriptPath: path.join(dir, '.git', 'none.jsonl'), ...over };
+};
+const agyCall = (name, args, dir, over = {}) => agy('PreToolUse-run_command-role', dir, { toolCall: { id: 'c1', name, args }, ...over });
+const AGY = (role) => ['--host', 'antigravity', ...(role ? ['--role', role] : []), 'role'];
+// A team folder as the installer lays one for Antigravity: the agents with their hooks files, and the record of both.
+function agyCopy() {
+  const hook = teamCopy();
+  const home = path.dirname(path.dirname(hook));
+  fs.mkdirSync(path.join(home, 'agents'));
+  const files = {};
+  for (const role of Object.keys(manifestFromAgents().roles)) {
+    for (const [rel, text] of [[`agents/${role}.md`, `agent ${role}\n`], [`agents/${role}-hooks.json`, '{}\n']]) {
+      fs.writeFileSync(path.join(home, rel), text);
+      files[rel] = createHash('sha256').update(text).digest('hex');
+    }
+  }
+  fs.writeFileSync(path.join(home, 'hooks', 'speckit-agents.install.json'), JSON.stringify({ host: 'antigravity', build: null, files }));
+  return hook;
+}
+const ask = (hook, dir, role, p) => { const r = raw(dir, AGY(role), JSON.stringify(p), hook); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+// A role as the host starts one: its own SessionStart first, which the hook has to have seen before any call of it.
+const startAgy = (hook, dir, role, over = {}) => ask(hook, dir, role, agy('SessionStart-role', dir, over));
+const steps = (dir, name, list) => { const f = path.join(dir, '.git', name); fs.writeFileSync(f, list.map((s, i) => JSON.stringify({ step_index: i, status: 'DONE', ...s })).join('\n')); return f; };
+const typedStep = (text) => ({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: text });
+const modelStep = (content, more = {}) => ({ source: 'MODEL', type: 'PLANNER_RESPONSE', content, ...more });
+
+test('011 T029 FR-006: fromHost turns Antigravity\'s recorded payloads into the shape the hook decides on', async () => {
+  const { fromHost } = await hosts();
+  const dir = tmpdir();
+  const f = (name, role, over, platform = 'linux') => fromHost('antigravity', agy(name, dir, over), platform, role);
+  const run = f('PreToolUse-run_command-role', 'implementer');
+  assert.deepEqual([run.hook_event_name, run.tool_name, run.tool_input.command, run.agent_type], ['PreToolUse', 'Bash', 'node --version', 'implementer']);
+  assert.equal(run.agent_id, 'a7d3556c-8871-4d06-8813-efa6b03712aa');
+  assert.equal(run.session_id, 'a975fa63-db7a-47a6-8c44-9d8db81e740a', 'the session is the one that launched it');
+  assert.equal(run.tool_shell, undefined);
+  assert.equal(f('PreToolUse-run_command-role', 'implementer', {}, 'win32').tool_shell, 'powershell', 'R28: PowerShell on Windows');
+  const own = { conversationId: 'c', rootConversationId: 'r' };
+  assert.deepEqual([f('PreToolUse-write_file-main', 'implementer', own).tool_name, f('PreToolUse-read_file-main', 'implementer', own).tool_name], ['Write', 'Read']);
+  assert.match(f('PreToolUse-write_file-main', 'implementer', own).tool_input.file_path, /notes\.txt$/);
+  const launch = f('PreToolUse-invoke_subagent-main');
+  assert.deepEqual([launch.tool_name, launch.tool_input.subagent_type, launch.agent_type], ['Agent', 'probe-role', undefined]);
+  assert.match(launch.tool_input.prompt, /node --version/);
+  const sent = f('PreToolUse-send_message-role', 'spec-auditor');
+  assert.equal(sent.tool_name, 'SubagentHandback', 'a message to the parent is the report');
+  assert.match(sent.tool_input.message, /node_version/);
+  const aside = f('PreToolUse-send_message-role', 'spec-auditor', { toolCall: { name: 'send_message', args: { Message: 'x', Recipient: 'someone-else' } } });
+  assert.equal(aside.tool_name, 'send_message', 'to another conversation it is no report');
+  assert.equal(f('SessionStart-role', 'architect').hook_event_name, 'SubagentStart');
+  assert.deepEqual([f('Stop-first-role', 'architect').hook_event_name, f('Stop-first-role', 'architect').stop_hook_active, f('Stop-again-role', 'architect').stop_hook_active], ['SubagentStop', false, true]);
+  assert.equal(f('Stop-first-role', 'architect', { terminationReason: 'USER_CANCELED' }).stop_hook_active, true, 'a stop the user or an error made is not sent back');
+  // An always-on entry also fires inside a launched agent (R23): that agent's own entries decide there.
+  assert.equal(f('PreToolUse-run_command-role').host_skip, true);
+});
+
+test('011 T029: on Antigravity, a payload the edge cannot read is refused for a team role, never passed', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  startAgy(hook, dir, 'implementer');
+  const say = (name, args) => ask(hook, dir, 'implementer', agyCall(name, args, dir));
+  for (const [name, args] of [['write_file', { Content: 'x' }], ['write_file', { Path: 7 }], ['edit_file', { Old: 'a', New: 'b' }], ['run_command', {}], ['run_command', { CommandLine: 'ls', Cwd: os.tmpdir() }]]) {
+    const out = say(name, args);
+    assert.equal(out.decision, 'deny', `${name} ${JSON.stringify(args)}`);
+  }
+  assert.match(say('edit_file', { Path: 'test/a.test.js' }).reason, /test/, 'a file tool of another name is judged by its path');
+  assert.equal(say('manage_task', { Action: 'list' }).decision, 'allow');
+  assert.match(say('manage_task', { Action: 'send_input', TaskId: 't', Input: 'rm x' }).reason, /may not type into a running command/);
+  const odd = raw(dir, AGY('implementer'), '{ not json', hook);
+  assert.deepEqual([odd.status, JSON.parse(odd.stdout).decision], [0, 'allow'], 'no throw on malformed input');
+  assert.match(JSON.parse(raw(dir, AGY('nobody'), JSON.stringify(agyCall('run_command', { CommandLine: 'ls' }, dir)), hook).stdout).reason, /unknown role "nobody"/, 'a wiring fault is said');
+});
+
+test('011 T029 FR-006 FR-011 US4-2: on Antigravity each role\'s own commands decide as they do on Claude Code, for write_file, a shell write, a message and a stop', () => {
+  const hook = agyCopy();
+  const m = manifestFromAgents();
+  const paths = ['src/main/New.java', 'test/new.test.js', 'specs/001-demo/plan.md', 'README.md', '.specify/memory/constitution.md'];
+  const words = { 'test-writer': 'RED', implementer: 'RESULT: GREEN', 'spec-auditor': 'VERDICT: PASS', 'spec-gatekeeper': 'APPROVED', 'security-reviewer': 'VERDICT: PASS', 'load-tester': 'PASS', patcher: 'DONE' };
+  for (const [role, def] of Object.entries(m.roles)) {
+    const a = repo(); const b = repo();
+    recordPass(a.dir); recordPass(b.dir);
+    const ids = { conversationId: `${role}-1`, rootConversationId: 's1' };
+    const who = { agent_type: role, agent_id: `${role}-1`, session_id: 's1', permission_mode: 'default' };
+    startAgy(hook, a.dir, role, ids);
+    raw(b.dir, ['start'], payload(b.dir, { ...who, hook_event_name: 'SubagentStart' }));
+    const shell = process.platform === 'win32' ? { tool_shell: 'powershell' } : {};
+    const direct = (tool, input) => {
+      for (const e of def.hooks.PreToolUse.filter((x) => new RegExp(`^(?:${x.matcher})$`).test(tool))) {
+        const out = json(raw(b.dir, e.args, payload(b.dir, { ...who, hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input, ...(tool === 'Bash' ? shell : {}) })));
+        if (deniedBy(out)) return deniedBy(out).split(b.dir).join('');
+      }
+      return null;
+    };
+    const through = (name, args) => { const out = ask(hook, a.dir, role, agyCall(name, args, a.dir, ids)); return out.decision === 'deny' ? out.reason.split(a.dir).join('') : null; };
+    for (const rel of paths) {
+      if (def.tools.includes('Write')) assert.equal(through('write_file', { Path: path.join(a.dir, rel), Content: 'x', Overwrite: true }), direct('Write', { file_path: path.join(b.dir, rel) }), `${role} writing ${rel}`);
+      const command = `echo x > ${rel}`;
+      assert.equal(through('run_command', { CommandLine: command, WaitMsBeforeAsync: 5000 }), direct('Bash', { command }), `${role} running ${command}`);
+    }
+    // The report, as the message to the parent and as the last text of a stop: without the role's word, then with it.
+    for (const message of ['Finished.', `Finished.\n${words[role] ?? 'READY FOR PLAN'}`]) {
+      assert.equal(through('send_message', { Message: message, Recipient: 's1' }), direct('SubagentHandback', { message }), `${role} sending "${message}"`);
+    }
+  }
+});
+
+test('011 T029 US1-3: on Antigravity, before the audit passed, every tool call of an implementer is refused and its report still goes', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  startAgy(hook, dir, 'implementer');
+  for (const [name, args] of [['run_command', { CommandLine: 'git status' }], ['read_file', { Path: path.join(dir, 'README.md') }], ['write_file', { Path: path.join(dir, 'src/main/App.java'), Content: '' }]]) {
+    const out = ask(hook, dir, 'implementer', agyCall(name, args, dir));
+    assert.equal(out.decision, 'deny', name);
+    assert.match(out.reason, /spec-auditor has not passed/, name);
+  }
+  assert.equal(ask(hook, dir, 'implementer', agyCall('send_message', { Message: 'Blocked.\n\nRESULT: RED', Recipient: agy('SessionStart-role', dir).rootConversationId }, dir)).decision, 'allow');
+});
+
+test('011 T029 US4-5: on Antigravity a report without its last line is refused before the parent has it, sent back once at the stop, and recorded', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  const root = agy('SessionStart-role', dir).rootConversationId;
+  const send = (role, id, message) => ask(hook, dir, role, agyCall('send_message', { Message: message, Recipient: root }, dir, { conversationId: id }));
+  const stop = (role, id, text, over = {}) => ask(hook, dir, role, agy('Stop-first-role', dir, { conversationId: id, transcriptPath: steps(dir, `${id}.jsonl`, [modelStep('Earlier.\n\nVERDICT: FAIL'), modelStep('', { content: undefined, tool_calls: [{ name: 'read_file' }] }), { source: 'MODEL', type: 'GENERIC', content: 'x' }, modelStep(text)]), ...over }));
+  const verdict = () => JSON.parse(fs.readFileSync(path.join(dir, '.git', 'speckit-team', 'verdicts', '001-demo.json'), 'utf8')).verdict;
+  // By message: refused once, then recorded; the stop after it carries other text and is not judged again.
+  startAgy(hook, dir, 'spec-auditor', { conversationId: 'm1' });
+  assert.match(send('spec-auditor', 'm1', 'All good.').reason, /VERDICT: PASS/);
+  assert.equal(send('spec-auditor', 'm1', 'All good.\n\nVERDICT: PASS').decision, 'allow');
+  assert.equal(verdict(), 'PASS');
+  assert.deepEqual(stop('spec-auditor', 'm1', 'Done; report sent to parent.'), {}, 'the report was accepted');
+  assert.equal(verdict(), 'PASS');
+  // By its last text alone, which the host sends the parent by itself (R26): sent back, then taken.
+  startAgy(hook, dir, 'spec-auditor', { conversationId: 'm2' });
+  const back = stop('spec-auditor', 'm2', 'Two gaps.');
+  assert.equal(back.decision, 'continue');
+  assert.match(back.reason, /VERDICT: PASS/);
+  assert.deepEqual(stop('spec-auditor', 'm2', 'Two gaps.\n\nVERDICT: FAIL', { continuationActive: true }), {});
+  assert.equal(verdict(), 'FAIL', 'the last text is the report, not an earlier one');
+  // The same for a word (ends) and a result.
+  recordPass(dir);
+  startAgy(hook, dir, 'implementer', { conversationId: 'm3' });
+  assert.equal(stop('implementer', 'm3', 'Built.').decision, 'continue');
+  startAgy(hook, dir, 'test-writer', { conversationId: 'm4' });
+  assert.match(send('test-writer', 'm4', 'Tests written.').reason, /RED, BLOCKED, FIXED/);
+});
+
+test('011 T029 FR-026: on Antigravity what the start hook hands a role is injected before its first model call', () => {
+  const hook = agyCopy();
+  const { dir, write } = repo();
+  write('package.json', JSON.stringify({ scripts: { test: 'node --test' } }));
+  const out = startAgy(hook, dir, 'implementer');
+  assert.deepEqual(Object.keys(out), ['injectSteps']);
+  assert.match(out.injectSteps[0].systemMessage.systemMessage, /npm test: node --test/);
+});
+
+test('011 T029 FR-012 FR-027: on Antigravity a typed /speckit-implement is stopped before the audit passed, and judged once for each time it is typed', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  const typed = '/speckit-implement now';
+  const call = (list, over = {}) => ask(hook, dir, null, agy('PreInvocation-typed-main', dir, { lastUserInput: typed, initialNumSteps: list.length, transcriptPath: steps(dir, 'main.jsonl', list), ...over }));
+  const stopped = (out) => out.terminationBehavior === 'terminate';
+  const first = call([typedStep(typed)]);
+  assert.ok(stopped(first), JSON.stringify(first));
+  assert.match(first.injectSteps[0].errorMessage.userMessage, /spec-auditor has not passed/);
+  // Typed again, after the refusal: judged again.
+  assert.ok(stopped(call([typedStep(typed), { source: 'SYSTEM_SDK', type: 'ERROR_MESSAGE' }, typedStep(typed)])), 'typed twice, judged twice');
+  // A hook of the user's own that injected a step after the typed one does not hide it.
+  assert.ok(stopped(call([typedStep('hi'), modelStep('Hello.'), { ...typedStep(typed), created_at: '2026-12-22T10:00:00Z' }, { source: 'SYSTEM_SDK', type: 'SYSTEM_MESSAGE' }])), 'an injected step is read past, and a step number used again after a rewind is a new command');
+  // With an audit it runs, and an audit gone stale in the run does not end it at a later model call or a wake-up.
+  recordPass(dir);
+  const run = [typedStep('x'), modelStep('y'), typedStep('z'), modelStep('y'), typedStep(typed)];
+  assert.deepEqual(call(run), {});
+  fs.appendFileSync(path.join(dir, 'specs', '001-demo', 'tasks.md'), '\n- [ ] T099 more\n');
+  assert.deepEqual(call(run), {}, 'the same typed step is judged once');
+  assert.deepEqual(call([...run, modelStep('working')], { invocationNum: 1 }), {}, 'a later model call of the turn');
+  assert.deepEqual(call([...run, modelStep('waiting'), { source: 'SYSTEM', type: 'SYSTEM_MESSAGE' }]), {}, 'woken by a role, invocationNum is 0 again');
+  assert.ok(stopped(call([...run, modelStep('done'), typedStep(typed)])), 'and typed anew it is judged on the stale audit');
+  // Nothing proves it was not typed: judged as typed.
+  assert.ok(stopped(call(run, { transcriptPath: path.join(dir, 'gone.jsonl') })), 'an unreadable transcript');
+  assert.deepEqual(call([typedStep('/speckit-implements')], { lastUserInput: '/speckit-implements' }), {}, 'another command');
+});
+
+test('011 T029 FR-009: on Antigravity a role may not call a tool server, and the host\'s own message and task tools stay open to it', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  startAgy(hook, dir, 'spec-auditor');
+  const say = (name, args = {}) => ask(hook, dir, 'spec-auditor', agyCall(name, args, dir));
+  assert.match(say('call_mcp_tool', { ServerName: 'files', ToolName: 'write' }).reason, /spec-auditor may not use call_mcp_tool/);
+  assert.match(say('write_file', { Path: path.join(dir, 'x.txt'), Content: '' }).reason, /may not use write_file/);
+  assert.match(say('invoke_subagent', { TypeName: 'implementer', Prompt: 'x' }).reason, /may not use invoke_subagent/);
+  for (const name of ['manage_task', 'list_resources', 'read_resource']) assert.equal(say(name).decision, 'allow', name);
+  assert.equal(say('send_message', { Message: 'x', Recipient: 'other' }).decision, 'allow');
+});
+
+test('011 T029 FR-010 FR-027: an Antigravity launch is the launch the gate reads, and a team chosen smaller waits for the user\'s answer', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  const launch = (role, prompt, list) => ask(hook, dir, null, agy('PreToolUse-invoke_subagent-main', dir, { toolCall: { id: 'c1', name: 'invoke_subagent', args: { TypeName: role, Prompt: prompt, Role: 'x' } }, transcriptPath: steps(dir, 'main.jsonl', list) }));
+  const session = agy('PreToolUse-invoke_subagent-main', dir).conversationId;
+  const typed = '/speckit-team add a sum function';
+  const request = [typedStep(typed)];
+  ask(hook, dir, null, agy('PreInvocation-typed-main', dir, { conversationId: session, rootConversationId: session, lastUserInput: typed, transcriptPath: steps(dir, 'main.jsonl', request) }));
+  const small = 'Team: test-writer, implementer\nBuild it.';
+  assert.match(launch('test-writer', small, request).reason, /nobody chose this team/);
+  assert.equal(launch('test-writer', small, [...request, modelStep('Which team?'), typedStep('the small one')]).decision, 'allow', 'after the user answered');
+  const team = JSON.parse(fs.readFileSync(path.join(dir, '.git', 'speckit-team', 'team', `${session}.json`), 'utf8'));
+  assert.deepEqual(team.roles, ['test-writer', 'implementer']);
+  assert.equal(launch('some-other-agent', 'hello', request).decision, 'allow', 'an agent that is not the team\'s is left alone');
+  for (const mode of ['skill-agents', 'hybrid']) {
+    const text = `/speckit-team --team ${mode} add a sum function`;
+    const out = ask(hook, dir, null, agy('PreInvocation-typed-main', dir, { conversationId: mode, rootConversationId: mode, lastUserInput: text, transcriptPath: steps(dir, `${mode}.jsonl`, [typedStep(text)]) }));
+    assert.match(out.injectSteps[0].errorMessage.userMessage, new RegExp(`--team ${mode} is not available on antigravity`));
+  }
+});
+
+test('011 T029: on Antigravity what the team\'s hooks said inside a role reaches the main session at its next model call', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  startAgy(hook, dir, 'spec-auditor');
+  const root = agy('SessionStart-role', dir).rootConversationId;
+  ask(hook, dir, 'spec-auditor', agyCall('send_message', { Message: 'Fine.\n\nVERDICT: PASS', Recipient: root }, dir));
+  const woken = () => ask(hook, dir, null, agy('PreInvocation-woken-main', dir));
+  assert.match(woken().injectSteps[0].systemMessage.systemMessage, /spec-auditor: spec-auditor recorded VERDICT: PASS/);
+  assert.deepEqual(woken(), {}, 'once');
+});
+
+test('011 T029 FR-013 FR-017 US4-4: on Antigravity an ordinary call gets an explicit allow, in a repository without Spec Kit and inside another agent too', () => {
+  const hook = agyCopy();
+  const plain = tmpdir();
+  assert.deepEqual(ask(hook, plain, null, agy('PreToolUse-invoke_subagent-main', plain)), { decision: 'allow' });
+  assert.deepEqual(ask(hook, plain, null, agy('PreInvocation-typed-main', plain)), {});
+  const { dir } = repo();
+  assert.deepEqual(ask(hook, dir, null, agyCall('run_command', { CommandLine: 'ls' }, dir)), { decision: 'allow' }, 'an always-on entry inside a launched agent');
+  // A role whose own start the hook did not see (its hooks file failed then) has its calls refused.
+  assert.match(ask(hook, dir, 'architect', agyCall('run_command', { CommandLine: 'ls' }, dir, { conversationId: 'unseen' })).reason, /did not see architect start/);
 });
