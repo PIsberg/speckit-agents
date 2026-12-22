@@ -322,7 +322,7 @@ Antigravity payloads, in CI; the written live check on a real login.
 
 ## Phase 7: Polish
 
-- [ ] T037 Open one issue per item of the spec's Scope "Out" list (`--team skill-agents` and `--team
+- [x] T037 Open one issue per item of the spec's Scope "Out" list (`--team skill-agents` and `--team
   hybrid`, `install.mjs --models`, `--side-by-side`, project-level installs on the new hosts) and one for
   a PowerShell shell judge (D2 A), each ranked against the open issues (No test: backlog). Gemini CLI and
   the board mod get none: the first is closed by the spec's clarification, the second is being retired.
