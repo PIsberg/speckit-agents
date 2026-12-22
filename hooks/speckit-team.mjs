@@ -1145,20 +1145,25 @@ const phaseIn = (prompt) => {
 const securityStart = (feat, prompt) => ({ feature: feat, specFingerprint: feat ? specFingerprint(feat) : null,
   phase: phaseIn(prompt ?? '') });
 // Record the verdict of a spec review for holdSecuritySpec; returns why it was not, or null. A result review leaves the
-// spec's verdict as it is: its findings are implementer's, and its PASS says nothing about the spec. A launch that named
-// neither phase says nothing either: its FAIL would shut out the architect for findings in the code.
+// spec's verdict as it is: its findings are implementer's, and its PASS says nothing about the spec. A launch names one of the
+// two (needPhase), so a phase this does not know is a lost record: its PASS passes nothing and its FAIL counts.
 function recordSecurity(who, feat, verdict, start, by) {
   if (start?.phase === 'result') return null;
   const unnamed = !start || typeof start !== 'object' ? 'its start was not recorded' : start.phase !== 'spec' ? 'its launch named no phase' : null;
-  if (unnamed) {
-    return `speckit-team: ${who}'s VERDICT: ${verdict} was not recorded: ${unnamed}, so it is no verdict on the spec. Launch it with \`phase: spec\` or \`phase: result\` on a line of its own in its prompt; the architect waits for a PASS of the first.`;
+  if (unnamed && verdict === 'PASS') {
+    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${unnamed}, so it passes no spec. Run it again with \`phase: spec\` on a line of its own in its prompt before the architect.`;
   }
   if (verdict === 'PASS' && (start.feature !== feat || start.specFingerprint !== specFingerprint(feat))) {
     return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${feat}/spec.md changed after it started reading, so it passes no spec. Run it again with \`phase: spec\` on a line of its own in its prompt before the architect.`;
   }
   writeJsonAtomic(securityFile(feat), { verdict, word: `VERDICT: ${verdict}`, feature: feat, specFingerprint: specFingerprint(feat), head: git(root, 'rev-parse', 'HEAD'), at: new Date().toISOString(), ...by });
-  return null;
+  return unnamed ? `speckit-team: ${unnamed}, so ${who}'s VERDICT: ${verdict} counts against the spec: the architect waits for a \`phase: spec\` review that passes it.` : null;
 }
+// #625: a review that names no phase, or both, gives a verdict nobody can place, so it is not started.
+const needPhase = (prompt, how) => {
+  if (phaseIn(prompt)) return;
+  deny(`speckit-team: this security review names no phase, so its verdict could not be told from the other review's. ${how} with \`phase: spec\` or \`phase: result\` on a line of its own.`);
+};
 // #242: spec-auditor FAILs in a row, per feature (see holdAudit). Defined here, above the gate mode that calls it.
 const AUDIT_FAIL_LIMIT = 2;
 const auditFile = (feat) => path.join(stateDir, 'audit', `${path.basename(feat)}.json`);
@@ -2450,6 +2455,7 @@ if (mode === 'gate') {
       const live = readState(roleFile(id));
       if (live !== undefined) closeRole(live, 'agent');
       dropRoleFiles(id);
+      if (role === 'security-reviewer') needPhase(input.tool_input.prompt, 'Launch it again');
       if (role === 'security-reviewer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: its PASS is then not recorded, and says so */ } }
       // #510: the role's word on the prompt's first line was read above; the gate is launched without it.
       const rest = withoutWord(live, input.tool_input.prompt);
@@ -2497,6 +2503,8 @@ if (mode === 'gate') {
           + 'Go on without it; if the user asked for it in this request, launch it with a Team: line that names it.');
       }
     }
+    // An @-mention outside any request is the user's own review, whatever its phase.
+    if (role === 'security-reviewer' && (team || choice !== undefined || was?.request === true)) needPhase(input.tool_input.prompt, 'Launch it again');
     // Within a request the team never loses spec-auditor once it has it (#101), nor security-reviewer (#625): each has a
     // gate that reads the team. A typed /speckit-team starts the next request. The rest of the line still narrows the team.
     for (const [gatekeeper, gate] of [['spec-auditor', 'the audit gate stays on'], ['security-reviewer', 'the architect still waits for its PASS on the spec']]) {
@@ -2536,6 +2544,7 @@ if (mode === 'gate') {
       if (teamOf().hybrid && !HYBRID_WRITERS.includes(roleSkill)) {
         deny(`speckit-role-${roleSkill} does not run in --team hybrid: ${roleSkill} runs as an agent there. Launch @agent-${roleSkill} in the foreground.`);
       }
+      if (roleSkill === 'security-reviewer') needPhase(str(input.tool_input?.args) ?? '', 'Call the Skill again');
       const auditGate = () => {
         const gap = ['test-writer', 'implementer', 'load-tester', 'spec-gatekeeper'].includes(roleSkill) ? auditProblem() : null;
         if (gap) deny(`Implementation gate: ${gap}. Run ${auditorRef()} and get VERDICT: PASS first.`);

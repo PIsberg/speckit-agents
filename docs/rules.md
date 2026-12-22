@@ -70,7 +70,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - test-writer ticks its own tasks. text.
 - implementer: `last round` when no round follows and spec-gatekeeper is not in the team (#430); `stub` for a stub pass. pinned.
 - spec-gatekeeper: the `Unbuilt:` line. pinned.
-- security-reviewer: the `phase:` line. hook `start` keeps the phase and the spec it starts from, and `ends` records a verdict only for `phase: spec`, a PASS only on that text, saying so when it does not; a launch that names no phase gives no verdict, FAIL included (#625).
+- security-reviewer: the `phase:` line. hook `start` keeps the phase and the spec it starts from, and `ends` records a verdict only for `phase: spec`, a PASS only on that text, saying so when it does not; `gate` refuses a review in a request whose launch names neither phase or both (#625).
 - patcher's draft after an ESCALATE: a `Draft:` line to product-owner and architect to read, to implementer after `RED` to start from, never to test-writer (#476). pinned; unseen: nothing checks that a test-writer prompt lacks it, and no run has used a draft.
 - The `Team:` line, exact and in pipeline order. hook `gate` (records it at the launch and opens the audit gate by it), pinned.
 - The `Project:` line. hook `start` (injects the block), pinned.

@@ -3694,7 +3694,7 @@ test('security agent: main session can launch security-reviewer', () => {
     hook_event_name: 'PreToolUse',
     tool_name: 'Agent',
     session_id: 's1',
-    tool_input: { subagent_type: 'security-reviewer', prompt: 'Team: product-owner, security-reviewer, implementer\nReview spec' },
+    tool_input: { subagent_type: 'security-reviewer', prompt: 'Team: product-owner, security-reviewer, implementer\nphase: spec\nReview spec' },
   });
   assert.equal(launch?.decision, undefined, 'launch of security-reviewer is allowed');
   assert.deepEqual(teamRecord(dir).roles, ['product-owner', 'implementer', 'security-reviewer']);
@@ -5096,7 +5096,7 @@ test('009 T025 FR-008 contract 6 step 2: a spec-gatekeeper APPROVED as the first
   const t = transcriptIn(dir, [userRow('typed')]);
   assert.ok(!decided(skillCall(dir, 'speckit-role-spec-gatekeeper', { transcript_path: t })));
   say(t, 'Every task is ticked.');
-  callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\n<inputs>');
+  callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\nphase: result\n<inputs>');
   const e = endsRec(dir);
   assert.equal(e?.word, 'APPROVED');
   assert.equal(e.role, 'spec-gatekeeper');
@@ -5454,12 +5454,12 @@ test('#351: the spec-gatekeeper role\'s drifted APPROVED denies the next role ca
   const t = transcriptIn(dir, [userRow('typed')]);
   assert.ok(!decided(skillCall(dir, 'speckit-role-spec-gatekeeper', { transcript_path: t })));
   say(t, 'Every task is ticked.\n\nAPPROVED');
-  const first = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED');
+  const first = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\nphase: result');
   assert.ok(denied(first), JSON.stringify(first));
   assert.match(reasonOf(first), /T001: FR-001 is in none of test\/a\.test\.mjs/);
   assert.equal(roleRec(dir).role, 'spec-gatekeeper', 'the gatekeeper still acts');
   assert.equal(endsRec(dir), null, 'nothing recorded yet');
-  const again = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED');
+  const again = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\nphase: result');
   assert.ok(!denied(again), JSON.stringify(again));
   assert.match(msg(again), /recorded as REJECTED/);
   assert.equal(endsRec(dir).word, 'REJECTED');
@@ -6816,12 +6816,12 @@ test('#625: a PASS counts only for the spec its review started from, in the spec
     tool_input: { subagent_type: 'security-reviewer', prompt: 'Team: product-owner, architect, implementer, security-reviewer\nphase: spec\nspecs/001-demo' } })));
   securityReview(stale.dir, 'a8', 's1', PASS, { phase: 'phase: result' });
   assert.ok(denied(arch(stale.dir)), 'the phase is that of the latest launch');
+  // A launch that names no phase, both, or one inside a sentence is refused: nobody could say what its verdict is about.
   const none = fresh();
-  assert.match(msg(securityReview(none.dir, 'a3', 's1', PASS, { phase: 'look at it' })), /not recorded.*phase: spec/s);
-  assert.ok(denied(arch(none.dir)), 'no phase named');
-  const inProse = fresh();
-  securityReview(inProse.dir, 'a9', 's1', PASS, { phase: 'Now the phase: spec review of specs/001-demo' });
-  assert.ok(denied(arch(inProse.dir)), 'the phase is a line of its own');
+  for (const phase of ['look at it', 'phase: spec\nphase: result', 'Now the phase: spec review of specs/001-demo']) {
+    assert.match(whyDenied(run(none.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+      tool_input: { subagent_type: 'security-reviewer', prompt: `Team: product-owner, architect, implementer, security-reviewer\n${phase}` } })), /phase: spec` or `phase: result` on a line of its own/, phase);
+  }
   const unseen = fresh();
   assert.match(msg(securityReview(unseen.dir, 'a4', 's1', PASS, { started: false })), /not recorded/);
   assert.ok(denied(arch(unseen.dir)), 'no start record');
@@ -6835,12 +6835,14 @@ test('#625: a PASS counts only for the spec its review started from, in the spec
   securityReview(kept.dir, 'a5', 's1', PASS);
   securityReview(kept.dir, 'a6', 's1', 'VERDICT: FAIL', { phase: 'phase: result' });
   assert.ok(!denied(arch(kept.dir)), 'the spec PASS stands');
-  // Nor does a FAIL whose launch says neither phase shut the architect out: it is said, and read as no verdict on the spec.
-  const unnamed = msg(securityReview(kept.dir, 'a10', 's1', 'VERDICT: FAIL', { phase: 'Review the result: git diff main...HEAD' }));
-  assert.match(unnamed, /VERDICT: FAIL was not recorded.*phase: spec` or `phase: result/s);
-  assert.ok(!denied(arch(kept.dir)), 'the spec PASS stands');
-  securityReview(kept.dir, 'a11', 's1', 'VERDICT: FAIL');
-  assert.ok(denied(arch(kept.dir)), 'a FAIL of the spec review takes the PASS back');
+  // A FAIL whose start record is lost may be the spec's, so it takes the PASS back and says so.
+  const lost = msg(securityReview(kept.dir, 'a10', 's1', 'VERDICT: FAIL', { started: false }));
+  assert.match(lost, /its start was not recorded.*counts against the spec/s);
+  assert.ok(denied(arch(kept.dir)), 'an unknown FAIL closes the gate');
+  securityReview(kept.dir, 'a11', 's1', PASS);
+  assert.ok(!denied(arch(kept.dir)));
+  securityReview(kept.dir, 'a14', 's1', 'VERDICT: FAIL');
+  assert.ok(denied(arch(kept.dir)), 'and so does the FAIL of a spec review');
   // A reviewer resumed after its spec changed keeps the text it first read: its PASS is on that one.
   const resumed = fresh();
   securityReview(resumed.dir, 'a12', 's1', 'VERDICT: FAIL');
@@ -6898,12 +6900,12 @@ test('#625: the security-reviewer role is held to the same: the phase, the text 
   say(ticked.t, 'First pass.\n\nVERDICT: PASS');
   say(ticked.t, 'C1: no access rule.\n\n`VERDICT: FAIL`');
   assert.ok(denied(arch(ticked)), 'nor one in backticks');
-  const prose = start('Now the phase: spec review of specs/001-demo');
-  say(prose.t, 'No findings.\n\nVERDICT: PASS');
-  assert.ok(denied(arch(prose, 'VERDICT: PASS\nplan')), 'the phase is a line, not a word in a sentence');
-  const both = start('phase: spec\nphase: result\nspecs/001-demo');
-  say(both.t, 'No findings.\n\nVERDICT: PASS');
-  assert.ok(denied(arch(both, 'VERDICT: PASS\nplan')), 'two phases are none');
+  const open = repo();
+  putJson(teamFile(open.dir, 's1'), { ...SA_TEAM('s1'), security: true });
+  const typed = transcriptIn(open.dir, [userRow('typed')]);
+  for (const args of ['Now the phase: spec review of specs/001-demo', 'phase: spec\nphase: result\nspecs/001-demo', 'specs/001-demo']) {
+    assert.match(whyDenied(callWithArgs(open.dir, 'speckit-role-security-reviewer', typed, args)), /phase: spec` or `phase: result` on a line of its own/, args);
+  }
   const result = start('phase: result\nspecs/001-demo');
   say(result.t, 'No findings.\n\nVERDICT: PASS');
   assert.ok(denied(arch(result, 'VERDICT: PASS\nplan')), 'the result review never passes the spec');
