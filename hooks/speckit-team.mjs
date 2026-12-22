@@ -4330,7 +4330,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
         else if (withWrites && src[k] === '`') { const e = src.indexOf('`', k + 1); k = e < 0 ? src.length : e + 1; }
         else if (src[k] === "'" || src[k] === '"') { const e = src.indexOf(src[k], k + 1); k = e < 0 ? src.length : e + 1; } else k++;
       }
-      if ((withWrites || op === '<<<') && op !== '<<' && src[from] !== "'") embedded(src.slice(from, k));
+      if ((withWrites || op === '<<<') && op !== '<<' && !/^'[^']*'$/.test(src.slice(from, k))) embedded(src.slice(from, k));
       if (op === '<<<') sub(expanded(src.slice(from, k)));
       if (withWrites && op.includes('>')) curWrites.push(expanded(src.slice(from, k)));
       if (withWrites && op === '<<') {
