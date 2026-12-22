@@ -1069,6 +1069,29 @@ test('#564 factory: a patch-track heal round is the session\'s own fix round, an
 
 // #564, 2026-12-14: right after a push GitHub has not registered the new run yet, and gh pr checks says
 // "no checks reported" (seen in the heal round's own watch); read as no checks, the issue was recorded as no-checks.
+// 2026-12-22, a real run on Haiku: the session watched its own pull request, read the failed check, revised the spec answer
+// --yes had taken and pushed, all in its first turn, so the heal prompt that forbids it was never sent (0 heal rounds).
+test('#597: the rule that a check does not reopen the spec reaches a team session from its first turn, and a patch session never', async () => {
+  const f = await import('../tools/factory.mjs');
+  const rule = (args) => { const i = args.indexOf('--append-system-prompt'); return i < 0 ? null : args[i + 1]; };
+  const o = { model: 'haiku', maxCost: 1 };
+  for (const track of ['full', 'lite', 'build']) {
+    for (const resume of [null, 's1']) {
+      const said = rule(f.claudeArgs('x', { ...o, track, resume }));
+      assert.match(said ?? '', /does not reopen the spec[^]*an answer --yes took included, revise no spec, plan or task file and push nothing, and name the line and the check that disagree/, `${track} ${resume}`);
+      assert.match(said, /also when other instructions say to work until the checks are green/);
+      assert.match(said, /push only on spec-gatekeeper's APPROVED/);
+    }
+  }
+  assert.equal(rule(f.claudeArgs('x', { ...o, track: 'patch' })), null, 'no spec there');
+  // The batch tells each call its track, the heal rounds as well.
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-factory-'));
+  const tracks = [];
+  f.runBatch({ out, maxCiHeal: 1, issues: [{ number: 1, title: 'Add a new capability: x', body: '' }, { number: 2, title: 'Fix a typo', body: '' }],
+    checkCi: () => ({ checks: [{ name: 't', bucket: 'fail' }], logs: 'x', head: String(tracks.length) }),
+    invoke: (prompt, session, budget, track) => { tracks.push(track); return { status: 0, stdout: JSON.stringify({ session_id: 's', total_cost_usd: 0.1, num_turns: 1, result: 'DONE' }), stderr: '' }; } });
+  assert.deepEqual(tracks, ['lite', 'lite', 'patch', 'patch']);
+});
 test('#564 factory: checks not registered yet right after a push are waited for, a branch with none is no-checks', async () => {
   const f = await import('../tools/factory.mjs');
   let asked = 0;

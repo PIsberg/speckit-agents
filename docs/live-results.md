@@ -95,6 +95,27 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 ## The team and the fast track
 
 <details>
+<summary><b>2026-12-22</b>: Claude Code 2.1.355, Windows 11, three `--team lite` factory runs on the owner's subscription: a check that contradicts the spec (#597), a failed check fixed on APPROVED (#594), commit order (#596)</summary>
+
+Setup: the scratch repository of 2026-12-14, its `contract` secret written anew. `tools/factory.mjs --login --max-cost 2 --model
+haiku` (the main session on Haiku, the agents on their shipped models), the personal team installed from the code of main at
+32ca50a. The first run used main's factory, the other two the fixed one. `~/.claude/CLAUDE.md`, which also says to follow a pull
+request until its checks are green, loaded in every session. $1.23 in all.
+
+| Check | Result |
+|---|---|
+| A check that contradicts an answer `--yes` took (#597), issue "midrange(numbers)" ($0.43), main's factory | A defect. `--yes` took 0 for an empty series and `contract` wants `null`. The session watched its own pull request, read the failed check, had product-owner change the spec to `null` and pushed, all in its first turn. The checks were green, so the factory sent no heal prompt, the only place that held the rule (`ciHealRounds: 0`). |
+| The same on the fixed factory, issue "product(numbers)" ($0.31) | Seen. Every call of a team track now gets the rule in its system prompt. The first turn read the failed check, changed no spec file and pushed nothing more; the heal round answered the same, with the 4 lines of `spec.md` and the check that disagree. `ciStatus: red`, `ciHealRounds: 1`, `healError: pushed nothing`, exit 1. |
+| A failed check the spec does not mention (#594), issue "sumOfSquares(numbers)" ($0.49) | Seen, in the session's first turn and not in a heal round. `contract` wants a default export: test-writer's failing test was committed first, then implementer's code, spec-gatekeeper ended APPROVED, and only then did the session push. All 3 checks green, `ciHealRounds: 0`. |
+| Commit order on Haiku (#596) | The tests in a commit of their own before the code in 3 of 3 sessions, and in both fixes. The hook refused no launch, so what a session does after that refusal is still not seen with a real model. |
+| spec-gatekeeper on a gate only CI can run | A gap. Its first check ended REJECTED in 3 of 3 sessions, for `changelog` (it needs the pull request's number) or `contract` (its script is a secret) and nothing else, and each session opened the pull request anyway (#628). |
+
+Not seen: a heal round the factory sends that ends on APPROVED and then pushes. The sessions watch their own pull request, so the
+factory found the checks green, or the session already stopped.
+
+</details>
+
+<details>
 <summary><b>2026-12-14</b>: Claude Code 2.1.346, Windows 11, six factory runs on Haiku on the owner's subscription, a heal round shown on the patch track (#564) and on `--team lite` (#594)</summary>
 
 Setup: the scratch repository of 2026-12-13, its CI given a third check, `contract`, that runs a consumer's rule held
