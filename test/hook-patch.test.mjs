@@ -527,6 +527,24 @@ test('patch: other forges, obfuscated git words, aliases, publishing and its own
   }
 });
 
+// #632: the run's record was protected by its path in the command's text, and git's options as they are spelled out.
+test('patch (#632): the git directory is protected however a command reaches it, and git resets by their short forms', () => {
+  const { dir } = cmdRepo();
+  for (const command of ['cd .git && rm -rf speckit-team', 'rm -rf .git/speck*', 'rm -rf .git', 'rm -rf .gi?', 'rm -rf .*', 'find .git -name "speckit*" -exec rm -r {} +',
+    'D=.git; rm -rf $D/hooks', 'echo x > .git/config', 'git config core.hooksPath x', 'if true; then rm -rf .git; fi', 'cd src; rm -rf ../.git/*']) {
+    assert.match(why(bash(dir, command)) ?? 'allowed', /may not run a command (that writes in the git directory|on the fast track's state)/, command);
+  }
+  for (const [command, name] of [['git reset --har HEAD~1', 'git reset --hard'], ['X=--hard; git reset $X', 'git reset --hard'], ['git reset --merge', 'git reset --merge'],
+    ['git reset $(echo --hard)', 'git reset with a word known only at run time'], ['git checkout-index -f -a', 'git checkout-index'],
+    ['git read-tree -u --reset HEAD', 'git read-tree'], ['git restore --pathspec-fro=x', 'git restore --pathspec-from-file'],
+    ['git checkout --pathspec-from-file=x --', 'git checkout --pathspec-from-file'], ['P=.; git restore $P', 'git restore .'], ['git restore $(git diff --name-only)', 'git restore']]) {
+    assert.match(why(bash(dir, command)) ?? 'allowed', new RegExp('may not run ' + esc(name)), command);
+  }
+  for (const command of ['cat .git/HEAD', 'git config --get user.name', 'echo x > .gitignore', 'rm -f src/x*', 'find src -name "*.tmp" -delete', 'mkdir -p src/new && cp src/a.js src/new/']) {
+    assert.equal(bash(dir, command), null, command);
+  }
+});
+
 // FR-011, FR-014, constitution II, spec audit finding M5, plan.md decision 16 point 3, research R7.
 test('patch: wholesale restores are denied, naming restores and read-only commands pass (FR-011, FR-014, M5)', () => {
   const { dir, sha } = cmdRepo();

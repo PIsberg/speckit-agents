@@ -813,6 +813,66 @@ test('scope none on Bash (#209): a read-only agent runs checks but writes nothin
   assert.match(msg(run(dir, ro, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: ['rm', 'x'] } })), /tool_input\.command is (an array|object)/);
 });
 
+// #632: the command after a word of the shell's own (then, do, !) was read as an argument of that word; $(( and ((
+// were skipped unread, also where the shell runs them as commands; an apostrophe in double quotes hid the rest.
+test('scope on Bash (#632): a write is read after then, do and !, in (( )) and ${ }, and past an apostrophe in double quotes', () => {
+  const { dir } = repo();
+  const tests = ['scope', 'tests'];
+  const who = { agent_type: 'test-writer' };
+  const T = 'src/main/App.java';
+  for (const command of [
+    `if true; then cp a.txt ${T}; fi`, `if cp a.txt ${T}; then echo x; fi`, `if false; then :; elif true; then rm ${T}; else :; fi`,
+    `if false; then :; else rm ${T}; fi`, `for x in 1; do sed -i s/a/b/ ${T}; done`, `while true; do rm ${T}; break; done`,
+    `! cp a.txt ${T}`, `if true; then ! env A=1 cp a.txt ${T}; fi`, `if true; then f=${T}; cp a.txt $f; fi`,
+    `if true; then for f in ${T}; do rm $f; done; fi`, `if true; then bash <<EOF\nrm ${T}\nEOF\nfi`,
+    `((cp a.txt ${T}) )`, `echo $((cp a.txt ${T}) )`, `echo $(( $(rm ${T}; echo 1) + 1 ))`, `(( x = $(rm ${T}; echo 1) ))`,
+    `echo $(( \`rm ${T}\` + 1 ))`, `cat <<EOF\n$(( $(rm ${T}) + 1 ))\nEOF`,
+    `echo \${x:-$(rm ${T})}`, `echo "\${x:-$(rm ${T})}"`, `cat <<< "$(rm ${T})"`,
+    `echo \${x:-"it's"}; cp a.txt '${T}'`, `a=("it's" b); cp a.txt '${T}'`, `echo "\${x:-it's}"; cp a.txt '${T}'`,
+    `echo $(echo "it's"); cp a.txt '${T}'`,
+  ]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
+  }
+  for (const command of ['if [[ a > b ]]; then echo x; fi', 'if ((2 > 1)); then echo x; fi', 'for ((i=9; i>1; i--)); do echo $i; done',
+    'while (( n > 1 )); do n=$((n-1)); done', 'if npm test; then echo ok; fi', 'echo $(( (1+2) * 3 )) "it\'s" > /dev/null',
+    `echo "\${x:-it's}" && npm test`, 'for f in a b; do cat $f; done']) {
+    assert.equal(bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor' }), null, command);
+  }
+  // What the shell itself would refuse as unfinished is not guessed at.
+  assert.match(whyDenied(bash(dir, tests, 'echo ${x:-a; cp a.txt b', who)) ?? 'allowed', /too involved to read/);
+});
+
+test('scope on Bash (#632): git commands that write outside the old list, and a method called further down a PowerShell value', () => {
+  const { dir } = repo();
+  const none = (command, extra = {}) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor', ...extra });
+  for (const command of ['git config a.b c', 'git config set a.b c', 'git config --unset a.b', 'git config --global user.name x', 'git config -e',
+    'git checkout-index -f -a', 'git read-tree -u --reset HEAD', 'git remote add x y', 'git remote remove x', 'git sparse-checkout set x',
+    'git bisect start', 'git reflog expire --all', 'git hash-object -w a', 'git bundle create x HEAD', 'git symbolic-ref HEAD refs/heads/x',
+    'git interpret-trailers --in-place a', 'git repack -ad', 'git some-alias']) {
+    assert.match(whyDenied(none(command)) ?? 'allowed', /^spec-auditor (is a read-only role and writes no files|may not write \.git\/config)/, command);
+  }
+  for (const command of ['git config --get user.name', 'git config user.name', 'git config get user.name', 'git config --list', 'git config -l --show-origin',
+    'git config --get-regexp ^a', 'git config --default x --get a.b', 'git remote', 'git remote -v', 'git remote get-url origin', 'git remote show origin',
+    'git reflog', 'git reflog show HEAD', 'git bisect log', 'git sparse-checkout list', 'git hash-object a', 'git bundle verify x',
+    'git symbolic-ref --short HEAD', 'git ls-files', 'git blame a', 'git grep x', 'git rev-list --count HEAD', 'git merge-base a b', 'git --version',
+    'git for-each-ref', 'git cat-file -p HEAD', 'git describe --tags', 'git shortlog -sn', 'git check-ignore a', 'git ls-remote', 'git count-objects']) {
+    assert.equal(none(command), null, command);
+  }
+  // The hook's own folder is reached through core.hooksPath too: no role sets this repository's configuration.
+  for (const [rule, who] of [['tests', 'test-writer'], ['no-tests', 'implementer']]) {
+    assert.match(whyDenied(bash(dir, ['scope', rule], 'git config core.hooksPath x', { agent_type: who })) ?? 'allowed', /may not write \.git\/config/, who);
+    assert.equal(bash(dir, ['scope', rule], 'git config --get core.hooksPath', { agent_type: who }), null);
+    assert.equal(bash(dir, ['scope', rule], 'git config --global a.b c', { agent_type: who }), null, 'the lane is the repository');
+  }
+  const other = fs.mkdtempSync(path.join(path.dirname(dir), 'other-'));
+  initRepo(other);
+  assert.equal(bash(dir, ['scope', 'tests'], `git -C ${other.replaceAll("\\", "/")} config a.b c`, { agent_type: 'test-writer' }), null, 'another repository, as a test sets one up');
+  for (const command of ['$h.File.Delete()', '$h.items[0].Delete()', '(Get-Item a.txt).Directory.Delete()', '$f.Delete()']) {
+    assert.match(whyDenied(none(command, { tool_shell: 'powershell' })) ?? 'allowed', /what the method call Delete\(\) changes/, command);
+  }
+  for (const command of ['$h.File.Name', '$h.items[0]', 'Get-Content a.txt']) assert.equal(none(command, { tool_shell: 'powershell' }), null, command);
+});
+
 // #352: xargs options that take a value (-n 1, -I {}) were read as the command, so `xargs -n 1 rm` looked
 // like it ran `1`; only find's first -exec was read; and git archive -o, format-patch, a diff's --output
 // and worktree add wrote files scope never saw. A writing role's xargs or find with targets only the run can
@@ -4783,7 +4843,7 @@ test('#336: gate loads the drift module only at a Skill call, not on an agent\'s
   const t = transcriptIn(dir, [userRow('typed')]);
   assert.ok(!decided(run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Skill', session_id: 's1', tool_input: { skill_name: 'speckit-role-spec-gatekeeper' }, transcript_path: t }, hook)));
   say(t, 'Every task is ticked.\n\nAPPROVED');
-  run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Skill', session_id: 's1', tool_input: { skill_name: 'speckit-role-security-reviewer', args: 'APPROVED' }, transcript_path: t }, hook);
+  run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Skill', session_id: 's1', tool_input: { skill_name: 'speckit-role-security-reviewer', args: 'APPROVED\nphase: result' }, transcript_path: t }, hook);
   assert.ok(fs.existsSync(marker), 'the Skill call that closed spec-gatekeeper loaded it');
   assert.equal(endsRec(dir)?.word, 'APPROVED', 'and its drift() ran');
 });
@@ -5469,11 +5529,11 @@ test('#351: the spec-gatekeeper role\'s drifted APPROVED denies the next role ca
 test('#351: a role report with no end word is sent back once at Stop and denied once at the next role call', () => {
   const roles = [
     ['spec-auditor', 'speckit-role-architect', /VERDICT: PASS, VERDICT: FAIL/],
-    ['spec-gatekeeper', 'speckit-role-security-reviewer', /APPROVED, REJECTED/],
+    ['spec-gatekeeper', 'speckit-role-security-reviewer', /APPROVED, REJECTED/, '\nphase: result'],
     ['test-writer', 'speckit-role-implementer', /RED, BLOCKED, FIXED/],
     ['implementer', 'speckit-role-spec-gatekeeper', /RESULT: STUB, RESULT: GREEN, RESULT: RED/],
   ];
-  for (const [role, next, words] of roles) {
+  for (const [role, next, words, phase = ''] of roles) {
     for (const where of ['stop', 'skill']) {
       const { dir } = repo();
       skillAgentsTeam(dir);
@@ -5482,13 +5542,13 @@ test('#351: a role report with no end word is sent back once at Stop and denied 
       assert.ok(!decided(skillCall(dir, `speckit-role-${role}`, { transcript_path: t })), `${role}: its call`);
       say(t, 'Worked on it.');
       const label = `${role} at ${where}`;
-      const first = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, 'Worked on it.');
+      const first = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, `Worked on it.${phase}`);
       assert.ok(where === 'stop' ? first?.decision === 'block' : denied(first), `${label}: ${JSON.stringify(first)}`);
       assert.match(reasonOf(first), new RegExp(`^The ${role} role's report has no final line that is exactly one of: `), label);
       assert.match(reasonOf(first), words, label);
       if (where === 'skill') assert.match(reasonOf(first), /Start the `args` of this Skill call with/, label);
       assert.equal(roleRec(dir).role, role, `${label}: the role still acts`);
-      const again = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, 'Worked on it.');
+      const again = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, `Worked on it.${phase}`);
       assert.ok(again?.decision !== 'block' && !denied(again), `${label}, again: ${JSON.stringify(again)}`);
       // As the agent's `result`: a report still without its RESULT line counts as RED.
       if (role === 'implementer') assert.equal(redCountOf(dir), 1, `${label}: counted as RED`);

@@ -4082,17 +4082,42 @@ function ansiC(body) {
     return esc[e] ?? `\\${e}`;
   });
 }
-// The text between the bracket at src[i] and its partner, and the index after the partner.
-function balanced(src, i, openCh, closeCh) {
+// The index after the double quote that closes the one at src[i].
+function doubleEnd(src, i) {
+  for (let k = i + 1; k < src.length; k++) {
+    if (src[k] === '\\') k++;
+    else if (src[k] === '"') return k + 1;
+    else if (src[k] === '$' && src[k + 1] === '(') k = balanced(src, k + 1, '(', ')')[1] - 1;
+    else if (src[k] === '$' && src[k + 1] === '{') k = balanced(src, k + 1, '{', '}', true)[1] - 1;
+    else if (src[k] === '`') { const e = src.indexOf('`', k + 1); k = e < 0 ? src.length : e; }
+  }
+  return src.length;
+}
+// The text between the bracket at src[i] and its partner, the index after the partner, and whether there is one.
+// Quotes and a nested $(...) are stepped over; an apostrophe is only a quote outside double quotes (#632), so
+// `inDouble` is for a ${...} that stands in them.
+function balanced(src, i, openCh, closeCh, inDouble = false) {
   let depth = 0;
   for (let k = i; k < src.length; k++) {
     if (src[k] === '\\') { k++; continue; }
-    if (src[k] === "'") { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
+    if (src[k] === "'" && !inDouble) { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
+    if (src[k] === '"') { k = doubleEnd(src, k) - 1; continue; }
+    if (src[k] === '$' && src[k + 1] === '(') { k = balanced(src, k + 1, '(', ')')[1] - 1; continue; }
     if (src[k] === openCh) depth++;
-    else if (src[k] === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1];
+    else if (src[k] === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1, true];
   }
-  return [src.slice(i + 1), src.length];
+  return [src.slice(i + 1), src.length, false];
 }
+// The text of the arithmetic at src[i], where `((` stands, and the index after its `))`; null when the inner bracket
+// does not close right before the outer one, where the shell runs it as commands: `((cp a b) )` (#632).
+function arithmetic(src, i) {
+  if (src[i] !== '(' || src[i + 1] !== '(') return null;
+  const [inner, after] = balanced(src, i + 1, '(', ')');
+  return src[after] === ')' ? [inner, after + 1] : null;
+}
+// A simple command without the shell's own words before it (`then cp a b`, `! rm x`, `do sed -i ...`), #632.
+const RESERVED = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'coproc']);
+const unreserved = (words) => { const k = words.findIndex((w) => !RESERVED.has(w)); return k < 0 ? [] : words.slice(k); };
 // A value only known at run time: a substitution's output, $@ or $1, an unset variable, an expansion
 // this reading does not compute. Where git's subcommand or a program word would be, it is denied.
 const DYN = '\u0004';
@@ -4137,19 +4162,32 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (word === null) return;
     const w = word; word = null; braces = 0;
     const m = /^([A-Za-z_]\w*)=([^]*)$/.exec(w);
-    if (m && cur.every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); return; }
+    if (m && unreserved(cur).every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); return; }
     cur.push(...braceExpand(w).filter((x) => x !== '' || !w.includes(BRACE_OPEN)));
   };
   // Text the shell runs as a command (a substitution, sh -c, eval, a here-string to a shell) is
   // read as commands of its own, with the variables known at that point.
   const sub = (inner) => { cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); };
+  // The substitutions in text that is no command itself: arithmetic, ${x:-...}, a here-document's body (#632).
+  const embedded = (text) => {
+    for (let k = 0; k < text.length; k++) {
+      if (text[k] === '\\') k++;
+      else if (text[k] === '$' && text[k + 1] === '(') {
+        const sum = arithmetic(text, k + 1);
+        const [inner, after] = sum ?? balanced(text, k + 1, '(', ')');
+        if (sum) embedded(inner); else sub(inner);
+        k = after - 1;
+      } else if (text[k] === '`') { const e = text.indexOf('`', k + 1); sub(text.slice(k + 1, e < 0 ? undefined : e)); k = e < 0 ? text.length : e; }
+    }
+  };
   // A word's text as the shell expands it, joined, for text that is run again.
   const expanded = (text) => shellCommands(text, pin, null, depth + 1, vars).flat().join(' ');
   const end = () => {
     push();
-    const done = cur; cur = [];
+    const done = withWrites ? unreserved(cur) : cur; cur = [];
     if (curWrites.length) { done.writes = curWrites; curWrites = []; }
-    if (done[0] === 'for' && done[2] === 'in') for (const v of done.slice(3)) record(done[1], v);
+    const loop = unreserved(done);
+    if (loop[0] === 'for' && loop[2] === 'in') for (const v of loop.slice(3)) record(loop[1], v);
     if (done.length || done.writes) cmds.push(done);
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[a-z]*c[a-z]*$/i.test(done[k + 1] ?? ''));
     if (shellAt >= 0 && done[shellAt + 2] !== undefined) sub(done[shellAt + 2]);
@@ -4170,11 +4208,14 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (src[i] === '`') { const e = src.indexOf('`', i + 1); const inner = src.slice(i + 1, e < 0 ? undefined : e); sub(inner); add((vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner)) || DYN); return e < 0 ? src.length : e + 1; }
     const c = src[i + 1];
     if (c === '(') {
-      if (src[i + 2] === '(') { const [, after] = balanced(src, i + 1, '(', ')'); add('0'); return after; }
+      const sum = arithmetic(src, i + 1);
+      if (sum) { embedded(sum[0]); add('0'); return sum[1]; }
       const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); add((vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner)) || DYN); return after;
     }
     if (c === '{') {
-      const [inner, after] = balanced(src, i + 1, '{', '}');
+      const [inner, after, closed] = balanced(src, i + 1, '{', '}', quoted);
+      if (withWrites && !closed) throw new Error('a ${ with no }');
+      embedded(inner);
       const m = /^(!?)(#?)([A-Za-z_]\w*|[@*#?$!0-9-])(\[[^\]]*\])?([^]*)$/.exec(inner);
       if (!m) { add(DYN); return after; }
       const [, bang, hash, name, index, op] = m;
@@ -4212,13 +4253,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       }
       const body = src.slice(bodyStart, bodyEnd);
       if (toShell) sub(body);
-      else if (!h.quoted) {
-        for (let k = 0; k < body.length; k++) {
-          if (body[k] === '\\') { k++; continue; }
-          if (body[k] === '$' && body[k + 1] === '(' && body[k + 2] !== '(') { const [inner, after] = balanced(body, k + 1, '(', ')'); sub(inner); k = after - 1; }
-          if (body[k] === '`') { const e = body.indexOf('`', k + 1); sub(body.slice(k + 1, e < 0 ? undefined : e)); k = e < 0 ? body.length : e; }
-        }
-      }
+      else if (!h.quoted) embedded(body);
     }
     heredocs = [];
     return j;
@@ -4243,8 +4278,11 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     }
     if (c === '$' || c === '`') { i = dollar(i, false); continue; }
     if (withWrites && c === '#' && word === null) { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e; continue; }
-    if (withWrites && c === '(' && src[i + 1] === '(' && word === null && !cur.length) { end(); i = balanced(src, i, '(', ')')[1]; continue; }
-    if (withWrites && (c === '<' || c === '>') && cur[0] === '[[') { add(c); i++; continue; }
+    if (withWrites && c === '(' && word === null && (!unreserved(cur).length || (cur.length === 1 && cur[0] === 'for'))) {
+      const sum = arithmetic(src, i);
+      if (sum) { end(); embedded(sum[0]); i = sum[1]; continue; }
+    }
+    if (withWrites && (c === '<' || c === '>') && unreserved(cur)[0] === '[[') { add(c); i++; continue; }
     if (c === '<' || c === '>' || (c === '&' && src[i + 1] === '>')) {
       if ((c === '<' || c === '>') && src[i + 1] === '(') { const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); i = after; continue; }
       if (word !== null && /^\d+$/.test(word)) word = null; else push();
@@ -4259,6 +4297,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       while (k < src.length && !/[\s;&|<>()]/.test(src[k])) {
         if (src[k] === "'" || src[k] === '"') { const e = src.indexOf(src[k], k + 1); k = e < 0 ? src.length : e + 1; } else k++;
       }
+      if (withWrites && op !== '<<' && src[from] !== "'") embedded(src.slice(from, k));
       if (op === '<<<') sub(expanded(src.slice(from, k)));
       if (withWrites && op.includes('>')) curWrites.push(expanded(src.slice(from, k)));
       if (withWrites && op === '<<') {
@@ -4269,7 +4308,8 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     }
     // An array assignment, a=(git push): its words are its value, as "${a[@]}" gives them back.
     if (c === '(' && word !== null && /^[A-Za-z_]\w*\+?=$/.test(word) && cur.every((w) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(w) || w.startsWith('-'))) {
-      const [inner, after] = balanced(src, i, '(', ')');
+      const [inner, after, closed] = balanced(src, i, '(', ')');
+      if (withWrites && !closed) throw new Error('an array with no )');
       record(word.replace(/\+?=$/, ''), shellCommands(inner, pin, null, depth + 1, vars).flat().join(' '));
       word = null; i = after; continue;
     }
@@ -4334,9 +4374,17 @@ const TO_DEST_OPTIONS = {
   ln: { short: 'S', long: [['--suffix', 3]] },
   install: { short: 'mogS', long: [['--suffix', 3], ['--mode', 3], ['--owner', 3], ['--group', 3], ['--strip-program', 9]] },
 };
+// The git commands that write nothing, in every form or in the forms gitReadsOnly names; any other (an alias, a git
+// command added since) is a write only the run can tell, so a read-only role is refused it (#632).
+const GIT_READS = new Set(['annotate', 'archive', 'blame', 'cat-file', 'check-attr', 'check-ignore', 'check-mailmap', 'check-ref-format', 'cherry',
+  'count-objects', 'describe', 'diff', 'diff-files', 'diff-index', 'diff-tree', 'for-each-ref', 'format-patch', 'fsck', 'get-tar-commit-id', 'grep', 'help',
+  'log', 'ls-files', 'ls-remote', 'ls-tree', 'merge-base', 'merge-tree', 'name-rev', 'patch-id', 'range-diff', 'request-pull', 'rev-list', 'rev-parse',
+  'shortlog', 'show', 'show-branch', 'show-index', 'show-ref', 'status', 'stripspace', 'var', 'verify-commit', 'verify-pack', 'verify-tag', 'version', 'whatchanged']);
+const GIT_CONFIG_VALUED = ['-f', '--file', '--blob', '--type', '--default', '--comment', '--value', '--url'];
 const GIT_TREE = new Set(['add', 'am', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'commit-tree', 'fetch',
   'filter-branch', 'gc', 'init', 'merge', 'notes', 'prune', 'pull', 'push', 'rebase', 'replace', 'reset', 'revert', 'stash', 'submodule',
-  'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'worktree']);
+  'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'worktree',
+  'bisect', 'bundle', 'checkout-index', 'config', 'hash-object', 'interpret-trailers', 'read-tree', 'reflog', 'remote', 'repack', 'sparse-checkout']);
 // The forms of those that only read.
 function gitReadsOnly(sub, a) {
   const pos = a.filter((w) => !w.startsWith('-'));
@@ -4344,6 +4392,20 @@ function gitReadsOnly(sub, a) {
     && (!pos.length || a.some((w) => /^(-l|--list|-a|--all|-r|--remotes|--contains|--no-contains|--merged|--no-merged|--points-at)$/.test(w)));
   if (sub === 'tag') return !a.some((w) => /^-[dafsmuF]$|^--(delete|annotate|force|sign|message|file)/.test(w))
     && (!pos.length || a.some((w) => /^(-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at)$/.test(w)));
+  if (sub === 'config') {
+    if (a.some((w) => w === '-e' || ['--add', '--replace-all', '--unset', '--unset-all', '--rename-section', '--remove-section', '--edit'].some((name) => longIs(w, name)))) return false;
+    const words = positionals(a, GIT_CONFIG_VALUED);
+    if (['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(words[0])) return false;
+    return words.length < 2 || ['get', 'list'].includes(words[0]) || a.some((w) => w === '-l' || w === '--list' || /^--get(-|$)/.test(w));
+  }
+  if (sub === 'remote') return !pos.length || ['show', 'get-url'].includes(pos[0]);
+  if (sub === 'reflog') return !['expire', 'delete', 'drop', 'write'].includes(a[0]);
+  if (sub === 'bisect') return ['log', 'view', 'visualize', 'terms'].includes(a[0]);
+  if (sub === 'sparse-checkout') return ['list', 'check-rules'].includes(a[0]);
+  if (sub === 'bundle') return ['verify', 'list-heads'].includes(a[0]);
+  if (sub === 'hash-object') return !a.some((w) => /^-[a-z]*w/.test(w));
+  if (sub === 'interpret-trailers') return !a.some((w) => longIs(w, '--in-place'));
+  if (sub === 'symbolic-ref') return pos.length < 2 && !a.some((w) => w === '-d' || longIs(w, '--delete') || w === '-m');
   if (sub === 'stash') return ['list', 'show'].includes(a[0]);
   if (sub === 'apply') return a.some((w) => /^--(check|stat|numstat|summary)$/.test(w)) && !a.includes('--apply');
   if (sub === 'worktree') return a[0] === 'list';
@@ -4856,7 +4918,7 @@ function writesOf(cmds, command, assigned) {
       if (sub.includes(DYN)) found.unknown.push(`git ${shown(sub)}`);
       else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base));
       else if (sub === 'restore') {
-        if (ga.some((w) => w.startsWith('--pathspec-from-file'))) found.unknown.push('git restore --pathspec-from-file');
+        if (ga.some((w) => longIs(w, '--pathspec-from-file', 13))) found.unknown.push('git restore --pathspec-from-file');
         positionals(ga, ['-s', '--source']).forEach((w) => at(w, base));
       } else if (sub === 'checkout' && !ga.some((w) => /^(-b|-B|--orphan|--detach)$/.test(w))) {
         const sep = ga.indexOf('--');
@@ -4864,7 +4926,16 @@ function writesOf(cmds, command, assigned) {
         const paths = sep >= 0 ? pos : pos.filter((w) => w.includes(DYN) || exists(w, base));
         paths.forEach((w) => at(w, base));
         if (sep < 0 && paths.length < pos.length) found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
-      } else if (GIT_TREE.has(sub) && !gitReadsOnly(sub, ga)) found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
+      } else if (GIT_TREE.has(sub)) {
+        if (gitReadsOnly(sub, ga)) continue;
+        found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
+        // The configuration of this repository names programs git runs (core.hooksPath, an alias): no role's to set.
+        // Another repository's is, as a test sets one up; so is the user's own, which is outside every lane.
+        if (sub === 'config' && !ga.some((w) => /^-f|^--(global|system|file|blob)/.test(w))) {
+          const own = base === null ? null : git(base, 'rev-parse', '--absolute-git-dir');
+          if (own && inGitDir(own.trim())) found.targets.push({ abs: path.join(gitDirs[0], 'config'), shown: '.git/config' });
+        }
+      } else if (!GIT_READS.has(sub)) found.unknown.push(`what git ${shown(sub)} changes`);
     }
   }
   return found;
@@ -5057,8 +5128,8 @@ function psCommands(src, depth = 0, extra = []) {
       }
       i = e; continue;
     }
-    // A method call on a value: (Get-Item a).Delete(), $f.MoveTo(...).
-    if (c === '.' && word !== null && word.t.endsWith(DYN) && /^\.\w+\(/.test(src.slice(i))) {
+    // A method call on a value, or further down it (#632): (Get-Item a).Delete(), $f.MoveTo(...), $h.File.Delete().
+    if (c === '.' && word !== null && word.t.includes(DYN) && /^\.\w+\(/.test(src.slice(i))) {
       extra.push(`what the method call ${/^\.(\w+)/.exec(src.slice(i))[1]}() changes`);
       const open = src.indexOf('(', i);
       const [inner, after] = psBalanced(src, open, '(', ')'); sub(inner); i = after; continue;
@@ -5326,27 +5397,64 @@ function gitCalls(command) {
   }
   return calls;
 }
+// The same calls as the shell runs them: quotes and variables read, a value only the run can tell left as DYN.
+function gitCallsRead(command) {
+  let read;
+  try { read = readings(command); } catch { return []; } // historyCommand has denied a command that cannot be read
+  return read.flatMap((words) => words.flatMap((w, i) => {
+    if (programOf(w) !== 'git') return [];
+    const end = words.indexOf(SEP, i); const own = words.slice(i, end < 0 ? undefined : end);
+    const j = afterGitOptions(own, 0);
+    return j < own.length ? [{ sub: own[j], args: own.slice(j + 1) }] : [];
+  }));
+}
+// #632: a command that writes in the git directory, by the folder and path it reaches there, not by its text: the
+// run's record is kept there, and so is the configuration that names git's hooks.
+function gitDirCommand(command, shell) {
+  if (typeof command !== 'string') return null;
+  const named = 'a command that writes in the git directory';
+  let found;
+  try { found = shell === 'powershell' ? psWrites(command) : bashWrites(command); } catch { return /\.git(?![\w-])/i.test(command) ? named : null; }
+  const holds = (abs) => {
+    if (inGitDir(abs) || /^\.git(\/|$)/.test(repoRel(abs) ?? '')) return true;
+    const c = canonical(abs);
+    if (gitDirs.some((d) => d.startsWith(`${c}/`))) return true;
+    // A pattern (.g*, .*) is compared with the name it would match in the folder it stands in.
+    const parts = c.split('/'); const k = parts.findIndex((p) => /[*?[]/.test(p));
+    if (k < 0) return false;
+    const re = new RegExp(`^${parts[k].replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.').replace(/\[[^\]]*\]?/g, '.')}$`);
+    return (parts[k].startsWith('.') || parts[k].startsWith('[')) && gitDirs.some((d) => {
+      const own = d.split('/'); return parts.slice(0, k).join('/') === own.slice(0, k).join('/') && own.length > k && re.test(own[k]);
+    });
+  };
+  if (found.targets.some((t) => holds(t.abs))) return named;
+  if (!found.unknown.length || shell === 'powershell') return found.unknown.length && /\.git(?![\w-])/i.test(command) ? named : null;
+  const words = shellCommands(command, null, null, 0, {}, true).flat();
+  return words.some((w) => !w.includes(DYN) && !w.startsWith('-') && inGitDir(path.resolve(cwd, w))) ? named : null;
+}
 function treeCommand(command, start) {
   if (typeof command !== 'string') return null;
   const wholesale = (w) => {
-    if (w === '.' || w === '..' || w.endsWith('/') || /[*?[]/.test(w) || w.startsWith(':')) return true;
+    if (w === '.' || w === '..' || w.includes(DYN) || w.endsWith('/') || /[*?[]/.test(w) || w.startsWith(':')) return true;
     try { if (fs.statSync(path.resolve(cwd, w)).isDirectory()) return true; } catch { /* not an existing path */ }
     const rel = repoRel(w);
     return rel !== null && Object.prototype.hasOwnProperty.call(start.dirty, rel);
   };
-  for (const { sub, args } of gitCalls(command)) {
-    if (sub === 'reset' && args.includes('--hard')) return 'git reset --hard';
-    if (sub === 'clean') return 'git clean';
+  for (const { sub, args } of [...gitCalls(command), ...gitCallsRead(command)]) {
+    const reset = sub === 'reset' && ['--hard', '--merge'].find((name) => args.some((a) => longIs(a, name)));
+    if (reset) return `git reset ${reset}`;
+    if (sub === 'reset' && args.some((a) => a.includes(DYN))) return 'git reset with a word known only at run time';
+    if (sub === 'clean' || sub === 'checkout-index' || sub === 'read-tree') return `git ${sub}`;
+    if ((sub === 'checkout' || sub === 'restore') && args.some((a) => longIs(a, '--pathspec-from-file', 13))) return `git ${sub} --pathspec-from-file`;
     let paths = null;
     if (sub === 'checkout' && args.includes('--')) paths = args.slice(args.indexOf('--') + 1);
     else if (sub === 'restore') {
-      if (args.some((a) => a === '--pathspec-from-file' || a.startsWith('--pathspec-from-file='))) return 'git restore --pathspec-from-file';
       const dd = args.indexOf('--');
       if (dd >= 0) paths = args.slice(dd + 1);
       else paths = args.filter((a, k) => !a.startsWith('-') && !['-s', '--source'].includes(args[k - 1]));
     }
     const hit = paths?.find(wholesale);
-    if (hit !== undefined) return sub === 'checkout' ? `git checkout -- ${hit}` : `git restore ${hit}`;
+    if (hit !== undefined) return `git ${sub === 'checkout' ? 'checkout --' : 'restore'} ${hit.replaceAll(DYN, '$(...)')}`;
   }
   return null;
 }
@@ -5648,6 +5756,11 @@ if (mode === 'patch') {
     if (t) {
       deny(`Fast track: ${who} may not run ${t}: it can overwrite or delete files that had uncommitted changes when the run started, which are the developer's work. `
         + 'Restore a file by naming it (git checkout <sha12> -- <file>); never ., a folder or a pattern. If that is not enough, report ESCALATE.');
+    }
+    const g = gitDirCommand(cmd, input.tool_shell);
+    if (g) {
+      deny(`Fast track: ${who} may not run ${g}: the run's record and the repository's configuration are kept there, and the end-of-run check reads them. `
+        + 'Change the working tree only, run the tests, and report DONE, FAILED or ESCALATE.');
     }
     fs.rmSync(path.join(stateDir, 'patch', `${key}.untested.json`), { force: true });
   }
