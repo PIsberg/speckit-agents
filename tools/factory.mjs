@@ -47,6 +47,12 @@ export function triageIssue(issue, { project = null } = {}) {
 const FAILED = /^(fail|failure|error|timed_out|cancel|cancelled|action_required|startup_failure)$/i;
 const RUNNING = /^(pending|queued|in_progress|waiting|requested|expected)$/i;
 const saysOf = (c, re) => [c?.bucket, c?.state, c?.conclusion].some((v) => re.test(String(v ?? '')));
+// #597: what a failed check may change on a team track. In the heal prompt, and in every call's system prompt, since a
+// session may watch its pull request and fix a check before any heal round is sent (2026-12-22, a real run).
+const SPEC_STANDS = 'The failure does not reopen the spec: when the check contradicts spec.md (the request, where there is none), an answer --yes took included, revise no spec, plan or task file and push nothing, and name the line and the check that disagree, for the user to decide';
+const TEAM_RULE = "This session runs unattended on one issue. When you fix a failed check of its pull request yourself, re-run spec-gatekeeper and push only on spec-gatekeeper's APPROVED. "
+  + SPEC_STANDS + '. This holds also when other instructions say to work until the checks are green.';
+
 // On the patch track the prompt is the fix round /speckit-patch does not start on its own (its step 4 reports red and
 // stops): a patch session has no feature, so implementer and test-writer would be refused by the gate (#564, 2026-12-14).
 export function ciHealPrompt(checks = [], failedLogs = '', { round = 1, maxRounds = 2, track = null } = {}) {
@@ -58,7 +64,7 @@ export function ciHealPrompt(checks = [], failedLogs = '', { round = 1, maxRound
   const head = 'CI check(s) failed (' + names + ', heal round ' + round + ' of ' + maxRounds + '). ';
   const ask = track === 'patch'
     ? 'This is your go for one fix round of this /speckit-patch run, on the branch already checked out: take step 2\'s notes again (the start is the commit checked out now) and create no branch; launch patcher once, in the foreground, as step 3 does, with the failure below as the change, a test that fails for this reason first and then the fix; then make step 4\'s checks against the new notes, commit, and push to the same branch. The pull request exists: open none. On ESCALATE or FAILED, push nothing and say why:\n\n'
-    : 'Route the failure below to implementer or test-writer as a REJECTED reason is routed: when it needs a test, test-writer\'s failing test first, committed before implementer starts. Then re-run spec-gatekeeper and handle its REJECTED as the skill says; push only on its APPROVED. If it ends REJECTED, push nothing and say why. The failure does not reopen the spec: when the check contradicts spec.md (the request, where there is none), an answer --yes took included, revise no spec, plan or task file and push nothing, and name the line and the check that disagree, for the user to decide:\n\n';
+    : 'Route the failure below to implementer or test-writer as a REJECTED reason is routed: when it needs a test, test-writer\'s failing test first, committed before implementer starts. Then re-run spec-gatekeeper and handle its REJECTED as the skill says; push only on its APPROVED. If it ends REJECTED, push nothing and say why. ' + SPEC_STANDS + ':\n\n';
   return { status: 'heal', failed: names, prompt: head + ask + trimmed };
 }
 
@@ -116,8 +122,8 @@ export function fetchIssues({ issues = [], label = null }, gh) {
 // One headless turn's arguments. --max-budget-usd is Claude Code's own ceiling for the call, counted from the call's
 // start also when it resumes a session (#564: 2.1.293 and 2.1.339, pinned in test/e2e.test.mjs), so maxCost here is
 // what the issue has left.
-export const claudeArgs = (prompt, { model, maxCost, resume = null }) => ['-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions',
-  '--output-format', 'json', '--max-budget-usd', String(maxCost), ...(resume ? ['--resume', resume] : [])];
+export const claudeArgs = (prompt, { model, maxCost, resume = null, track = null }) => ['-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions',
+  '--output-format', 'json', '--max-budget-usd', String(maxCost), ...(track && track !== 'patch' ? ['--append-system-prompt', TEAM_RULE] : []), ...(resume ? ['--resume', resume] : [])];
 
 // The checks of the pull request of the branch checked out, once they have finished, with the failed log of each
 // run that has a failed job and the pull request's head; { noPr: true } when the branch has no pull request, null when
@@ -160,7 +166,7 @@ export function pushedHead(git) {
   return git('rev-parse', '--verify', '-q', '@{u}').stdout?.trim() || null;
 }
 
-// `invoke(prompt, session, budget)` runs one turn with `budget` USD as its ceiling and returns a spawnSync result;
+// `invoke(prompt, session, budget, track)` runs one turn with `budget` USD as its ceiling and returns a spawnSync result;
 // `checkCi(issue, round)` returns { checks, logs, head }, { error }, { noPr: true } or null; `prepare(issue)` returns why the issue cannot start, or
 // null. A turn's cost is the session's so far (a resumed session counts the turns before it), so the largest seen is
 // the issue's, and a heal round's budget is the ceiling less that. Under a cent left is no round.
@@ -178,7 +184,7 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
     if (cannot) { stopped = 'issue #' + issue.number + ': ' + cannot; log('stopped at ' + stopped); break; }
     const tri = triageIssue(issue, { project });
     const initialPrompt = (tri.command + 'Fix issue #' + issue.number + ': ' + issue.title + '\n\n' + (issue.body ?? '')).trim();
-    const r0 = invoke(initialPrompt, null, maxCost);
+    const r0 = invoke(initialPrompt, null, maxCost, tri.track);
     // Without claude no issue of the batch can run: say so once instead of once per issue.
     if (r0.error?.code === 'ENOENT') throw new Error('claude did not start (' + r0.error.message + '). Is Claude Code on PATH?');
     let res = null;
@@ -209,7 +215,7 @@ export function runBatch({ out, issues = [], invoke, checkCi = null, prepare = n
         if (heal.status === 'exhausted' || left() < 0.01) { ciStatus = 'red'; break; }
         ciHealRounds++;
         healReply = null;
-        const rh = invoke(heal.prompt, session, left());
+        const rh = invoke(heal.prompt, session, left(), tri.track);
         let hres = null;
         try { hres = JSON.parse(rh.stdout); } catch { /* keep previous session/cost */ }
         if (hres?.session_id) session = hres.session_id;
@@ -256,7 +262,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         if (git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim() !== start && git('switch', start).status !== 0) return 'git switch ' + start + ' failed, so the issue would be built on the one before it';
         return git('status', '--porcelain').stdout === tree ? null : 'the working tree is not as it was when the batch started (git status --short), so the issue would be built on what is left there';
       },
-      invoke: (prompt, resume, budget) => run('claude', claudeArgs(prompt, { model: o.model, maxCost: budget, resume }), { env, timeout: 60 * 60_000 }),
+      invoke: (prompt, resume, budget, track) => run('claude', claudeArgs(prompt, { model: o.model, maxCost: budget, resume, track }), { env, timeout: 60 * 60_000 }),
       checkCi: () => prChecks(gh, { expect: pushedHead(git) }),
     });
     console.log('factory: ' + summary.count + ' of ' + issues.length + ' issues run' + (summary.stopped ? ', stopped at ' + summary.stopped : '') + '; ' + path.join(o.out, 'factory.json'));
