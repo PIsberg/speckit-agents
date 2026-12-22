@@ -1110,6 +1110,23 @@ const saveReport = (role, feat, word, text) => {
   try { writeJson(reportFile(role), { role, feature: feat, word, text: String(text).slice(0, 4000), at: new Date().toISOString() }); } catch { /* non-blocking */ }
 };
 const specFingerprint = (feat) => createHash('sha256').update(readOr(path.join(root, feat, 'spec.md'), '<missing>').replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
+// #625: what a security review is about, taken when it starts: the phase its launch prompt or `args` names, and the spec.md
+// it reads. As the audit's start record (#77): a verdict stamped at the end would pass text nobody reviewed.
+const securityStart = (feat, prompt) => ({ feature: feat, specFingerprint: feat ? specFingerprint(feat) : null,
+  phase: /\bphase\W{0,4}(spec|result)\b/i.exec(prompt ?? '')?.[1].toLowerCase() ?? null });
+// Record the verdict of a spec review for holdSecuritySpec; returns why a PASS was not, or null. A result review leaves the
+// spec's verdict as it is: its findings are implementer's, and its PASS says nothing about the spec.
+function recordSecurity(who, feat, verdict, start, by) {
+  if (start?.phase === 'result') return null;
+  const why = !start || typeof start !== 'object' ? 'its start was not recorded'
+    : start.feature !== feat || start.specFingerprint !== specFingerprint(feat) ? `${feat}/spec.md changed after it started reading`
+      : start.phase !== 'spec' ? 'its launch named no phase' : null;
+  if (verdict === 'PASS' && why) {
+    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${why}, so it passes no spec. Run it again with \`phase: spec\` in its prompt before the architect.`;
+  }
+  writeJsonAtomic(securityFile(feat), { verdict, word: `VERDICT: ${verdict}`, feature: feat, specFingerprint: specFingerprint(feat), head: git(root, 'rev-parse', 'HEAD'), at: new Date().toISOString(), ...by });
+  return null;
+}
 // #242: spec-auditor FAILs in a row, per feature (see holdAudit). Defined here, above the gate mode that calls it.
 const AUDIT_FAIL_LIMIT = 2;
 const auditFile = (feat) => path.join(stateDir, 'audit', `${path.basename(feat)}.json`);
@@ -1485,7 +1502,7 @@ function recordReport(rec, last = null, where = 'stop') {
   }
   // #625: as the agent's at `ends`, for holdSecuritySpec: unrecorded, the architect role was refused for good.
   if (rec.role === 'security-reviewer') {
-    const verdict = verdictIn(texts.join('\n'));
+    const verdict = securityWord(texts);
     if (!verdict) {
       if (read === null) return unread();
       refuseOnce(rec, where, 'word', noWordWhy(rec.role, where));
@@ -1493,7 +1510,8 @@ function recordReport(rec, last = null, where = 'stop') {
       return;
     }
     if (!feat) { addNote(`speckit-team: the security-reviewer role's VERDICT: ${verdict} was not recorded: no active feature.`); return; }
-    writeJsonAtomic(securityFile(feat), { verdict, word: `VERDICT: ${verdict}`, feature: feat, specFingerprint: specFingerprint(feat), head: git(root, 'rev-parse', 'HEAD'), at, agent_id: null, role: rec.role });
+    const unrecorded = recordSecurity('the security-reviewer role', feat, verdict, rec.security, { agent_id: null, role: rec.role });
+    if (unrecorded) addNote(unrecorded);
     return;
   }
   // #185: the report and the hand-over can share one response, so the last word line counts, not the last line.
@@ -1852,7 +1870,7 @@ function handOnWord(rec) {
   }
   if (rec.role === 'spec-gatekeeper') return lastGatekeeperWord(text) === 'REJECTED' ? 'REJECTED' : null;
   // #625: the spec stop comes before the review, so its PASS goes on to the architect (and the result's to the hand-over).
-  if (rec.role === 'security-reviewer') return verdictIn(text) === 'PASS' ? 'VERDICT: PASS' : null;
+  if (rec.role === 'security-reviewer') return securityWord([text]) === 'PASS' ? 'VERDICT: PASS' : null;
   if (!Object.hasOwn(HAND_ON, rec.role)) return null;
   const word = text.split('\n').map(lastWord).reverse().find((w) => END_WORDS[rec.role].includes(w));
   if (word === 'RESULT: RED' && feat && redCount(readState(retryFile(feat)), feat) >= MAX_RED) return null;
@@ -1888,6 +1906,11 @@ function lastWord(text) {
   const last = text.trim().split('\n').pop() ?? '';
   return last.replace(/^[\s*>#`]+|[\s*`.]+$/g, '').toUpperCase();
 }
+// The verdict the last of a security review's texts to end on one ends on, or undefined. Exact, as the agent's `ends` asks:
+// "VERDICT: PASS once ..." is none.
+function securityWord(texts) {
+  return /^VERDICT: (PASS|FAIL)$/.exec([...texts].reverse().map(lastWord).find((w) => /^VERDICT: (PASS|FAIL)$/.test(w)) ?? '')?.[1];
+}
 // The last line of a text that is only APPROVED or REJECTED once markdown is stripped, or null: a word
 // inside a sentence is not one.
 function lastGatekeeperWord(text) {
@@ -1909,7 +1932,7 @@ function recordLaunch(sid, prompt, role = 'implementer') {
     const prev = readState(f);
     const now = Date.now();
     const kept = (Array.isArray(prev) ? prev : []).filter((l) => now - Date.parse(l?.at) < 30 * 60_000);
-    writeJsonAtomic(f, [...kept, { role, ...launchOf(prompt), at: new Date(now).toISOString() }], 1000);
+    writeJsonAtomic(f, [...kept, { role, ...launchOf(prompt), ...(role === 'security-reviewer' ? { phase: securityStart(null, prompt).phase } : {}), at: new Date(now).toISOString() }], 1000);
   });
 }
 function claimLaunch(sid, key, role = 'implementer') {
@@ -2390,6 +2413,7 @@ if (mode === 'gate') {
       const live = readState(roleFile(id));
       if (live !== undefined) closeRole(live, 'agent');
       dropRoleFiles(id);
+      if (role === 'security-reviewer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: its PASS is then not recorded, and says so */ } }
       // #510: the role's word on the prompt's first line was read above; the gate is launched without it.
       const rest = withoutWord(live, input.tool_input.prompt);
       if (rest !== null) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, prompt: rest } } });
@@ -2449,7 +2473,7 @@ if (mode === 'gate') {
     // #429: under `--models fast` a stub pass and a dictated revision go out on haiku. Only the model changes, and only
     // when the call names none.
     // #463, #490: the test-writer or implementer launch this gate lets through, for its SubagentStart to claim.
-    if (role === 'implementer' || role === 'test-writer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: the transcript decides */ } }
+    if (role === 'implementer' || role === 'test-writer' || role === 'security-reviewer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: the transcript decides */ } }
     const quick = quickModel(role, input.tool_input);
     if (quick) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, model: quick } } });
     finish();
@@ -2504,6 +2528,7 @@ if (mode === 'gate') {
           feature: feat, fingerprint: roleSkill === 'spec-auditor' && feat ? fingerprint(feat) : null, at: new Date().toISOString(),
           // #479: what the unticked-task check needs of the call's args, never their text.
           launch: roleSkill === 'implementer' ? launchOf(str(input.tool_input?.args) ?? '') : null,
+          ...(roleSkill === 'security-reviewer' ? { security: securityStart(feat, str(input.tool_input?.args)) } : {}),
         };
         try { writeJsonAtomic(roleFile(id), rec); } catch (e) { dropRoleFiles(id); throw e; }
         dropRoleClaims(id);
@@ -3119,6 +3144,7 @@ function holdTests(id, prompt, launch, again) {
     + `Then ${again}. A file that is not this run's stays as it is: the same launch made again goes through.`);
 }
 
+const securityStartFile = (key) => path.join(stateDir, 'agents', `${key}.security-start.json`);
 const auditStartFile = (key) => path.join(stateDir, 'agents', `${key}.audit-start.json`);
 if (mode === 'verdict') {
   // The auditor's start (`start` at SubagentStart, #445) records the files it starts from: a verdict is about the files
@@ -3356,18 +3382,18 @@ if (mode === 'ends') {
     markReport(ok, viaHandback);
     if (feat) writeJson(endsFile(feat), { word, feature: feat, at, agent_id: agentId });
     // #489, #492: record security-reviewer and load-tester verdicts and persist accepted report under .git/speckit-team/reports/.
+    let securityNote = null;
     const activeFeat = feature();
     const roleForRep = str(input.agent_type) ?? (record ? 'spec-gatekeeper' : null);
     if (activeFeat && roleForRep) saveReport(roleForRep, activeFeat, word, reportText(viaHandback));
     if (activeFeat && input.agent_type === 'security-reviewer') {
-      const v = verdictIn(word) ?? word;
-      writeJson(securityFile(activeFeat), { verdict: v, word, feature: activeFeat, specFingerprint: specFingerprint(activeFeat), head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
+      securityNote = recordSecurity('security-reviewer', activeFeat, verdictIn(word), agentKey ? readState(securityStartFile(agentKey)) : null, { agent_id: agentId });
     } else if (activeFeat && input.agent_type === 'load-tester') {
       writeJson(loadFile(activeFeat), { word, feature: activeFeat, head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
     }
     const notes = [drifted?.failed ? driftUnchecked(gk, drifted.failed) : null,
       drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, atStart.unreadable ? uncommittedUnread(gk) : atStart.unlisted ? uncommittedUnread(gk, UNLISTED) : atStart.missing ? uncommittedUnread(gk, 'no start record (its SubagentStart was not seen)') : null,
-      faultNote, citedNote].filter(Boolean);
+      faultNote, citedNote, securityNote].filter(Boolean);
     if (notes.length) emit({ systemMessage: notes.join('\n') });
     if (recordActivity) recordActivity('record');
     process.exit(0);
@@ -3592,13 +3618,16 @@ if (mode === 'start') {
   // #463, #490: test-writer or implementer claims the oldest launch the gate recorded for this session.
   const sid = str(input.session_id);
   let claimedLaunch = null;
-  if ((type === 'implementer' || type === 'test-writer') && agentId && AGENT_ID.test(agentId) && sid && SESSION_ID.test(sid)) {
+  if ((type === 'implementer' || type === 'test-writer' || type === 'security-reviewer') && agentId && AGENT_ID.test(agentId) && sid && SESSION_ID.test(sid)) {
     try { claimedLaunch = claimLaunch(sid, agentKey, type); } catch { /* the transcript decides */ }
   }
   // #445: spec-auditor's audit starts with the agent, so its verdict PreToolUse entry runs only on SubagentHandback.
   if (type === 'spec-auditor' && agentId && AGENT_ID.test(agentId) && !fs.existsSync(auditStartFile(agentKey))) {
     const feat = feature();
     if (feat) writeJson(auditStartFile(agentKey), { feature: feat, fingerprint: fingerprint(feat), at: new Date().toISOString() });
+  }
+  if (type === 'security-reviewer' && agentId && AGENT_ID.test(agentId) && !fs.existsSync(securityStartFile(agentKey))) {
+    writeJson(securityStartFile(agentKey), { ...securityStart(feature(), null), phase: claimedLaunch?.phase ?? null, at: new Date().toISOString() });
   }
   // #587: the writer agents' record too, so their lane check at Stop does not hang on the first tool call's gate, whose
   // hook may not finish (past its timeout the host lets the call through, #571). A worktree launch keeps the gate's

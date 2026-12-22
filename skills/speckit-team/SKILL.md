@@ -49,7 +49,7 @@ and answers, or another agent's full report.
   one edit for every mention (`drop T013 everywhere under specs/004-x/`), which the architect
   greps for itself: a list of lines from your own grep can miss some.
 - spec-auditor: the feature directory.
-- security-reviewer: when in spec state, the feature directory and `spec.md`; when reviewing the result, the feature directory and the command to inspect the diff (`git diff main...HEAD` or `master...HEAD`).
+- security-reviewer: `phase: spec` on a line of its own, the feature directory and `spec.md`; when reviewing the result, `phase: result` on a line of its own, the feature directory and the command to inspect the diff (`git diff main...HEAD` or `master...HEAD`). The hook reads the phase: a PASS counts for the spec only with `phase: spec`.
 - load-tester: the feature directory (`.specify/feature.json` names it) and the command to inspect the diff (`git diff main...HEAD` or `master...HEAD`).
 - test-writer: the round's test task IDs. It ticks them in `tasks.md` itself once they are red:
   do not tell it otherwise. Left unticked, they hold up the gatekeeper and cost an extra

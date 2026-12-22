@@ -1505,6 +1505,8 @@ test('security-reviewer in real session: opted in via Team line, reviews spec an
   assert.match(lastResult(r.requests['e2e security spec'][1]), /# Spec/, story(r));
   assert.match(lastResult(r.requests[MAIN][1]), /VERDICT: PASS/, story(r));
   assert.match(lastResult(r.requests[MAIN][2]), /VERDICT: PASS/, story(r));
+  // #625: the launch's phase and the spec it started from reach the record through the real SubagentStart.
+  assert.equal(state(s, 'security', `${path.basename(path.dirname(spec(s)))}.json`).verdict, 'PASS', story(r));
   assert.deepEqual(state(s, 'team', `${sessionId(r)}.json`).roles, [
     'product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper', 'security-reviewer',
   ], story(r));

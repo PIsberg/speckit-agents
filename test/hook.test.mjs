@@ -6762,10 +6762,8 @@ test('#489: security-reviewer and load-tester verdicts are recorded on disk, and
   assert.match(reasonOf(earlyArch), /security-reviewer/);
 
   // security-reviewer ends with VERDICT: FAIL -> recorded, architect still denied
-  run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], {
-    hook_event_name: 'SubagentStop', agent_id: 'sr1', agent_type: 'security-reviewer', session_id: 's489',
-    last_assistant_message: 'C1: missing auth.\n\nVERDICT: FAIL',
-  });
+  const team = 'Team: product-owner, security-reviewer, architect, spec-auditor, test-writer, implementer, spec-gatekeeper';
+  securityReview(dir, 'sr1', 's489', 'VERDICT: FAIL', { team });
   const secFile = path.join(stateDir(dir), 'security', '001-demo.json');
   assert.equal(JSON.parse(fs.readFileSync(secFile, 'utf8')).verdict, 'FAIL');
   assert.ok(denied(run(dir, ['gate'], {
@@ -6774,10 +6772,7 @@ test('#489: security-reviewer and load-tester verdicts are recorded on disk, and
   })), 'architect still denied after security-reviewer FAIL');
 
   // security-reviewer ends with VERDICT: PASS -> recorded, architect allowed
-  run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], {
-    hook_event_name: 'SubagentStop', agent_id: 'sr2', agent_type: 'security-reviewer', session_id: 's489',
-    last_assistant_message: 'No high findings.\n\nVERDICT: PASS',
-  });
+  securityReview(dir, 'sr2', 's489', 'VERDICT: PASS', { team });
   assert.equal(JSON.parse(fs.readFileSync(secFile, 'utf8')).verdict, 'PASS');
   assert.ok(!denied(run(dir, ['gate'], {
     hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's489',
@@ -6793,6 +6788,69 @@ test('#489: security-reviewer and load-tester verdicts are recorded on disk, and
   assert.equal(JSON.parse(fs.readFileSync(loadFile, 'utf8')).word, 'PASS');
 });
 
+// One security-reviewer agent run as Claude Code sends it: the gated launch, its SubagentStart, what happens meanwhile, its Stop.
+function securityReview(dir, id, session, word, { team = 'Team: product-owner, architect, implementer, security-reviewer', phase = 'phase: spec', meanwhile = null, started = true } = {}) {
+  assert.ok(!denied(run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: session,
+    tool_input: { subagent_type: 'security-reviewer', prompt: `${team}\n${phase}\nspecs/001-demo` } })));
+  if (started) run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_id: id, agent_type: 'security-reviewer', session_id: session });
+  if (meanwhile) meanwhile();
+  return run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], { hook_event_name: 'SubagentStop', agent_id: id,
+    agent_type: 'security-reviewer', session_id: session, last_assistant_message: `Read it.\n\n${word}` });
+}
+// The three ways a PASS could stand for a spec nobody passed, found by the security review of a0da584.
+test('#625: a PASS counts only for the spec its review started from, in the spec phase', () => {
+  const PASS = 'VERDICT: PASS';
+  const arch = (dir) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: 'architect', prompt: 'Team: product-owner, architect, implementer, security-reviewer\nplan it' } });
+  const fresh = () => { const r = repo(); r.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n'); return r; };
+  const edited = fresh();
+  const late = securityReview(edited.dir, 'a1', 's1', PASS, { meanwhile: () => edited.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n') });
+  assert.match(msg(late), /security-reviewer's VERDICT: PASS was not recorded.*spec\.md changed/s);
+  assert.ok(denied(arch(edited.dir)), 'spec.md changed while it was read');
+  const result = fresh();
+  assert.doesNotMatch(msg(securityReview(result.dir, 'a2', 's1', PASS, { phase: 'phase: result' })) ?? '', /not recorded/);
+  assert.ok(denied(arch(result.dir)), 'the result review never passes the spec');
+  const none = fresh();
+  assert.match(msg(securityReview(none.dir, 'a3', 's1', PASS, { phase: 'look at it' })), /not recorded.*phase: spec/s);
+  assert.ok(denied(arch(none.dir)), 'no phase named');
+  const unseen = fresh();
+  assert.match(msg(securityReview(unseen.dir, 'a4', 's1', PASS, { started: false })), /not recorded/);
+  assert.ok(denied(arch(unseen.dir)), 'no start record');
+  // --team hybrid launches the reviewer as an agent on a path of its own.
+  const hybrid = fresh();
+  putJson(teamFile(hybrid.dir, 's1'), { ...SA_TEAM('s1'), hybrid: true, security: true });
+  securityReview(hybrid.dir, 'a7', 's1', PASS, { team: 'review it' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir(hybrid.dir), 'security', '001-demo.json'), 'utf8')).verdict, 'PASS');
+  // A spec that passed keeps its PASS through the result review, whose FAIL is implementer's.
+  const kept = fresh();
+  securityReview(kept.dir, 'a5', 's1', PASS);
+  securityReview(kept.dir, 'a6', 's1', 'VERDICT: FAIL', { phase: 'phase: result' });
+  assert.ok(!denied(arch(kept.dir)), 'the spec PASS stands');
+});
+
+test('#625: the security-reviewer role is held to the same: the phase, the text it started from, and an exact last line', () => {
+  const start = (args) => {
+    const r = repo();
+    r.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
+    putJson(teamFile(r.dir, 's1'), { ...SA_TEAM('s1'), security: true });
+    const t = transcriptIn(r.dir, [userRow('typed')]);
+    assert.ok(!decided(callWithArgs(r.dir, 'speckit-role-security-reviewer', t, args)));
+    return { ...r, t };
+  };
+  const arch = (r, args = 'plan') => callWithArgs(r.dir, 'speckit-role-architect', r.t, args);
+  const loose = start('phase: spec\nspecs/001-demo');
+  say(loose.t, 'VERDICT: PASS once the access rule is written');
+  assert.match(whyDenied(arch(loose)), /no final line that is exactly one of: VERDICT: PASS, VERDICT: FAIL/);
+  assert.ok(denied(arch(loose)), 'a conditional pass is none, also at the second call');
+  const result = start('phase: result\nspecs/001-demo');
+  say(result.t, 'No findings.\n\nVERDICT: PASS');
+  assert.ok(denied(arch(result, 'VERDICT: PASS\nplan')), 'the result review never passes the spec');
+  const edited = start('phase: spec\nspecs/001-demo');
+  edited.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n');
+  say(edited.t, 'No findings.\n\nVERDICT: PASS');
+  assert.ok(denied(arch(edited, 'VERDICT: PASS\nplan')));
+});
+
 // #625: the review reads spec.md as the user approved it, so a PASS holds for that text only.
 test('#625: architect waits for a new security review when spec.md changed after the PASS', () => {
   const { dir, write: w } = repo();
@@ -6800,8 +6858,7 @@ test('#625: architect waits for a new security review when spec.md changed after
   const team = 'Team: product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer';
   const launch = (prompt) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's625',
     tool_input: { subagent_type: 'architect', prompt: `${team}\n${prompt}` } });
-  const review = (id, word) => run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], { hook_event_name: 'SubagentStop', agent_id: id,
-    agent_type: 'security-reviewer', session_id: 's625', last_assistant_message: `Read it.\n\n${word}` });
+  const review = (id, word) => securityReview(dir, id, 's625', word, { team });
   run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's625', tool_input: { subagent_type: 'product-owner',
     prompt: `${team}\nspec it` } });
   review('sr1', 'VERDICT: PASS');
@@ -6822,7 +6879,7 @@ test('#625: in skill-agents the security-reviewer role records its verdict, and 
   w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
   putJson(teamFile(dir, 's1'), { ...SA_TEAM('s1'), security: true });
   const t = transcriptIn(dir, [userRow('typed')]);
-  const security = () => assert.ok(!decided(skillCall(dir, 'speckit-role-security-reviewer', { transcript_path: t })));
+  const security = () => assert.ok(!decided(callWithArgs(dir, 'speckit-role-security-reviewer', t, 'phase: spec\nspecs/001-demo')));
   const record = () => JSON.parse(fs.readFileSync(path.join(stateDir(dir), 'security', '001-demo.json'), 'utf8'));
   security();
   say(t, 'C1: no access rule.\n\nVERDICT: FAIL');

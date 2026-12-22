@@ -1362,7 +1362,7 @@ in `GUARDRAILS` ([`hooks/speckit-hosts.mjs`](hooks/speckit-hosts.mjs)), or `test
 | `lane load` | load-tester: Stop | finishing with out-of-lane changes, including ones made through Bash or already committed (files git ignores, such as a run's coverage, do not count, #423), and a change to a test file that was in its start commit and says load only through its directory (#418) |
 | `ends PASS FAIL "NOT MEASURED"` | load-tester: PreToolUse `SubagentHandback`, and Stop | a report whose last line is not `PASS`, `FAIL` or `NOT MEASURED` (refused once, never twice) |
 | `probe [--since <busy>,<ms>]` | CLI: load-tester runs it before its first measurement and after its last | never decides: prints how busy the machine is and how long a fixed workload takes, and `noisy:` lines when other processes used 10% or more of it or the probe ran 20% or more slower, which go under Warnings |
-| `ends "VERDICT: PASS" "VERDICT: FAIL"` | security-reviewer: PreToolUse `SubagentHandback`, and Stop | a report whose last line is not `VERDICT: PASS` or `VERDICT: FAIL`, the line the skill routes on (refused once, never twice); records the verdict and the fingerprint of `spec.md` under `security/`, for the architect's launch ([#489](https://github.com/PIsberg/speckit-agents/issues/489)), and never touches spec-auditor's verdict |
+| `ends "VERDICT: PASS" "VERDICT: FAIL"` | security-reviewer: PreToolUse `SubagentHandback`, and Stop | a report whose last line is not `VERDICT: PASS` or `VERDICT: FAIL`, the line the skill routes on (refused once, never twice); records a `phase: spec` review's verdict and the fingerprint of `spec.md` under `security/`, for the architect's launch ([#489](https://github.com/PIsberg/speckit-agents/issues/489)), and says so when a `PASS` is not recorded: `spec.md` changed while it was read, or the launch named no phase ([#625](https://github.com/PIsberg/speckit-agents/issues/625)); never touches spec-auditor's verdict |
 
 Agent hooks live in each agent's frontmatter, so they only run while that agent is active. The three
 `settings.json` entries are the ones the installer merges in. `start` is one of them because Claude
@@ -2042,11 +2042,11 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 1056 tests:
+`npm test` runs 1058 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 367 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 369 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 88 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 32 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; what Antigravity's recorded payloads carry; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/modules.test.mjs`](test/modules.test.mjs) | 30 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |
