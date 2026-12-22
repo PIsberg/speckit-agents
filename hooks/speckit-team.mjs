@@ -4103,17 +4103,18 @@ function doubleEnd(src, i) {
 // Quotes and a nested $(...) are stepped over; an apostrophe is only a quote outside double quotes (#632), so
 // `inDouble` is for a ${...} that stands in them.
 function balanced(src, i, openCh, closeCh, inDouble = false) {
-  let depth = 0;
-  let escaped = -1;
+  let depth = 0; let before = '';
   for (let k = i; k < src.length; k++) {
-    if (src[k] === '\\') { escaped = ++k; continue; }
-    if (src[k] === "'" && !inDouble) { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
-    if (src[k] === '"') { k = doubleEnd(src, k) - 1; continue; }
+    const c = src[k]; const last = before; before = 'x'; // the character before, as the shell joins the line; x: inside a word
+    if (c === '\\') { if (src[k + 1] === '\n') before = last; k++; continue; }
+    if (c === "'" && !inDouble) { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
+    if (c === '"') { k = doubleEnd(src, k) - 1; continue; }
     // A comment in a $(...) or an array ends at its line; an apostrophe in it opens nothing.
-    if (src[k] === '#' && openCh === '(' && escaped !== k - 1 && /[\s;&|(]/.test(src[k - 1] ?? '')) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; continue; }
-    if (src[k] === '$' && src[k + 1] === '(') { k = balanced(src, k + 1, '(', ')')[1] - 1; continue; }
-    if (src[k] === openCh) depth++;
-    else if (src[k] === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1, true];
+    if (c === '#' && openCh === '(' && /[\s;&|(]/.test(last)) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; before = '\n'; continue; }
+    if (c === '$' && src[k + 1] === '(') { k = balanced(src, k + 1, '(', ')')[1] - 1; continue; }
+    before = c;
+    if (c === openCh) depth++;
+    else if (c === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1, true];
   }
   return [src.slice(i + 1), src.length, false];
 }
@@ -4392,18 +4393,19 @@ const GIT_READS = new Set(['annotate', 'archive', 'blame', 'cat-file', 'check-at
 const GIT_CONFIG_VALUED = ['-f', '--file', '--blob', '--type', '--default', '--comment', '--value', '--url'];
 const GIT_CONFIG_WORDS = ['get', 'list', 'set', 'unset', 'rename-section', 'remove-section', 'edit'];
 // The file `git config -f` names, read as git reads it: options end at the first name, a subcommand aside, and the
-// value of another option (--comment -f) is not one. `file` is undefined without one; `end` is where the names start.
+// value of another option (--comment -f) is not one. `file` is undefined without one; `end` is where the names start; `opts` are the options, without their values.
 function configOptions(a) {
-  let file; let k = 0;
+  let file; let k = 0; const opts = [];
   for (; k < a.length; k++) {
     const w = a[k];
     if (w === '--') { k++; break; }
     if (!w.startsWith('-')) { if (k === 0 && GIT_CONFIG_WORDS.includes(w)) continue; break; }
+    opts.push(w);
     if (longIs(w, '--file', 5)) file = w.includes('=') ? w.slice(w.indexOf('=') + 1) : a[++k];
-    else if (w.startsWith('--')) { if (!w.includes('=') && GIT_CONFIG_VALUED.some((v) => v.startsWith('--') && longIs(w, v))) k++; }
+    else if (w.startsWith('--')) { if (!w.includes('=') && GIT_CONFIG_VALUED.some((v) => v.startsWith('--') && longIs(w, v, 3))) k++; }
     else if (w.includes('f')) file = w.slice(w.indexOf('f') + 1) || a[++k];
   }
-  return { file, end: k };
+  return { file, opts, end: k };
 }
 const GIT_TREE = new Set(['add', 'am', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'commit-tree', 'fetch',
   'filter-branch', 'gc', 'init', 'merge', 'notes', 'prune', 'pull', 'push', 'rebase', 'replace', 'reset', 'revert', 'stash', 'submodule',
@@ -4419,9 +4421,9 @@ function gitReadsOnly(sub, a) {
   if (sub === 'config') {
     if (a.some((w) => w === '-e' || ['--add', '--replace-all', '--unset', '--unset-all', '--rename-section', '--remove-section', '--edit'].some((name) => longIs(w, name, 3)))) return false;
     // Git's options end at the first name: in `git config a.b -f` the -f is the value it sets.
-    const { end } = configOptions(a); const words = [...(GIT_CONFIG_WORDS.includes(a[0]) ? [a[0]] : []), ...a.slice(end)];
+    const { opts, end } = configOptions(a); const words = [...(GIT_CONFIG_WORDS.includes(a[0]) ? [a[0]] : []), ...a.slice(end)];
     if (['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(words[0])) return false;
-    return words.length < 2 || ['get', 'list'].includes(words[0]) || a.some((w) => w === '-l' || w === '--list' || /^--get(-|$)/.test(w));
+    return words.length < 2 || ['get', 'list'].includes(words[0]) || opts.some((w) => w === '-l' || w === '--list' || /^--get(-|$)/.test(w));
   }
   if (sub === 'remote') return !pos.length || ['show', 'get-url'].includes(pos[0]);
   if (sub === 'reflog') return !['expire', 'delete', 'drop', 'write'].includes(a[0]);
@@ -4961,7 +4963,7 @@ function writesOf(cmds, command, assigned) {
         found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
         // The configuration of this repository names programs git runs (core.hooksPath, an alias): no role's to set.
         // Another repository's is, as a test sets one up; so is the user's own, which is outside every lane.
-        if (sub === 'config' && !ga.some((w) => longIs(w, '--global') || longIs(w, '--system'))) {
+        if (sub === 'config' && !configOptions(ga).opts.some((w) => longIs(w, '--global') || longIs(w, '--system'))) {
           const from = gitDir === null ? base : gitDir.includes(DYN) || (base === null && !path.isAbsolute(gitDir)) ? null : path.resolve(base ?? cwd, gitDir);
           if (from === null) { found.unknown.push('the configuration of a repository'); continue; }
           const own = git(from, 'rev-parse', '--absolute-git-dir');
@@ -5470,38 +5472,13 @@ function gitDirCommand(command, shell) {
   // What find or xargs hands on is not named: refused when a word leads into the git directory, or when a find that
   // starts above it could hand on something kept there.
   const parsed = shellCommands(command, null, null, 0, {}, true);
-  // A find told to leave the whole git directory out does not reach it: `-not -path "./.git/*"` with no `-o` beside it,
-  // or `-path ./.git -prune -o` first. Any other form is read as if nothing were left out.
-  const skipsGit = (w) => {
+  if (parsed.some((c) => [...c, ...(c.writes ?? [])].some((w) => /(^|[\\/])\.git([\\/]|$)/i.test(w) || (!w.includes(DYN) && !w.startsWith('-') && inGitDir(path.resolve(cwd, w)))))) return named;
+  // What a find's tests leave out is not worked out here: started in the folder it means, it needs none.
+  return parsed.map((c) => unprefixed(c)).some((w) => {
     if (program(w[0] ?? '') !== 'find') return false;
-    const ors = w.filter((x) => /^(-o|-or|,)$/.test(x)).length;
-    const first = w.findIndex((x, k) => k > 0 && /^[-(!]/.test(x));
-    if (ors === 1 && /^-(path|name)$/.test(w[first]) && /^(\.\/|\*\/)?\.git$/.test(w[first + 1] ?? '') && w[first + 2] === '-prune' && /^-o/.test(w[first + 3] ?? '')) return true;
-    return !ors && w.some((x, k) => /^(\.|\*)\/\.git\/\*$/.test(x) && w[k - 1] === '-path' && /^(!|-not)$/.test(w[k - 2] ?? ''));
-  };
-  const cmds = parsed.filter((c) => !skipsGit(unprefixed(c)));
-  if (cmds.some((c) => [...c, ...(c.writes ?? [])].some((w) => /(^|[\\/])\.git([\\/]|$)/i.test(w) || (!w.includes(DYN) && !w.startsWith('-') && inGitDir(path.resolve(cwd, w)))))) return named;
-  const finds = cmds.map((c) => unprefixed(c)).filter((w) => program(w[0] ?? '') === 'find');
-  return finds.some((w) => {
     const first = w.findIndex((x, k) => k > 0 && /^[-(!]/.test(x)); const roots = w.slice(1, first < 0 ? undefined : first);
-    if (!(roots.length ? roots : ['.']).some((r) => r.includes(DYN) || holds(path.resolve(cwd, r)))) return false;
-    // Allowed when every file it can reach there has a name its one pattern does not match.
-    const patterns = w.filter((_, k) => /^-i?(name|path|wholename)$/.test(w[k - 1] ?? ''));
-    if (!patterns.length || w.some((x) => /^(-o|-or|,|!|-not)$/.test(x))) return true;
-    const kept = gitDirNames();
-    return patterns.every((p) => kept.some((name) => glob(p.split('/').findLast(Boolean) ?? p).test(name)));
-  }) ? named : null;
-}
-// The names of the files and folders in the git directory, its objects by their kinds only.
-function gitDirNames() {
-  const names = ['.git', 'speckit-team', 'x.pack', 'x.idx', 'x.rev', 'p1.json'];
-  const walk = (d) => {
-    let entries;
-    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) { names.push(e.name); if (e.isDirectory() && e.name !== 'objects') walk(path.join(d, e.name)); }
-  };
-  gitDirs.forEach(walk);
-  return names;
+    return (roots.length ? roots : ['.']).some((r) => r.includes(DYN) || holds(path.resolve(cwd, r)));
+  }) ? 'a find that starts above the git directory and hands what it finds to a command that writes (start it in the folder you mean: find src ...)' : null;
 }
 function treeCommand(command, start) {
   if (typeof command !== 'string') return null;

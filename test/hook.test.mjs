@@ -845,7 +845,7 @@ test('scope on Bash (#632): a write is read after then, do and !, in (( )) and $
 test('scope on Bash (#632): git commands that write outside the old list, and a method called further down a PowerShell value', () => {
   const { dir } = repo();
   const none = (command, extra = {}) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor', ...extra });
-  for (const command of ['git config a.b c', 'git config set a.b c', 'git config --unset a.b', 'git config --global user.name x', 'git config -e',
+  for (const command of ['git config a.b c', 'git config set a.b c', 'git config --unset a.b', 'git config a.b --get', 'git config a.b --global', 'git config --comment --get a.b c', 'git config --global user.name x', 'git config -e',
     'git checkout-index -f -a', 'git read-tree -u --reset HEAD', 'git remote add x y', 'git remote remove x', 'git sparse-checkout set x',
     'git bisect start', 'git reflog expire --all', 'git hash-object -w a', 'git bundle create x HEAD', 'git symbolic-ref HEAD refs/heads/x', 'git symbolic-ref --d HEAD',
     'git interpret-trailers --in-place a', 'git repack -ad', 'git some-alias', 'git lfs pull', 'git lfs track x']) {
@@ -866,6 +866,7 @@ test('scope on Bash (#632): git commands that write outside the old list, and a 
     for (const command of ['git config -f .git/config a.b c', 'git config --fil=.git/config a.b c', 'git config -f.git/config a.b c', `cd /; git --git-dir=${dir.replaceAll('\\', '/')}/.git config a.b c`]) {
       assert.match(whyDenied(bash(dir, ['scope', rule], command, { agent_type: who })) ?? 'allowed', /may not write .*\.git\/config/, command);
     }
+    for (const value of ['--global', '-l']) assert.match(whyDenied(bash(dir, ['scope', rule], `git config core.hooksPath ${value}`, { agent_type: who })) ?? 'allowed', /may not write \.git\/config/, value);
     assert.match(whyDenied(bash(dir, ['scope', rule], 'git config core.hooksPath x', { agent_type: who })) ?? 'allowed', /may not write \.git\/config/, who);
     assert.equal(bash(dir, ['scope', rule], 'git config --get core.hooksPath', { agent_type: who }), null);
     assert.equal(bash(dir, ['scope', rule], 'git config --global a.b c', { agent_type: who }), null, 'the lane is the repository');
@@ -6954,7 +6955,6 @@ test('#625: the hold on the architect outlives a Team line that drops security-r
   assert.ok(!denied(launch(plain.dir, 'architect', core)), 'a team without it is not held');
 });
 
-test('#625: the security-reviewer role is held to the same: the phase, the text it started from, and an exact last line', () => {
 test('#625: a user who typed the security review and then agrees to drop it is not held to it', () => {
   const { dir, t, add } = choiceRepo();
   typedTeam(dir, '--team architect,spec-auditor,security-reviewer plan it', { transcript_path: t });
@@ -6967,6 +6967,7 @@ test('#625: a user who typed the security review and then agrees to drop it is n
   assert.deepEqual(teamRecord(dir).roles, ['architect', 'spec-auditor']);
 });
 
+test('#625: the security-reviewer role is held to the same: the phase, the text it started from, and an exact last line', () => {
   const start = (args) => {
     const r = repo();
     r.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
