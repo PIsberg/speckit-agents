@@ -1627,6 +1627,38 @@ function missingTestModule(text) {
   return null;
 }
 
+// #489: zero-dependency secret/credential pattern scan for the changed files of an agent, a role and the fast track. Above
+// closeRole and the modes that call it: a const read before its line has run throws, and a hook that throws fails open.
+const SECRET_PATTERNS = [
+  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{30,}\b/,
+  /\bsk-ant-[A-Za-z0-9_-]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}/,
+  /\bxox[abeoprs]-[A-Za-z0-9-]{20,}/,
+  /\bAIza[A-Za-z0-9_-]{35}/,
+  /\b[sr]k_live_[A-Za-z0-9]{20,}\b/,
+];
+const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/i;
+function secretsInFiles(rels) {
+  const hits = [];
+  for (const rel of rels) {
+    if (isTest(rel) || isDoc(rel)) continue;
+    if (ENV_FILE.test(rel) && fs.existsSync(path.join(root, rel))) { hits.push(`${rel} (.env file)`); continue; }
+    const text = readOr(path.join(root, rel), '');
+    if (SECRET_PATTERNS.some((re) => re.test(text))) hits.push(rel);
+  }
+  return hits;
+}
+// The files changed since a start record, less those already changed then; none when the record or git cannot say.
+const changedByRun = (base) => (Array.isArray(base.dirty) && typeof base.sha === 'string' && /^[0-9a-f]{40,64}$/.test(base.sha)
+  ? (changedSince(base.sha) ?? []).filter((rel) => !base.dirty.includes(rel)) : []);
+const secretWhy = (name, secrets) => `Secret scan: ${name} added secret or credential patterns in: ${secrets.join(', ')}. `
+  + 'Remove the hardcoded secret or .env file before finishing.';
+// The files, never the value: this text is kept in transcripts.
+const secretStands = (name, secrets) => `WARNING: ${name} left secret or credential patterns in: ${secrets.join(', ')}. Remove them before you commit.`;
+
 // Close the acting role (contract section 6) at a Skill call ('skill': denies on a lane violation, else
 // returns), at a gate's Agent launch in a hybrid request ('agent', #428: as 'skill', with the launch prompt's first line where `args` has its own, #510) or at
 // Stop ('stop': blocks on one, else removes the record and ends the hook).
@@ -1657,6 +1689,7 @@ function closeRole(rec, at, gate = null) {
   recordReport(rec, handedOver(at), at);
   if (gate) gate();
   const [rule, ...prefixes] = ROLE_LANES[rec.role];
+  const secrets = secretsInFiles(changedByRun(rec));
   {
     const r = laneOutside(rec, rule, prefixes, rec.role);
     if ('problem' in r) { addNote(`speckit-team: ${r.problem}`); return done(); }
@@ -1668,8 +1701,14 @@ function closeRole(rec, at, gate = null) {
         if (sendBackOnce(rec, 'lane')) block(text);
       }
       drop();
+      if (secrets.length) addNote(secretStands(rec.role, secrets));
       emit({ systemMessage: `WARNING: ${rec.role} left changes outside its lane: ${r.outside.join(', ')}` });
     }
+  }
+  // #489: as the agent's at its Stop, sent back once and then said.
+  if (secrets.length) {
+    if (!LANE_WARN_ONLY.has(rec.role)) refuseOnce(rec, at, 'secret', secretWhy(rec.role, secrets));
+    addNote(secretStands(rec.role, secrets));
   }
   // #316: the test-writer role's RED or FIXED, as the agent's at `ends` (#315): blocked once at Stop, denied
   // once at the next role call (the record keeps it, so the same call made again goes through), then said.
@@ -3612,30 +3651,6 @@ if (mode === 'lane' && args[0] === 'role') {
   closeRole(rec, 'stop');
 }
 
-// #489: zero-dependency secret/credential pattern scan for changed files at lane and patch Stop.
-const SECRET_PATTERNS = [
-  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/,
-  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{30,}\b/,
-  /\bsk-ant-[A-Za-z0-9_-]{20,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bglpat-[A-Za-z0-9_-]{20,}/,
-  /\bxox[abeoprs]-[A-Za-z0-9-]{20,}/,
-  /\bAIza[A-Za-z0-9_-]{35}/,
-  /\b[sr]k_live_[A-Za-z0-9]{20,}\b/,
-];
-const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/i;
-function secretsInFiles(rels) {
-  const hits = [];
-  for (const rel of rels) {
-    if (isTest(rel) || isDoc(rel)) continue;
-    if (ENV_FILE.test(rel) && fs.existsSync(path.join(root, rel))) { hits.push(`${rel} (.env file)`); continue; }
-    const text = readOr(path.join(root, rel), '');
-    if (SECRET_PATTERNS.some((re) => re.test(text))) hits.push(rel);
-  }
-  return hits;
-}
-
 if (mode === 'lane') {
   // `only <prefix>...` holds product-owner and architect to the prefixes of their scope rule.
   const [rule, ...prefixes] = args;
@@ -3668,16 +3683,13 @@ if (mode === 'lane') {
     }
   }
   // #489: block accidental secret or credential patterns in changed files at lane Stop.
-  const changed = Array.isArray(base.dirty) && typeof base.sha === 'string' && /^[0-9a-f]{40,64}$/.test(base.sha)
-    ? (changedSince(base.sha) ?? []).filter((rel) => !base.dirty.includes(rel)) : [];
-  const secrets = secretsInFiles(changed);
+  const secrets = secretsInFiles(changedByRun(base));
   const secretAsked = path.join(stateDir, 'agents', `${agentKey}.secret-asked`);
-  if (secrets.length && !fs.existsSync(secretAsked)) {
+  if (secrets.length && !fs.existsSync(secretAsked) && !LANE_WARN_ONLY.has(input.agent_type)) {
     let first = !input.stop_hook_active;
     try { writeJson(secretAsked, {}); first = true; } catch { /* the flag decides */ }
     if (first) {
-      block(`Secret scan: ${who} added secret or credential patterns in: ${secrets.join(', ')}. `
-        + 'Remove the hardcoded secret or .env file before finishing.');
+      block(secretWhy(who, secrets));
     }
   }
   // #465: the architect is sent back once while a requirement of spec.md has no test task, before the audit reads it.
@@ -3713,7 +3725,9 @@ if (mode === 'lane') {
   fs.rmSync(planAsked, { force: true });
   fs.rmSync(roundsAsked, { force: true });
   fs.rmSync(dryAsked, { force: true });
-  if (outside.length) emit({ systemMessage: `WARNING: ${who} left changes outside its lane: ${outside.join(', ')}` });
+  const left = [outside.length ? `WARNING: ${who} left changes outside its lane: ${outside.join(', ')}` : null,
+    secrets.length ? secretStands(who, secrets) : null].filter(Boolean);
+  if (left.length) emit({ systemMessage: left.join('\n') });
   process.exit(0);
 }
 

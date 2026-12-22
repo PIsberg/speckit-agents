@@ -6804,6 +6804,57 @@ test('#489: lane Stop blocks accidental secret/credential patterns or .env files
   assert.match(stop.reason, /secret|credential|src\/main\/Config\.java/i);
 });
 
+// The send-back is once, as for a file outside the lane, so what stays must be said: it passed in silence.
+test('#489: a secret left in place after the send-back is named in a warning, and spec-gatekeeper is only warned', () => {
+  const { dir, write: w } = repo();
+  pass(dir);
+  const tok = `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}`;
+  const begin = (id) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, agent_id: id });
+  const stop = (id, type, lane) => run(dir, ['lane', lane], { hook_event_name: 'SubagentStop', agent_id: id, agent_type: type, stop_hook_active: true });
+  begin('left');
+  begin('gk');
+  w('src/main/Config.java', `class Config { String t = "${tok}"; }\n`);
+  assert.equal(stop('left', 'implementer', 'no-tests')?.decision, 'block');
+  const again = stop('left', 'implementer', 'no-tests');
+  assert.notEqual(again?.decision, 'block', 'sent back once');
+  assert.match(msg(again), /WARNING: implementer left secret or credential patterns in: src\/main\/Config\.java/);
+  assert.ok(!JSON.stringify(again).includes(tok), 'the value itself is never repeated');
+  const gk = stop('gk', 'spec-gatekeeper', 'none');
+  assert.notEqual(gk?.decision, 'block', 'a test run must not block its close (009 D7)');
+  assert.match(msg(gk), /left changes outside its lane: src\/main\/Config\.java/);
+  assert.match(msg(gk), /WARNING: spec-gatekeeper left secret or credential patterns in: src\/main\/Config\.java/);
+});
+// In --team skill-agents and hybrid the writers are roles of the main session, closed by `lane role` or the next call:
+// neither scanned, so a token an implementer role wrote went on to the commit.
+test('#489: the secret scan reads what a role changed, at the call that closes it and at Stop', () => {
+  const { dir } = repo();
+  pass(dir);
+  skillAgentsTeam(dir);
+  const text = `export const t = 'ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}';\n`;
+  const SENT = /^Secret scan: implementer added secret or credential patterns in: src\/key\.js\./;
+  const LEFT = /WARNING: implementer left secret or credential patterns in: src\/key\.js/;
+  putRole(dir, 'implementer');
+  putFile(dir, 'src/key.js', text);
+  const next = skillCall(dir, 'speckit-role-spec-gatekeeper');
+  assert.ok(denied(next), JSON.stringify(next));
+  assert.match(reasonOf(next), SENT);
+  assert.equal(roleRec(dir).role, 'implementer', 'the record stays');
+  const same = skillCall(dir, 'speckit-role-spec-gatekeeper');
+  assert.ok(!denied(same), 'denied once');
+  assert.match(msg(same), LEFT);
+  putRole(dir, 'implementer');
+  const stop = stopRole(dir);
+  assert.equal(stop?.decision, 'block', JSON.stringify(stop));
+  assert.match(stop.reason, SENT);
+  const last = stopRole(dir, { stop_hook_active: true });
+  assert.notEqual(last?.decision, 'block');
+  assert.match(msg(last), LEFT);
+  assert.ok(!hasRole(dir), 'the record is removed');
+  // One that was there when the role started is not this role's.
+  putRole(dir, 'implementer', { dirty: ['src/key.js'] });
+  assert.doesNotMatch(JSON.stringify(stopRole(dir)) ?? '', /secret/i);
+});
+
 // Each value is put together here, so this file holds none for a scanner to find.
 test('#489: the secret scan knows the token forms of GitHub, GitLab, Slack, Google and Stripe, and leaves their names alone', () => {
   const long = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
