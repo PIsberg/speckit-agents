@@ -1430,9 +1430,12 @@ A file git ignores (a test log, a coverage report) passes, because the lane chec
 the git directory never does.
 Since [#632](https://github.com/PIsberg/speckit-agents/issues/632) the command after a word of the shell's own is judged too
 (`if true; then cp a b; fi`, `for f in ...; do sed -i ...`, `! rm x`), and so is one inside `$(( ))`, `${x:-$(...)}` or
-`((a b) )`, which the shell runs as commands; a `>` in `if [[ a > b ]]` or `if ((2 > 1))` compares. A `cd` in `( ... )` or `$(...)` ends with it, so `(cd test && ls); rm a` names `a` and not `test/a`. `git config` with a value
-to set counts as a write to `.git/config` for every role, since it can name the programs git runs (`core.hooksPath`);
-`--global` and another repository are outside the lane, and `git config -f <file>` is judged by the file it names. Git's own files moved by a variable on the line
+`((a b) )`, which the shell runs as commands; a `>` in `if [[ a > b ]]` or `if ((2 > 1))` compares. A `cd` in `( ... )` or
+`$(...)` ends with it, so `(cd test && ls); rm a` names `a` and not `test/a`. `$(git rev-parse --show-toplevel)`, its
+`--git-dir` and `--git-path x`, `$(pwd)` and `$PWD` are read as the paths they print, until a `cd` or a `GIT_` variable
+earlier in the command may have changed them. `git config` with a value to set counts as a write to `.git/config` for every
+role, since it can name the programs git runs (`core.hooksPath`); `--global` and another repository are outside the lane,
+and `git config -f <file>` is judged by the file it names. Git's own files moved by a variable on the line
 (`HOME=... git config --global`, `GIT_CONFIG_GLOBAL`, `GIT_DIR`) are not followed.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),
 and every `-exec` of a `find`, not only the first (#352).

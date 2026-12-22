@@ -844,6 +844,15 @@ test('scope on Bash (#632): a write is read after then, do and !, in (( )) and $
     assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
   }
   for (const command of ['cd test && rm App.java', '{ cd test; }; rm App.java', "eval 'cd test'; rm App.java", '(cd test && rm App.java)', 'f() { ls; }; cd test; rm App.java', 'case x in a) cd test;; esac; rm App.java']) assert.equal(bash(dir, tests, command, who), null, command);
+  // A path git or the shell names is read as that path, until a cd or git's own variables may have moved it.
+  const TOP = '"$(git rev-parse --show-toplevel)"';
+  for (const command of [`cd ${TOP} && rm ${T}`, `rm ${TOP}/${T}`, `R=$(git rev-parse --show-toplevel); rm "$R/${T}"`, `rm "$(pwd)/${T}"`, `a=($(rm ${T}))`, `a=("$(pwd)/${T}"); rm "${'$'}{a[0]}"`, `rm "$PWD/${T}"`, `rm "${'$'}{PWD}/${T}"`, `rm \`pwd\`/${T}`, `ls; sh -c 'rm "$PWD/${T}"'`]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
+  }
+  for (const command of ['cd "$(git rev-parse --git-dir)" && rm -rf speckit-team', 'echo x > "$(git rev-parse --git-path speckit-team/run.json)"', 'echo x > $(git rev-parse --git-dir)/speckit-team/run.json', 'echo x > `git rev-parse --git-dir`/speckit-team/run.json', 'D=$(git rev-parse --absolute-git-dir); rm -rf $D/speckit-team', 'git -C "$(pwd)" config core.hooksPath x', `cd ${TOP} && git config core.hooksPath x`]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /the git directory holds/, command);
+  }
+  for (const command of [`cd ${TOP} && rm test/AppTest.java`, 'rm "$PWD/test/AppTest.java"', `cd /tmp && rm "$PWD/${T}"`, `cd /tmp && rm ${TOP}/${T}`, `PWD=/tmp; rm "$PWD/${T}"`, `GIT_DIR=/tmp/x/.git; rm ${TOP}/${T}`, 'cd "$SOMEWHERE" && npm test > /tmp/out.txt', 'cd "$SOMEWHERE" && tar xf a.tar -C /tmp/a', 'echo x > "$(mktemp)"', 'echo x > ${OUT:-"test/a b.test.js"}', 'echo x > "$(pwd)/test/AppTest.java"', 'echo x > "${OUT:-$(pwd)/test/AppTest.java}"']) assert.equal(bash(dir, tests, command, who), null, command);
   // What the shell itself would refuse as unfinished is not guessed at.
   for (const command of ['echo ${x:-a; cp a.txt b', 'a=(x; cp a.txt b']) assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /too involved to read/, command);
 });

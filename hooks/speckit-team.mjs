@@ -4156,6 +4156,18 @@ function mktempPath(inner) {
 // Not a complete list, nor meant to be: scope none is not airtight (an interpreter's writes pass, README, Known limits); it
 // catches a role's mistaken write, and this keeps a plain mktemp from being one.
 const MAY_SET_TMPDIR = /tmpdir|path|bash_env|bash_cmds|\b(eval|source|read|mapfile|readarray|declare|typeset|export|local|readonly|env|alias|hash|enable|function|let|getopts|select)\b|\bprintf\s+-v|\w\s*\(\s*\)|\w\[[^\]]*\]\+?=|(^|[;&|(\n]\s*)\.\s/i;
+// What pwd or git rev-parse prints for the folder the command starts in, asked of git, so that `rm "$(git rev-parse
+// --show-toplevel)/a"` names a (#632): the plain command only. After a word of MOVES, or git's own variables, it is not known.
+const MOVES = new Set(['cd', 'pushd', 'popd', 'eval', 'source', '.', 'alias']);
+const asked = new Map();
+function namedPath(inner) {
+  const s = String(inner).trim();
+  if (s === 'pwd') return slashed(cwd);
+  if (!/^git rev-parse (--show-toplevel|--git-dir|--absolute-git-dir|--git-common-dir|--git-path [\w./-]+)$/.test(s)) return null;
+  if (!asked.has(s)) { const out = git(cwd, ...s.split(' ').slice(1))?.trim(); asked.set(s, out ? slashed(path.resolve(cwd, out)) : null); }
+  return asked.get(s);
+}
+const slashed = (p) => p.split(path.sep).join('/');
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'busybox']);
 // `withWrites` (#209, #210, for scope on Bash) also reads what the command writes: each simple command
 // carries its redirection targets as `writes`, a here-document's body is text unless a shell reads it,
@@ -4169,7 +4181,9 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   let curWrites = []; let heredocs = []; let lineStart = 0;
   const record = (name, value) => { vars[name] = value; if (assigned) (assigned[name] ??= new Set()).add(value); };
   // IFS unset is the shell's default, so an unquoted ${IFS} splits words (git${IFS}push).
-  const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : undefined));
+  const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
+  const printed = (inner) => (vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner))
+    || (!vars['#moved'] && !Object.keys(vars).some((k) => k.startsWith('GIT_')) && namedPath(inner)) || DYN;
   const push = () => {
     if (word === null) return;
     const w = word; word = null; braces = 0;
@@ -4179,7 +4193,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   };
   // Text the shell runs as a command (a substitution, sh -c, eval, a here-string to a shell) is
   // read as commands of its own, with the variables known at that point.
-  const sub = (inner, own = true) => { if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); if (own) edge(-1); };
+  const sub = (inner, own = true) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); if (own) edge(-1); };
   // Where a subshell starts (1) and ends (-1), as a command of no words: a cd inside it ends with it (#632).
   const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
   // The substitutions in text that is no command itself: arithmetic, ${x:-...}, a here-document's body (#632).
@@ -4195,13 +4209,15 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     }
   };
   // A word's text as the shell expands it, joined, for text that is run again.
-  const expanded = (text) => shellCommands(text, pin, null, depth + 1, vars).flat().join(' ');
+  // The commands substituted in it are not its text: embedded() reads those.
+  const expanded = (text) => shellCommands(text, pin, null, depth + 1, { ...vars, '#word': '1' }).flat().join(' ');
   const end = () => {
     push();
     const done = withWrites ? unreserved(cur) : cur; cur = [];
     if (curWrites.length) { done.writes = curWrites; curWrites = []; }
     const loop = unreserved(done);
     if (loop[0] === 'for' && loop[2] === 'in') for (const v of loop.slice(3)) record(loop[1], v);
+    if (done.some((w) => MOVES.has(w))) vars['#moved'] = '1';
     if (done.length || done.writes) cmds.push(done);
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[a-z]*c[a-z]*$/i.test(done[k + 1] ?? ''));
     if (shellAt >= 0 && done[shellAt + 2] !== undefined) sub(done[shellAt + 2]);
@@ -4219,12 +4235,12 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // $... at src[i]: returns the index after it, having added its value to the word.
   const dollar = (i, quoted) => {
     const put = (v, split = false) => { const s = v ?? DYN; if (quoted && !split) add(s); else addSplit(s); };
-    if (src[i] === '`') { const e = src.indexOf('`', i + 1); const inner = src.slice(i + 1, e < 0 ? undefined : e); sub(inner); add((vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner)) || DYN); return e < 0 ? src.length : e + 1; }
+    if (src[i] === '`') { const e = src.indexOf('`', i + 1); const inner = src.slice(i + 1, e < 0 ? undefined : e); sub(inner); add(printed(inner)); return e < 0 ? src.length : e + 1; }
     const c = src[i + 1];
     if (c === '(') {
       const sum = arithmetic(src, i + 1);
       if (sum) { embedded(sum[0]); add('0'); return sum[1]; }
-      const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); add((vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner)) || DYN); return after;
+      const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); add(printed(inner)); return after;
     }
     if (c === '{') {
       const [inner, after, closed] = balanced(src, i + 1, '{', '}', quoted);
@@ -4309,9 +4325,12 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       // The target: one word, quotes kept together. A here-string may be a script for a shell.
       const from = k;
       while (k < src.length && !/[\s;&|<>()]/.test(src[k])) {
-        if (src[k] === "'" || src[k] === '"') { const e = src.indexOf(src[k], k + 1); k = e < 0 ? src.length : e + 1; } else k++;
+        if (withWrites && src[k] === '"') k = doubleEnd(src, k);
+        else if (withWrites && src[k] === '$' && (src[k + 1] === '(' || src[k + 1] === '{')) k = balanced(src, k + 1, src[k + 1], src[k + 1] === '(' ? ')' : '}')[1];
+        else if (withWrites && src[k] === '`') { const e = src.indexOf('`', k + 1); k = e < 0 ? src.length : e + 1; }
+        else if (src[k] === "'" || src[k] === '"') { const e = src.indexOf(src[k], k + 1); k = e < 0 ? src.length : e + 1; } else k++;
       }
-      if (withWrites && op !== '<<' && src[from] !== "'") embedded(src.slice(from, k));
+      if ((withWrites || op === '<<<') && op !== '<<' && src[from] !== "'") embedded(src.slice(from, k));
       if (op === '<<<') sub(expanded(src.slice(from, k)));
       if (withWrites && op.includes('>')) curWrites.push(expanded(src.slice(from, k)));
       if (withWrites && op === '<<') {
@@ -4324,7 +4343,8 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (c === '(' && word !== null && /^[A-Za-z_]\w*\+?=$/.test(word) && cur.every((w) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(w) || w.startsWith('-'))) {
       const [inner, after, closed] = balanced(src, i, '(', ')');
       if (withWrites && !closed) throw new Error('an array with no )');
-      record(word.replace(/\+?=$/, ''), shellCommands(inner, pin, null, depth + 1, vars).flat().join(' '));
+      embedded(inner);
+      record(word.replace(/\+?=$/, ''), expanded(inner));
       word = null; i = after; continue;
     }
     if (c === '\n' && withWrites) { end(); i = hereBodies(i + 1); lineStart = cmds.length; continue; }
@@ -4839,7 +4859,7 @@ function writesOf(cmds, command, assigned) {
     if (w.includes(DYN)) { found.unknown.push(shown(w)); return; }
     if (/^\/dev\//.test(w) || /^nul$/i.test(w)) return;
     if (base === null && !path.isAbsolute(w)) { found.unknown.push(w); return; }
-    found.targets.push({ abs: path.resolve(base, w), shown: w });
+    found.targets.push({ abs: path.resolve(base ?? cwd, w), shown: w });
   };
   const isDir = (w) => dir !== null && !w.includes(DYN) && (() => { try { return fs.statSync(path.resolve(dir, w)).isDirectory(); } catch { return false; } })();
   const exists = (w, base) => base !== null && !w.includes(DYN) && fs.existsSync(path.resolve(base, w));
@@ -4859,7 +4879,7 @@ function writesOf(cmds, command, assigned) {
       if (tool.unknown) found.unknown.push(tool.unknown);
       if (tool.folder !== undefined) {
         const others = cmds.filter((c) => c !== cmd).map((c) => unprefixed(c)).filter((w) => w.length).map((w) => program(w[0]));
-        const abs = tool.folder.includes(DYN) || (dir === null && !path.isAbsolute(tool.folder)) ? null : path.resolve(dir, tool.folder);
+        const abs = tool.folder.includes(DYN) || (dir === null && !path.isAbsolute(tool.folder)) ? null : path.resolve(dir ?? cwd, tool.folder);
         const doubt = folderDoubt(program(run[0]), tool.folder, abs,
           { command, others, assigned: Object.keys(assigned), wrapped: cmd.length !== words.length || run !== words });
         if (doubt) found.unknown.push(doubt);
@@ -4869,7 +4889,7 @@ function writesOf(cmds, command, assigned) {
     if (prog === 'cd' || prog === 'pushd') {
       const d = positionals(a)[0];
       if (d === undefined) dir = os.homedir();
-      else dir = d === '-' || d.includes(DYN) || (dir === null && !path.isAbsolute(d)) ? null : path.resolve(dir, d);
+      else dir = d === '-' || d.includes(DYN) || (dir === null && !path.isAbsolute(d)) ? null : path.resolve(dir ?? cwd, d);
     } else if (prog === 'popd') dir = null;
     else if (EVERY_ARG.has(prog)) positionals(a, VALUE_OPTIONS[prog]).forEach((w) => at(w));
     else if (TO_DEST.has(prog)) {
@@ -5485,6 +5505,7 @@ function gitDirCommand(command, shell) {
   // starts above it could hand on something kept there.
   const parsed = shellCommands(command, null, null, 0, {}, true);
   if (parsed.some((c) => [...c, ...(c.writes ?? [])].some((w) => /(^|[\\/])\.git([\\/]|$)/i.test(w) || (!w.includes(DYN) && !w.startsWith('-') && inGitDir(path.resolve(cwd, w)))))) return named;
+  if (parsed.some((c) => c.includes('rev-parse') && c.some((w) => /^--(absolute-)?git-/.test(w)))) return named;
   // What a find's tests leave out is not worked out here: started in the folder it means, it needs none.
   return found.finds.some((r) => r === null || holds(r)) ? 'a find that starts above the git directory and hands what it finds to a command that writes (start it in the folder you mean: find src ...)' : null;
 }
