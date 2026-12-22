@@ -30,7 +30,7 @@ Words this repository uses in a sense of its own. Where a README section explain
   `RED`, `RESULT: GREEN`) where the skill has no Stop of its own: the hook sends that Stop back once, so the run goes
   on without the user (#261). Claude Code shows it as a "Stop hook blocking error"; the message starts "not an error,
   the hand-on" (#606).
-- **host**, **host edge**: the assistant the team is installed for (Claude Code; Codex, experimental); the edge,
+- **host**, **host edge**: the assistant the team is installed for (Claude Code; Codex and Antigravity, experimental); the edge,
   `hooks/speckit-hosts.mjs`, turns another host's payloads into Claude Code's ([architecture/host-edge.md](architecture/host-edge.md)).
 - **lane**: the paths a role may change. `scope` holds it at each write, `lane` checks the whole diff at the role's
   Stop; `ROLE_LANES` in the hook ([The lane check](../README.md#the-lane-check)).

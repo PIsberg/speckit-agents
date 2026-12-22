@@ -85,6 +85,9 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
   there and in `docs/hosts.md`. Held by `test/hosts.test.mjs`, with the rule that no host flag changes nothing.
   A `held` cell names a test that exists; a new Codex behaviour the edge relies on gets a case in
   `test/e2e-codex.test.mjs` that fails with `SPECKIT_E2E_NO_HOOK=1`. The skills and agents have one source:
-  `renderFor` in `install.mjs` adds `--host`, the `$` prefix and the `## On Codex` section (`hostSkillNote`,
+  `renderFor` in `install.mjs` adds `--host`, the `$` prefix (Codex) and the `## On Codex` or `## On Antigravity` section (`hostSkillNote`,
   `hostAgentNote`) at install, so write no host's wording into `skills/` or `agents/`; held by
   `test/install-hosts.test.mjs`. After moving `config.codex`, run `test/e2e-codex.test.mjs` on that version.
+- Antigravity's install record (011) holds a hash of each agent and its hooks file and the `speckit-agents` group: `install.mjs`
+  writes them, `roleFilesProblem` in the hook reads them for `check` and at each launch. `check launch` is named by
+  `hostSkillNote` and answered by `checkLaunch`. Both halves held by `test/install-hosts.test.mjs`.

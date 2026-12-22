@@ -32,7 +32,8 @@ The first words of a `/speckit-team` request; `--team` is not an installer flag
 `node install.mjs` installs the nine agents, the three skills and the hook for Claude Code, and generates the eight
 `speckit-role-<role>` skills from `agents/<role>.md` for the two modes that run roles as skills. `--host codex`
 (experimental) installs for Codex instead, with `hooks/speckit-hosts.mjs` and `speckit-roles.json`, which records each
-role's frontmatter commands for the `role` mode ([hosts.md](hosts.md)). The flags: [Installer options](../README.md#installer-options).
+role's frontmatter commands for the `role` mode, and `--host antigravity` (experimental) for Antigravity, with the same two
+and a hooks file beside each agent ([hosts.md](hosts.md)). The flags: [Installer options](../README.md#installer-options).
 
 ## Hook modes
 
@@ -51,10 +52,11 @@ against the modes the script runs.
 | `lane` | a role's Stop | checks the role's whole diff, Bash writes and commits included, against its lane |
 | `patch` | every tool call and the Stop of patcher | the fast track's budget and its end check |
 | `relay` | PostToolUse of Agent (settings) | hands the main session what the hooks said inside its subagents |
-| `role` | every Codex hook entry | finds the acting role and runs that role's frontmatter commands |
+| `role` | every Codex and Antigravity hook entry | finds the acting role and runs that role's frontmatter commands |
 | `project <name> [--init]` | the skills, from Bash | prints the project's knowledge block, or creates the project |
 | `module [<name>]` | the user and `/speckit-team`, from Bash | lists the modules (repository and shipped), or prints one module's block (feature 014) |
 | `check [team] [--project <name>] [--module <names>]` | each pipeline skill's first step | stops a run whose team is not this install alone (#230); with `--module`, prints each module's block or stops on a refused one |
+| `check launch` | the skill on Antigravity, straight after each launch | stops a run whose role started without its own hooks (feature 011) |
 | `decisions --recommended` | the plan stop | records every recommended answer in `plan.md` and applies its `Spec:` lines, or changes nothing |
 | `clarifications --recommended` | the spec stop | records the open questions as answered with their recommendations, once each (#603), or changes nothing (#427) |
 | `phase <specify, plan or analyze>` | product-owner's, architect's and spec-auditor's first call | prints Spec Kit's phase skill with its setup done (#461, #531) |

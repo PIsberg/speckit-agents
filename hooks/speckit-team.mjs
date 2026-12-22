@@ -773,7 +773,7 @@ if (mode === 'role' && !inputProblem) {
     if (teamAgents.includes(launching)) {
       const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
       if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
-      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}`, launching); } catch { /* check launch then finds no launch, and stops the run */ } } });
+      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}`, launching); } catch { /* check launch then finds none it can use, and stops the run */ } } });
     }
     if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
       try { noted(keyOf(agentId), acting); } catch { /* the same */ }
@@ -2223,8 +2223,9 @@ function checkLaunch(build) {
   const NEAR_MS = 10 * 60_000;
   const read = (sid) => { try { return fs.readdirSync(path.join(dir, sid)).map((n) => ({ sid, n, ...readState(path.join(dir, sid, n)) })).map((r) => ({ ...r, t: Date.parse(r.at) })).filter((r) => r.role && r.t); } catch { return []; } };
   let sids = []; try { sids = fs.readdirSync(dir); } catch { /* none */ }
-  const asked = sids.flatMap(read).filter((r) => r.n.startsWith('asked-')).sort((a, b) => b.t - a.t);
-  if (!asked.length) projectRefuse('no launch of a team role is on record: the launch was refused, or the team\'s hooks are not in force and no guardrail holds. Launch nothing more; run the first step\'s check and show its output.');
+  const asked = sids.flatMap(read).filter((r) => r.n.startsWith('asked-') && r.build === build && r.t <= Date.now() + 5000).sort((a, b) => b.t - a.t);
+  // The skill runs this right after the launch, so an older note is another launch's and says nothing of this one.
+  if (!asked.length || Date.now() - asked[0].t > 2 * 60_000) projectRefuse('no launch of a team role in the last 2 minutes is on record: the launch was refused, or the team\'s hooks are not in force and no guardrail holds. Launch nothing more; run the first step\'s check and show its output.');
   const recent = asked.filter((r) => r.sid === asked[0].sid ? asked[0].t - r.t < NEAR_MS : Date.now() - r.t < NEAR_MS);
   if (new Set(recent.map((r) => r.sid)).size > 1) projectRefuse('two sessions launched a team role in this repository in the last 10 minutes, so this one\'s cannot be told apart. Run one at a time: stop the role, and start again when the other is done.');
   // A role starts a moment after its launch, so its record is waited for: 20 s, or less where a test says so.
@@ -2323,7 +2324,9 @@ if (mode === 'check') {
     const kit = hostEdge.HOSTS[HOST].specKit?.integration;
     const setUp = readState(path.join(root, '.specify', 'integration.json'))?.installed_integrations;
     if (kit && Array.isArray(setUp) && setUp.length && setUp.every((x) => typeof x === 'string') && !setUp.includes(kit)) {
-      notes.push(`note: this repository's Spec Kit is set up for ${setUp.join(', ')}, not for ${HOST}, so its own commands are missing here: run specify init --here --integration ${kit}.`);
+      // The file is the repository's: a name is shown only when it is one.
+      const names = setUp.length <= 8 && setUp.every((x) => /^[a-z0-9][a-z0-9_-]{0,39}$/i.test(x)) ? setUp.join(', ') : 'another assistant';
+      notes.push(`note: this repository's Spec Kit is set up for ${names}, not for ${HOST}. The team runs as it is, since its roles read Spec Kit's steps from where they lie; to type Spec Kit's own commands on ${HOST} too, run specify init --here --integration ${kit}.`);
     }
     // One line per reason, with every rule it covers.
     const weaker = new Map();

@@ -363,7 +363,7 @@ const heredoc = (patch) => `apply_patch <<'EOF'\n${patch}EOF`;
 
 // ---- 011 T028: Antigravity's payloads (FR-018) -----------------------------------------------------------
 // test/fixtures/hosts/antigravity/ holds payloads Antigravity CLI 1.6.1 sent a hook on 2026-12-20 (its README says
-// how). Its edge is not built yet; these are the facts of research.md R21 to R29 it will be built on.
+// how). These are the facts of research.md R21 to R29 its edge is built on.
 test('011 T028 FR-018: the payloads Antigravity sent carry each tool\'s path or command, tell a role from the main session, and name no role', () => {
   const folder = path.join(ROOT, 'test', 'fixtures', 'hosts', 'antigravity');
   const files = fs.readdirSync(folder).filter((f) => f.endsWith('.json'));
@@ -712,12 +712,15 @@ test('011 T026: the hook\'s shell commands print the same with the host named', 
   write('.claude/skills/speckit-analyze/SKILL.md', '---\nname: speckit-analyze\n---\n\n## Outline\n\n1. Analyze.\n');
   const cli = (args) => { const r = spawnSync(process.execPath, [hook, ...args], { cwd: dir, encoding: 'utf8' }); return `${r.status}\n${r.stdout}\n${r.stderr}`; };
   for (const args of [['project', 'demo'], ['project'], ['project', 'nosuch'], ['decisions', '--recommended'], ['clarifications', '--recommended'], ['phase', 'analyze'], ['phase', 'nosuch'], ['audit']]) {
-    assert.equal(cli(['--host', 'codex', ...args]), cli(args), args.join(' '));
+    for (const host of ['codex', 'antigravity']) assert.equal(cli(['--host', host, ...args]), cli(args), `${host}: ${args.join(' ')}`);
   }
   const probe = (args) => spawnSync(process.execPath, [hook, ...args], { cwd: dir, encoding: 'utf8' });
-  const [named, plain] = [probe(['--host', 'codex', 'probe']), probe(['probe'])];
-  assert.equal(named.status, plain.status);
-  assert.equal(named.stdout.replace(/[\d.]+/g, 'N'), plain.stdout.replace(/[\d.]+/g, 'N'), 'probe prints its reading in the same form');
+  const plain = probe(['probe']);
+  for (const host of ['codex', 'antigravity']) {
+    const named = probe(['--host', host, 'probe']);
+    assert.equal(named.status, plain.status, host);
+    assert.equal(named.stdout.replace(/[\d.]+/g, 'N'), plain.stdout.replace(/[\d.]+/g, 'N'), `${host}: probe prints its reading in the same form`);
+  }
 });
 
 // ---- 011 T026, constitution II: a team mode whose rules Codex cannot hold is refused, not run unguarded ---------
@@ -935,7 +938,7 @@ test('011 T029: on Antigravity, a payload the edge cannot read is refused for a 
 test('011 T029 FR-006 FR-011 US4-2: on Antigravity each role\'s own commands decide as they do on Claude Code, for write_file, a shell write, a message and a stop', () => {
   const hook = agyCopy();
   const m = manifestFromAgents();
-  const paths = ['src/main/New.java', 'test/new.test.js', 'specs/001-demo/plan.md', 'README.md', '.specify/memory/constitution.md'];
+  const paths = ['src/main/New.java', 'test/new.test.js', 'specs/001-demo/plan.md', 'README.md', '.specify/memory/constitution.md', '.git/speckit-team/verdicts/001-demo.json'];
   const words = { 'test-writer': 'RED', implementer: 'RESULT: GREEN', 'spec-auditor': 'VERDICT: PASS', 'spec-gatekeeper': 'APPROVED', 'security-reviewer': 'VERDICT: PASS', 'load-tester': 'PASS', patcher: 'DONE' };
   for (const [role, def] of Object.entries(m.roles)) {
     const a = repo(); const b = repo();
