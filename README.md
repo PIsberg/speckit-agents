@@ -1049,7 +1049,8 @@ and any other change is caught at the end.
   changes the line), the command runs as typed, except in `bypassPermissions`, which consults no
   allow rule. Deny rules still match the command's own part.
 - **Writes in the git directory** ([#632](https://github.com/PIsberg/speckit-agents/issues/632)): the run's record and `.git/config` are there, so a command that reaches it
-  is denied by the path it writes (`cd .git && rm -rf ...`, `rm -rf .g*`, `git config <name> <value>`), not only by its text.
+  is denied by the path it writes (`cd .git && rm -rf ...`, `rm -rf .g*`, `git config <name> <value>`), not only by its text. So is a `find` or `xargs` that could hand on something
+  kept there (`find . -delete`; not `find . -name "*.tmp" -delete`, nor one told to leave `.git` out), and a command the hook cannot read to its end.
 - **Wholesale restores**: `git reset --hard` or `--merge` (also shortened, or in a variable), `git clean`, `git checkout-index`, `git read-tree`, and a `git checkout` or `git restore` of
   `.`, a folder, a pattern or a file uncommitted at the start are denied on every Bash call, because
   they would destroy your uncommitted work.
@@ -1430,7 +1431,7 @@ Since [#632](https://github.com/PIsberg/speckit-agents/issues/632) the command a
 (`if true; then cp a b; fi`, `for f in ...; do sed -i ...`, `! rm x`), and so is one inside `$(( ))`, `${x:-$(...)}` or
 `((a b) )`, which the shell runs as commands; a `>` in `if [[ a > b ]]` or `if ((2 > 1))` compares. `git config` with a value
 to set counts as a write to `.git/config` for every role, since it can name the programs git runs (`core.hooksPath`);
-`--global`, `--file` and another repository are outside the lane.
+`--global` and another repository are outside the lane, and `git config -f <file>` is judged by the file it names.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),
 and every `-exec` of a `find`, not only the first (#352).
 Some commands write files only the run can tell (#378): every `curl` and every `wget` (their options, `-K`

@@ -847,19 +847,25 @@ test('scope on Bash (#632): git commands that write outside the old list, and a 
   const none = (command, extra = {}) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor', ...extra });
   for (const command of ['git config a.b c', 'git config set a.b c', 'git config --unset a.b', 'git config --global user.name x', 'git config -e',
     'git checkout-index -f -a', 'git read-tree -u --reset HEAD', 'git remote add x y', 'git remote remove x', 'git sparse-checkout set x',
-    'git bisect start', 'git reflog expire --all', 'git hash-object -w a', 'git bundle create x HEAD', 'git symbolic-ref HEAD refs/heads/x',
-    'git interpret-trailers --in-place a', 'git repack -ad', 'git some-alias']) {
+    'git bisect start', 'git reflog expire --all', 'git hash-object -w a', 'git bundle create x HEAD', 'git symbolic-ref HEAD refs/heads/x', 'git symbolic-ref --d HEAD',
+    'git interpret-trailers --in-place a', 'git repack -ad', 'git some-alias', 'git lfs pull', 'git lfs track x']) {
     assert.match(whyDenied(none(command)) ?? 'allowed', /^spec-auditor (is a read-only role and writes no files|may not write \.git\/config)/, command);
   }
   for (const command of ['git config --get user.name', 'git config user.name', 'git config get user.name', 'git config --list', 'git config -l --show-origin',
     'git config --get-regexp ^a', 'git config --default x --get a.b', 'git remote', 'git remote -v', 'git remote get-url origin', 'git remote show origin',
     'git reflog', 'git reflog show HEAD', 'git bisect log', 'git sparse-checkout list', 'git hash-object a', 'git bundle verify x',
     'git symbolic-ref --short HEAD', 'git ls-files', 'git blame a', 'git grep x', 'git rev-list --count HEAD', 'git merge-base a b', 'git --version',
-    'git for-each-ref', 'git cat-file -p HEAD', 'git describe --tags', 'git shortlog -sn', 'git check-ignore a', 'git ls-remote', 'git count-objects']) {
+    'git lfs ls-files', 'git lfs status', 'git for-each-ref', 'git cat-file -p HEAD', 'git describe --tags', 'git shortlog -sn', 'git check-ignore a', 'git ls-remote', 'git count-objects']) {
     assert.equal(none(command), null, command);
   }
   // The hook's own folder is reached through core.hooksPath too: no role sets this repository's configuration.
+  assert.equal(none('git config -f ../outside.ini a.b c'), null, 'a file outside the repository');
+  assert.match(whyDenied(none('git config -f settings.ini a.b c')) ?? 'allowed', /the command writes settings\.ini/);
+  assert.match(whyDenied(none('cd "$X" && git config a.b c')) ?? 'allowed', /read-only role/);
   for (const [rule, who] of [['tests', 'test-writer'], ['no-tests', 'implementer']]) {
+    for (const command of ['git config -f .git/config a.b c', 'git config --fil=.git/config a.b c', 'git config -f.git/config a.b c', `cd /; git --git-dir=${dir.replaceAll('\\', '/')}/.git config a.b c`]) {
+      assert.match(whyDenied(bash(dir, ['scope', rule], command, { agent_type: who })) ?? 'allowed', /may not write .*\.git\/config/, command);
+    }
     assert.match(whyDenied(bash(dir, ['scope', rule], 'git config core.hooksPath x', { agent_type: who })) ?? 'allowed', /may not write \.git\/config/, who);
     assert.equal(bash(dir, ['scope', rule], 'git config --get core.hooksPath', { agent_type: who }), null);
     assert.equal(bash(dir, ['scope', rule], 'git config --global a.b c', { agent_type: who }), null, 'the lane is the repository');
