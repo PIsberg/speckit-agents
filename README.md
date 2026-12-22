@@ -1577,6 +1577,11 @@ block its close (`specs/009-skill-agents-team/plan.md`, D7), so it is only warne
 the warning to the main session. A file git ignores (a test log, a coverage folder) is no change.
 The same holds for the three role skills in `--team skill-agents`.
 
+The same Stop, and the fast track's end check, sends an agent back once when a file it changed holds a secret
+([#489](https://github.com/PIsberg/speckit-agents/issues/489)): a private key, a GitHub, GitLab, Slack, Google, Stripe (live),
+AWS or Anthropic token by its fixed prefix, or a `.env` file. Test files and docs are not read, and a password with no known
+form is not found: it catches a slip, and does not replace a secret scanner.
+
 ### Test files
 
 A path counts as a test if it matches one of:

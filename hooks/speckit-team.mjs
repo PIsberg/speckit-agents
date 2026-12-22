@@ -3612,11 +3612,15 @@ if (mode === 'lane' && args[0] === 'role') {
 
 // #489: zero-dependency secret/credential pattern scan for changed files at lane and patch Stop.
 const SECRET_PATTERNS = [
-  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/,
-  /\bghp_[A-Za-z0-9]{30,}\b/,
+  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
   /\bgithub_pat_[A-Za-z0-9_]{30,}\b/,
   /\bsk-ant-[A-Za-z0-9_-]{20,}\b/,
   /\bAKIA[0-9A-Z]{16}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}/,
+  /\bxox[abeoprs]-[A-Za-z0-9-]{20,}/,
+  /\bAIza[A-Za-z0-9_-]{35}/,
+  /\b[sr]k_live_[A-Za-z0-9]{20,}\b/,
 ];
 const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/i;
 function secretsInFiles(rels) {

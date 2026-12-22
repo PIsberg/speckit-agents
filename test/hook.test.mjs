@@ -6804,6 +6804,26 @@ test('#489: lane Stop blocks accidental secret/credential patterns or .env files
   assert.match(stop.reason, /secret|credential|src\/main\/Config\.java/i);
 });
 
+// Each value is put together here, so this file holds none for a scanner to find.
+test('#489: the secret scan knows the token forms of GitHub, GitLab, Slack, Google and Stripe, and leaves their names alone', () => {
+  const long = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+  const { dir, write: w } = repo();
+  pass(dir);
+  const stop = (id, text) => {
+    run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, agent_id: id });
+    w('src/main/Config.java', text);
+    const out = run(dir, ['lane', 'no-tests'], { hook_event_name: 'SubagentStop', agent_id: id, agent_type: 'implementer' });
+    fs.rmSync(path.join(dir, 'src', 'main', 'Config.java'));
+    return out;
+  };
+  const secrets = { ghs: `ghs_${long}`, gho: `gho_${long}`, gitlab: `glpat-${long.slice(0, 20)}`, slack: ['xoxb', '123456789012', long.slice(0, 24)].join('-'),
+    google: `AIza${long.slice(0, 35)}`, stripe: ['sk', 'live', long.slice(0, 24)].join('_'), pem: ['-----BEGIN', 'ENCRYPTED PRIVATE', 'KEY-----'].join(' ') };
+  for (const [name, value] of Object.entries(secrets)) {
+    assert.match(stop(`sec-${name}`, `class Config { String t = "${value}"; }\n`)?.reason ?? '', /^Secret scan: implementer added secret or credential patterns in: src\/main\/Config\.java\./, name);
+  }
+  assert.equal(stop('sec-none', `// ghs_ and glpat- tokens, sk_live_ keys, xoxb- and AIza prefixes; sk_test_${long.slice(0, 24)}\n`)?.decision, undefined, 'a prefix alone, or a test key, is no secret');
+});
+
 // #490: inject assigned tasks.md slice and cited spec.md FR definitions at SubagentStart for test-writer and implementer.
 test('#490: SubagentStart injects assigned tasks.md slice for test-writer and implementer, and cited FR lines for test-writer', () => {
   const { dir, write: w } = repo();
