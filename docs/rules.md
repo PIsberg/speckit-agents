@@ -206,9 +206,10 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - security-reviewer on the result, then spec-gatekeeper again after its fix. pinned.
 
 ### skills/speckit-team/SKILL.md: 7. Hand over
-<!-- fingerprint: 25ac34a1 -->
+<!-- fingerprint: 950115d3 -->
 - Open the PR, do not merge, watch CI. text.
 - A gate given as `not run, CI only` is settled after the pull request is open, and the run is not done until it is green. pinned (#628); the pull request's checks show a breach.
+- A failed check that contradicts `spec.md`, an answer `--yes` took included, does not reopen it: push nothing, name both sides. pinned (#629), with the factory's own copy of the rule (#597). Seen once in a factory session on 2026-12-22, before the factory had it.
 - Report the roles, skipped rows, unticked tasks and the retry count's source. pinned.
 - The hand-over names the active modules. text.
 

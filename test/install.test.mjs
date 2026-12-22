@@ -2102,6 +2102,22 @@ test('installed speckit-team skill re-verifies a security fix and stops security
 });
 
 
+// #629: the factory's sessions had this rule from #597; a session started any other way changed the spec to pass a check.
+test('#629: the skill says a failed check does not reopen the spec, as the factory tells its sessions', async () => {
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  const step = flat(skillSection(fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8'), '## 7. Hand over'));
+  const rule = /A failed check does not reopen the spec:[^]*?for the user to decide\./.exec(step)?.[0];
+  assert.ok(rule, step);
+  const { ciHealPrompt } = await import(new URL('../tools/factory.mjs', import.meta.url).href);
+  const factory = ciHealPrompt([{ name: 'test', bucket: 'fail' }], 'x').prompt;
+  for (const said of [/contradicts `?spec\.md`? \(the request, where there is none\)/, /an answer `?--yes`? took included/, /push nothing/, /name the line and the check that disagree/]) {
+    assert.match(rule, said);
+    assert.match(factory, said, 'both places say it');
+  }
+  assert.ok(step.indexOf('watch CI until it is green') < step.indexOf(rule), 'where the skill says to watch CI');
+});
+
 // #625, owner decision 2026-12-22: the review reads the spec with the user's answers in it, not the draft.
 test('#625: the skill has the spec reviewed for security after the user approved it, and again after a later change', () => {
   const dir = claudeDir();

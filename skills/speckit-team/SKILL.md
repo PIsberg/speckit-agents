@@ -442,6 +442,8 @@ If security-reviewer is in the team: after spec-gatekeeper verification (or afte
 
 ## 7. Hand over
 Open the PR per the git rules in CLAUDE.md (do not merge), and watch CI until it is green.
+A failed check does not reopen the spec: when it contradicts `spec.md` (the request, where there is none), an answer `--yes` took
+included, revise no spec, plan or task file, push nothing, and name the line and the check that disagree, for the user to decide.
 A gate spec-gatekeeper gave as `not run, CI only` is settled here: supply what it waited for (a changelog line with the
 pull request's number, in a commit of its own), and the run is not done until that check is green. Its failure is routed as a REJECTED reason is in step 6.
 Report the active project and modules (when one was active), the roles that ran with each one's verdict (including security-reviewer and load-tester when opted in; load-tester not asked for gets no skipped row), a row for each other absent role as skipped, the stash of an accepted load-test FAIL (the load tests it holds and how to restore them), the
