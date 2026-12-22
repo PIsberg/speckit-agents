@@ -2452,10 +2452,10 @@ if (mode === 'gate') {
     // and report are checked as at the next role skill call: a gate never starts on a writer's unchecked changes.
     const hy = teamOf();
     if (hy?.hybrid && !HYBRID_WRITERS.includes(role)) {
+      if (role === 'security-reviewer') needPhase(input.tool_input.prompt, 'Launch it again');
       const live = readState(roleFile(id));
       if (live !== undefined) closeRole(live, 'agent');
       dropRoleFiles(id);
-      if (role === 'security-reviewer') needPhase(input.tool_input.prompt, 'Launch it again');
       if (role === 'security-reviewer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: its PASS is then not recorded, and says so */ } }
       // #510: the role's word on the prompt's first line was read above; the gate is launched without it.
       const rest = withoutWord(live, input.tool_input.prompt);
@@ -2473,7 +2473,6 @@ if (mode === 'gate') {
         deny(`speckit-team: the user typed --team ${choice.typed.join(',')}, and this Team: line drops ${dropped.join(', ')}. `
           + 'Launch with the roles the user typed, in pipeline order; to run fewer, ask the user first and launch only after the answer.');
       }
-      fs.rmSync(choiceFile(id), { force: true });
     } else if (choice !== undefined) {
       const smaller = Boolean(team) && !('bad' in team) && !CORE_ROLES.every((r) => team.roles.includes(r));
       if (smaller && !answeredLater(choice, id)) {
@@ -2483,7 +2482,6 @@ if (mode === 'gate') {
           : 'speckit-team: nobody chose this team. The request was typed without --team, so the full team runs: launch with no Team: line. '
             + 'To run fewer roles the user types /speckit-team --team <roles> <request>, or --team ? <request> to be asked.');
       }
-      fs.rmSync(choiceFile(id), { force: true });
     }
     // No Team line, or one naming a non-role: the full team (FR-002).
     let roles = team && !('bad' in team) ? team.roles : CORE_ROLES;
@@ -2513,6 +2511,8 @@ if (mode === 'gate') {
       addNote(`speckit-team: the Team line drops ${gatekeeper}, which this request's team has; ${gate}. A new /speckit-team request chooses a new team.`);
     }
     writeJsonAtomic(teamFile(id), { session_id: id, roles, ...(choice !== undefined || was?.request === true ? { request: true } : {}), at: new Date().toISOString() });
+    // Only once the team is on record: a launch refused above leaves the choice, so the next one is held to it too.
+    if (choice !== undefined) fs.rmSync(choiceFile(id), { force: true });
     if (team && 'bad' in team) addNote(`speckit-team: the Team line names ${team.bad}, not a team role; the full team's gates apply`);
     else if (team) addNote(`speckit-team: team for this session: ${roles.join(', ')}; audit gate ${roles.includes('spec-auditor') ? 'on' : 'off, spec-auditor is not in the team'}`);
     if (was?.noagents) addNote("speckit-team: a team agent was launched in a no-agents request; the full team's gates apply from here");

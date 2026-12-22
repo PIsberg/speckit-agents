@@ -5996,7 +5996,7 @@ test('#428: a gate agent launch keeps hybrid, a writer agent launch is denied an
     const { dir } = repo();
     hybridTeam(dir);
     pass(dir);
-    const out = launchAs(dir, role, `${role}: go`);
+    const out = launchAs(dir, role, `${role}: go\nphase: result`);
     assert.ok(!denied(out), `${role}: ${JSON.stringify(out)}`);
     const rec = teamRecord(dir);
     assert.equal(rec.hybrid, true, role);
@@ -6730,6 +6730,17 @@ test('#489: typed --security and --load-test without --team are held in choice.t
   assert.ok(denied(droppedSec), 'dropping security-reviewer when --security was typed is denied');
   assert.match(reasonOf(droppedSec), /drops security-reviewer/);
   assert.ok(!denied(agentLaunch(sec.dir, 'go\nTeam: product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer', { transcript_path: sec.t })));
+
+  // A launch refused for another reason leaves the request's choice as it was: the next one is held to it all the same.
+  const refused = choiceRepo();
+  typedTeam(refused.dir, '--security add auth', { transcript_path: refused.t });
+  refused.add(...NOT_ANSWERS);
+  const go = (role, prompt) => run(refused.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    transcript_path: refused.t, tool_input: { subagent_type: role, prompt } });
+  const full = 'product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer';
+  assert.match(whyDenied(go('security-reviewer', `Team: ${full}\nspecs/001-demo`)), /names no phase/);
+  assert.match(whyDenied(go('load-tester', `Team: ${full}\nspecs/001-demo`)), /load-tester is not in this request's team/);
+  assert.match(whyDenied(go('product-owner', 'Team: product-owner, architect, implementer\nIdea: add auth')), /this Team: line drops/);
 
   const lt = choiceRepo();
   typedTeam(lt.dir, '--load-test add perf', { transcript_path: lt.t });
