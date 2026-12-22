@@ -195,8 +195,9 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - A `FAIL` stops for the user; on accept only `load-test.md` is committed and the load tests are stashed by name, so a tick or a file of the user's stays (#422). pinned, and the stash command is run in a scratch repo; a breach leaves a load test in the PR, unseen.
 
 ### skills/speckit-team/SKILL.md: 6. Verify: spec-gatekeeper
-<!-- fingerprint: 15187503 -->
+<!-- fingerprint: 3259461b -->
 - Start once the last round is GREEN and every task is ticked; the `Unbuilt:` line for an absent role's tasks. pinned.
+- A gate given as `not run, CI only` is no REJECTED reason. pinned (#628).
 - REJECTED reasons to test-writer or implementer, or the user; an implementer here never gets `last round` (#430). pinned.
 - A test-first reason (code committed before its tests) to the user: no role can change commit order. pinned; hook `ends --record` gives it as a reason of its own, owner the user, naming the commit and, for a `stub:` one, the line it read as code (#606).
 - A reason owned by the main session (gates run on uncommitted files): ask the user, commit or stash, re-run. text; hook `ends --record` refuses the next APPROVED while those files stay uncommitted (#573), so a skipped step shows as another REJECTED.
@@ -204,8 +205,9 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - security-reviewer on the result, then spec-gatekeeper again after its fix. pinned.
 
 ### skills/speckit-team/SKILL.md: 7. Hand over
-<!-- fingerprint: 07e3c695 -->
+<!-- fingerprint: 25ac34a1 -->
 - Open the PR, do not merge, watch CI. text.
+- A gate given as `not run, CI only` is settled after the pull request is open, and the run is not done until it is green. pinned (#628); the pull request's checks show a breach.
 - Report the roles, skipped rows, unticked tasks and the retry count's source. pinned.
 - The hand-over names the active modules. text.
 
@@ -474,18 +476,19 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - `Team:` and `Unbuilt:` lines. pinned.
 
 ### agents/spec-gatekeeper.md: Process
-<!-- fingerprint: 28450d26 -->
+<!-- fingerprint: 7c7e8d29 -->
 - Every FR has a test that would fail if it broke. hook `ends --record`: an FR a ticked test task cites must be in its test files (#228), and every FR of `spec.md` in a test line naming the feature's number unless a task gives it `No test:` (#235). Whether the test would fail if the behaviour broke: text, unseen.
 - A test committed before the code that passes it needs no break; a test added after the code counts only on the output that shows it failing on broken code and the tree clean after, and the gate breaks nothing itself. pinned (#298, #308); hook `scope none` denies the write. Seen 2026-11-11: told it could break the code, the gate was denied and rejected a test-first build.
 - Every task ticked, `Unbuilt:` IDs skipped. pinned.
 - The gates run on a committed tree: name HEAD, and report them as not run on uncommitted code. hook `ends --record`: APPROVED is refused when code outside Markdown, `specs/`, `.specify/` and `.claude/` was uncommitted at the gatekeeper's start (or a resumed one's first tool call) and still is; an untracked file unless it is build or test output, editor or OS state or a log; not a lockfile an earlier gatekeeper run of the feature left, while it is as that run left it (#573); naming the commit is text, and the report shows a breach.
 - Run what CI runs; a skipped gate is not a passed one. text; the report shows a breach.
+- A gate that needs the open pull request or what only CI holds is `not run, CI only`, with the workflow line that shows it; one that could run here is plain `not run`. pinned (#628); the report shows a breach.
 - A Bash `timeout` that covers the run. pinned.
 - The constitution's MUST rules against the diff. text, unseen; measured by the scored case `must-broken` (#241, 6 of 6 on 2026-11-01).
 
 ### agents/spec-gatekeeper.md: Verdict
-<!-- fingerprint: 28621ddb -->
-- REJECTED on any missing test, open task, failed gate or broken rule. text; hook `ends --record` for the drift (#228) and an uncommitted tree (#573).
+<!-- fingerprint: c571f206 -->
+- REJECTED on any missing test, open task, broken rule, or gate that failed or did not run, `not run, CI only` alone excepted (#628). the exception pinned, the rest text; hook `ends --record` for the drift (#228) and an uncommitted tree (#573).
 
 ### agents/spec-gatekeeper.md: Report
 <!-- fingerprint: 343933d5 -->

@@ -56,6 +56,10 @@ roles of a partial team) and an `Unbuilt:` line (task IDs no chosen role builds)
    earlier gatekeeper run left do not count. The hook refuses APPROVED on the same rule.
    Then run what CI runs, found in the CI workflow files, then `CLAUDE.md`, then the build file.
    Report each gate as passed, failed, skipped or not run; a skipped gate is not a passed one.
+   A gate that cannot pass here whatever the code is, because it needs the open pull request (its
+   number) or something only CI holds (a repository secret, a hosted service), is
+   `not run, CI only`, owner the main session: name the workflow line that shows it. A gate you
+   could run here and did not (a missing tool, a timeout) is plain `not run`.
    Before blaming the code for a static-analysis failure, confirm the toolchain version matches CI's.
    Give each run a Bash `timeout` that covers it, up to 600000 ms: past the default 2 minutes
    Claude Code moves the command to the background, where you cannot wait for it.
@@ -63,7 +67,8 @@ roles of a partial team) and an `Unbuilt:` line (task IDs no chosen role builds)
    (`git diff main...HEAD`, or `master...HEAD`).
 
 ## Verdict
-REJECTED if any requirement lacks a real test, any task is open (an `Unbuilt:` ID is not), any gate failed or did not run,
+REJECTED if any requirement lacks a real test, any task is open (an `Unbuilt:` ID is not), any gate failed or did not run
+(`not run, CI only` alone does not reject),
 or any MUST rule is broken. Otherwise APPROVED.
 
 ## Report

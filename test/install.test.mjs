@@ -2116,6 +2116,21 @@ test('#625: the skill has the spec reviewed for security after the user approved
   assert.match(step, /The hook refuses the architect while `spec\.md` differs from the text that passed/);
 });
 
+// #628, owner decision 2026-12-22: three real sessions were REJECTED for a gate no local run can pass, and each opened
+// its pull request over the verdict.
+test('#628: a gate only CI can run does not reject, one that was merely not run does, and the hand-over waits for it', () => {
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  const gate = flat(fs.readFileSync(path.join(dir, 'agents', 'spec-gatekeeper.md'), 'utf8'));
+  assert.match(gate, /`not run, CI only`, owner the main session/);
+  assert.match(gate, /name the workflow line that shows it/);
+  assert.match(gate, /A gate you could run here and did not \(a missing tool, a timeout\) is plain `not run`/);
+  assert.match(gate, /any gate failed or did not run \(`not run, CI only` alone does not reject\)/);
+  const skill = fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8');
+  assert.match(flat(skillSection(skill, '## 7. Hand over')), /`not run, CI only`.*the run is not done until that check is green/);
+});
+
+
 // 009 T001 (FR-009, FR-012, FR-013, SC-007, contract section 2): one role skill per team role, generated
 // from agents/<role>.md.
 const roleSkillPath = (dir, role) => path.join(dir, 'skills', `speckit-role-${role}`, 'SKILL.md');

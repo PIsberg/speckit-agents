@@ -426,6 +426,7 @@ A task still unticked then (a final test run, a docs task no round took), limite
 roles' tasks, is one more round: launch
 implementer for it, never `last round` (spec-gatekeeper runs the suite again), and verify after its GREEN. Hand to the user only a task no
 agent can do. A test-first reason (code committed before its tests) is history no role can change: hand it to the user.
+A gate the report gives as `not run, CI only` is no REJECTED reason: step 7 settles it.
 On REJECTED, route each other reason to test-writer or implementer, whichever is chosen (a reason for a
 role not chosen goes to the user) (an implementer then
 without `last round`), then re-run spec-gatekeeper. A reason owned by the main session, gates run on
@@ -441,6 +442,8 @@ If security-reviewer is in the team: after spec-gatekeeper verification (or afte
 
 ## 7. Hand over
 Open the PR per the git rules in CLAUDE.md (do not merge), and watch CI until it is green.
+A gate spec-gatekeeper gave as `not run, CI only` is settled here: supply what it waited for (a changelog line with the
+pull request's number, in a commit of its own), and the run is not done until that check is green. Its failure is routed as a REJECTED reason is in step 6.
 Report the active project and modules (when one was active), the roles that ran with each one's verdict (including security-reviewer and load-tester when opted in; load-tester not asked for gets no skipped row), a row for each other absent role as skipped, the stash of an accepted load-test FAIL (the load tests it holds and how to restore them), the
 unticked tasks and anything still open. In a run with implementer, no active feature and on main or
 master, say the retry limit was the skill's count, not the hook's.

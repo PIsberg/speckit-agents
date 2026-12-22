@@ -712,6 +712,12 @@ On a FAIL it routes each CRITICAL and HIGH finding to the agent that owns it; ME
 findings are accepted and listed once at hand-over. On a REJECTED it routes each reason the same
 way. After two failed audits it hands the findings to you.
 
+A CI check that cannot pass before the pull request is open (it wants the pull request's number, or a
+script held in a repository secret) is no reason to reject: spec-gatekeeper gives it as
+`not run, CI only`, with the workflow line that shows it, and the run is not done until that check is
+green on the pull request ([#628](https://github.com/PIsberg/speckit-agents/issues/628)). A gate that
+could have run on your machine and did not still rejects.
+
 An owner that finds a finding wrong does not have to obey it. product-owner and architect may report
 it `contested`, with the file:line that shows the auditor misread the spec, plan, tasks or
 constitution, and edit nothing for it. The skill does not judge the contest: it asks you, with the
@@ -2036,7 +2042,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 1052 tests:
+`npm test` runs 1056 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
@@ -2047,7 +2053,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 | [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 11 | `install.mjs --host codex`, against throwaway Codex homes: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 16 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 13 of the 15 fail on Windows (12 of 14 elsewhere, where the PowerShell case is skipped), and the other two, the skills loaded and the untrusted hooks, depend on no hook |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
-| [`test/install.test.mjs`](test/install.test.mjs) | 186 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
+| [`test/install.test.mjs`](test/install.test.mjs) | 188 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 12 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 289 tests under `claude plugin test` |
 | [`test/usage.test.mjs`](test/usage.test.mjs) | 11 | `tools/usage.mjs`, on synthetic transcripts: the counts, which relaunch lost its cached prefix, and which launches went out together or in a worktree |
 | [`test/prompt-caching.test.mjs`](test/prompt-caching.test.mjs) | 3 | the agents' `tools:` lines, one per capability, the read-only agents' `disallowedTools`, and `omitClaudeMd: true` on every agent |
