@@ -11,6 +11,12 @@
 //                                    hooks.json, into $CODEX_HOME or ~/.codex. Takes --uninstall, --dry-run and
 //                                    --force; the board, fork and model options are Claude Code's and are refused
 //   node install.mjs --host codex --codex-dir D   target D instead
+//   node install.mjs --host antigravity
+//                                    install for Antigravity CLI instead (experimental, feature 011): nine agents as
+//                                    agents/<role>.md with a hooks file beside each, the three skills, the hook
+//                                    scripts and one group in hooks.json, into ~/.gemini/config. The same options
+//                                    as for codex
+//   node install.mjs --host antigravity --antigravity-dir D   target D instead
 //   node install.mjs --board         also install the speckit-board mod; later reruns keep it
 //   node install.mjs --no-board      remove the speckit-board mod (only if this installer installed it), keep the team
 //   node install.mjs --no-fork       turn Claude Code's fork subagents off for every project, so
@@ -134,22 +140,16 @@ if (hostAt >= 0 && !HOSTS.includes(argv[hostAt + 1])) {
   process.exit(1);
 }
 const host = hostAt >= 0 ? argv[hostAt + 1] : 'claude';
-if (host === 'antigravity') {
-  console.error('ERROR: --host antigravity is not built yet (feature 011, its third pull request). Nothing was written.');
-  process.exit(1);
-}
-const codexDirAt = argv.indexOf('--codex-dir');
-if (codexDirAt >= 0 && (!argv[codexDirAt + 1] || argv[codexDirAt + 1].startsWith('--'))) {
-  console.error('ERROR: --codex-dir needs a directory.');
-  process.exit(1);
-}
-if (codexDirAt >= 0 && host !== 'codex') {
-  console.error('ERROR: --codex-dir goes with --host codex.');
+const hostDirAt = Object.fromEntries(HOSTS.slice(1).map((h) => [h, argv.indexOf(`--${h}-dir`)]));
+for (const [h, i] of Object.entries(hostDirAt)) {
+  const problem = i < 0 ? null : !argv[i + 1] || argv[i + 1].startsWith('--') ? 'needs a directory' : host !== h ? `goes with --host ${h}` : null;
+  if (!problem) continue;
+  console.error(`ERROR: --${h}-dir ${problem}.`);
   process.exit(1);
 }
 // A mistyped flag used to be ignored: `--dryrun` wrote everything and `--unistall` installed.
-const FLAGS = ['--uninstall', '--dry-run', '--force', '--claude-dir', '--board', '--no-board', '--no-fork', '--fork', '--models', '--host', '--codex-dir'];
-const valueAt = [dirArg, modelsAt, hostAt, codexDirAt].filter((i) => i >= 0).map((i) => i + 1);
+const FLAGS = ['--uninstall', '--dry-run', '--force', '--claude-dir', '--board', '--no-board', '--no-fork', '--fork', '--models', '--host', '--codex-dir', '--antigravity-dir'];
+const valueAt = [dirArg, modelsAt, hostAt, ...Object.values(hostDirAt)].filter((i) => i >= 0).map((i) => i + 1);
 const unknown = argv.find((a, i) => !FLAGS.includes(a) && !valueAt.includes(i));
 if (unknown !== undefined) {
   console.error(`ERROR: unknown argument ${unknown}. node install.mjs --help lists the flags.`);
@@ -775,8 +775,20 @@ function rolesManifest(agentTexts) {
 // What a host other than Claude Code is told about a skill or an agent written for Claude Code: one section added to
 // the source text, so each prompt keeps one source (FR-002). No model is named in either (constitution, Authoring).
 // Functions, not constants: installHost() runs before this part of the file is reached.
-function hostSkillNote() {
-  return { codex: `## On Codex
+function hostSkillNote(hookFile) {
+  return { antigravity: `## On Antigravity
+
+This skill was written for Claude Code. On Antigravity, read it with these differences; where one conflicts with a step, it wins.
+
+- \`$ARGUMENTS\` is what the user typed after the command.
+- Launch a role with \`invoke_subagent\`: \`TypeName\` is the role's name (\`product-owner\`, \`architect\` and so on) and \`Prompt\` is the launch prompt the step describes, its \`Team:\`, \`Unbuilt:\`, \`Project:\` and \`Module:\` lines included. Your next call, in the same turn, is \`node "${hookFile}" --host antigravity check launch\`: if it exits 1, the role runs with no guardrail, so stop it, show the output and end the run.
+- After that check, say in one line which role runs and end your turn: its report comes as a message that wakes you. Do not poll it, and do nothing else while it runs. When it goes idle the host sends its last text once more: a report you have already acted on is not a second one.
+- One role at a time, also where a step launches two in one message. \`--side-by-side\`, worktree isolation, \`run_in_background\`, fork subagents and \`SubagentHandback\` are Claude Code's: skip the sentences about them, and if \`--side-by-side\` was typed, say in one line that it is not available on Antigravity and build one slice at a time.
+- \`--team skill-agents\` and \`--team hybrid\` are not available on Antigravity: say so in one line and stop.
+- Where a step says AskUserQuestion, ask in plain text: each question with its options as a numbered list, the recommended one first; then end your turn and wait for the answer.
+- The first step's \`check\` also says whether the team's files on Antigravity are the installed ones. If it exits 1, show its output and stop: nothing may be launched. Show its \`weaker:\` and \`newer:\` lines to the user once, before the first launch.
+- Where a step says Bash, use \`run_command\` from the repository's folder; Read is \`read_file\`, and Write and Edit are \`write_file\`.
+`, codex: `## On Codex
 
 This skill was written for Claude Code. On Codex, read it with these differences; where one conflicts with a step above, it wins.
 
@@ -790,51 +802,109 @@ This skill was written for Claude Code. On Codex, read it with these differences
 ` };
 }
 function hostAgentNote() {
-  return { codex: `## On Codex
+  return { antigravity: `## On Antigravity
+
+These instructions were written for Claude Code. On Antigravity: Bash is \`run_command\`, run from the repository's folder, each step as one command that needs no input; Read is \`read_file\`; Write and Edit are \`write_file\`, which takes the whole file: read a file in full before you write it back, and leave every line you were not asked to change as it was. Send your report once, whole, with \`send_message\` to the conversation that launched you, and end there: a hook reads it and may refuse it, saying what is missing; correct the report and send it again. Sentences about Claude Code's own limits (its Bash \`timeout\`, its output limit, \`SubagentHandback\`) do not apply. If a \`node\` command these instructions name cannot run in your shell, stop and report that with its output; never go on without it. A gate of the repository whose command cannot run is reported as not run, never as passed.` , codex: `## On Codex
 
 These instructions were written for Claude Code. On Codex: read files through the shell, and where this text says Write or Edit, change files with \`apply_patch\`, one patch that names its files, alone in its call (no \`cd\`, no shell wrapper, nothing after it) and run from the repository's folder; where it says Bash, use the shell tool. Do not type into a running command: run each step as one command that needs no input. If the shell tool returns while a command is still running, wait for it with an empty \`write_stdin\` until it has ended, and only then go on: its output is part of the step. Sentences about Claude Code's own limits (its Bash \`timeout\`, its output limit, \`SubagentHandback\`) do not apply: your report is your last message. If a \`node\` command these instructions name cannot run in your shell, stop and report that with its output; never go on without it.` };
 }
-// A source text as another host gets it: every hook command names the host, a team command takes the host's prefix,
-// Spec Kit's integration is the host's, and the host's section follows the text.
+// A source text as another host gets it: every hook command names the host, a team command takes the host's prefix
+// (`$` on Codex, `/` as here on Antigravity), Spec Kit's integration is the host's, and the host's section follows.
 function renderFor(hostName, text, hookFile, note) {
-  return `${text.replace(/\n+$/, '').replaceAll('node "{{HOOK}}" ', `node "{{HOOK}}" --host ${hostName} `).replaceAll('{{HOOK}}', hookFile)
-    .replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2')
-    .replaceAll('--integration claude', `--integration ${hostName}`)}\n\n${note[hostName]}`;
+  const own = text.replace(/\n+$/, '').replaceAll('node "{{HOOK}}" ', `node "{{HOOK}}" --host ${hostName} `).replaceAll('{{HOOK}}', hookFile)
+    .replaceAll('--integration claude', `--integration ${{ codex: 'codex', antigravity: 'agy' }[hostName]}`);
+  return `${hostName === 'codex' ? own.replace(/(^|[\s`(])\/(speckit-(?:team|patch|triage|implement))\b/gm, '$1$$$2') : own}\n\n${note[hostName]}`;
+}
+// The frontmatter lines and the body of an agent's source.
+function agentParts(role, text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const close = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+  if (close < 0) throw new Error(`agents/${role}.md has no frontmatter`);
+  const head = lines.slice(1, close);
+  const description = (head.find((l) => l.startsWith('description:')) ?? '').slice(12).trim();
+  if (!description) throw new Error(`agents/${role}.md has no description`);
+  return { head, description, body: lines.slice(close + 1).join('\n') };
+}
+// An agent as Antigravity reads one: its tools by that host's names, which it enforces for the file tools, and its own
+// hooks file (research.md R14, R23, R25). A misspelt tool name may hang the agent, so an unknown one stops the install.
+function agyTools(role, head) {
+  const names = { Bash: 'run_command', Read: 'read_file', Write: 'write_file', Edit: 'write_file' };
+  const tools = (head.find((l) => l.startsWith('tools:')) ?? '').slice(6).split(',').map((t) => t.trim()).filter(Boolean);
+  const unknown = tools.find((t) => !names[t]);
+  if (unknown || !tools.length) throw new Error(`agents/${role}.md: ${unknown ? `the tool ${unknown} has no Antigravity name here` : 'no tools line'}`);
+  return [...new Set(tools.map((t) => names[t]))];
+}
+function agyAgent(role, text, hookFile) {
+  const { head, description, body } = agentParts(role, text);
+  if (/: | #|^['"&*[{>|%@`]/.test(description)) throw new Error(`agents/${role}.md: its description needs quotes in YAML`);
+  return ['---', `# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name: ${role}`, `description: ${description}`,
+    'tools:', ...agyTools(role, head).map((t) => `  - ${t}`), 'mainAgent: false', 'hooks:', `  - ./${role}-hooks.json`, '---',
+    renderFor(host, body, hookFile, hostAgentNote()), ''].join('\n');
+}
+// A skill for Antigravity, by file name. A typed skill is inlined and cut after 24,000 bytes (R29), and one read_file gives
+// 46,080 (R30): a longer skill is a short SKILL.md that runs `check` itself and has the full text read (plan D5).
+function agySkill(name, text, hookFile, fullFile) {
+  const AGY_INLINE_BYTES = 24_000;
+  const whole = renderFor(host, text.replace(/\r\n/g, '\n'), hookFile, hostSkillNote(hookFile)).replace(MARKER, STAMPED);
+  if (Buffer.byteLength(whole) <= AGY_INLINE_BYTES) return { 'SKILL.md': whole };
+  const note = hostSkillNote(hookFile)[host];
+  const close = whole.indexOf('\n---\n', 4) + 5;
+  const steps = whole.slice(close, whole.length - note.length).trim();
+  return {
+    'FULL.md': `<!-- ${STAMPED}. The steps of /${name}; SKILL.md beside it is what the command shows. -->\n\n${steps}\n`,
+    'SKILL.md': `${whole.slice(0, close)}
+Run the Spec Kit team on what the user typed after \`/${name}\`. The steps are too long for a typed command, so they are in a file of their own.
+
+1. Run \`node "${hookFile}" --host antigravity check team\`, alone in its call. If it exits 1, show its output and stop: nothing may be launched. This is step 0's call; run it again there only with \`--project\` or \`--module\`, as those sections say.
+2. Read \`${fullFile}\` whole with \`read_file\`. If the result says it was cut, read on from there until you have the last section, \`## 7. Hand over\`. Launch nothing before that.
+3. Follow it from its first section, with the differences below.
+
+${note}`,
+  };
 }
 // An agent as Codex reads one: agents/<role>.toml with a name, a description and the body as developer instructions,
 // in a literal string, which TOML copies as written. No model: the role runs on the one Codex is set to (FR-005).
 function tomlAgent(role, text, hookFile) {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  const close = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
-  if (close < 0) throw new Error(`agents/${role}.md has no frontmatter`);
-  const description = (lines.slice(1, close).find((l) => l.startsWith('description:')) ?? '').slice(12).trim();
-  if (!description) throw new Error(`agents/${role}.md has no description`);
-  const body = renderFor(host, lines.slice(close + 1).join('\n'), hookFile, hostAgentNote());
+  const { description, body: source } = agentParts(role, text);
+  const body = renderFor(host, source, hookFile, hostAgentNote());
   if (body.includes("'''")) throw new Error(`agents/${role}.md holds ''', which a TOML literal string cannot carry`);
   return [`# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name = ${JSON.stringify(role)}`,
     `description = ${JSON.stringify(description)}`, `developer_instructions = '''`, body, "'''", ''].join('\n');
 }
 function installHost() {
-  const dir = path.resolve(codexDirAt >= 0 ? argv[codexDirAt + 1] : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
+  const agy = host === 'antigravity';
+  const dir = path.resolve(hostDirAt[host] >= 0 ? argv[hostDirAt[host] + 1]
+    : agy ? path.join(os.homedir(), '.gemini', 'config') : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
   const at = (...r) => path.join(dir, ...r);
   const relOf = (f) => path.relative(dir, f).split(path.sep).join('/');
   const hookFile = at('hooks', HOOK_FILE).split(path.sep).join('/');
   const bad = UNQUOTABLE.find((c) => hookFile.includes(c));
   if (bad && !uninstall) {
-    console.error(`ERROR: ${dir} holds ${bad}, which the hook command cannot carry through a shell. Install into a folder whose path has none (--codex-dir, or CODEX_HOME).`);
+    console.error(`ERROR: ${dir} holds ${bad}, which the hook command cannot carry through a shell. Install into a folder whose path has none (${agy ? '--antigravity-dir' : '--codex-dir, or CODEX_HOME'}).`);
     process.exit(1);
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // Parsed before anything is written, so a bad hooks.json never leaves a half install behind.
   const hooksFile = at('hooks.json');
   const hooksText = read(hooksFile);
+  // Antigravity's file is an object of named groups (research.md R12); the team's is one of them.
+  const GROUP = 'speckit-agents';
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const commandsOf = (g) => (isObj(g) ? Object.values(g).flat().filter(isObj).flatMap((e) => [e, ...(Array.isArray(e.hooks) ? e.hooks : [])]).map((e) => e?.command).filter((c) => c !== undefined) : []);
+  const ourGroup = (g) => { const c = commandsOf(g); return c.length > 0 && c.every((x) => String(x).includes(HOOK_FILE)); };
+  const groupsProblem = (o) => {
+    if (!isObj(o)) return 'it is not an object of named hook groups';
+    const odd = Object.keys(o).find((k) => !isObj(o[k]));
+    if (odd !== undefined) return `its group "${odd}" is not an object`;
+    return o[GROUP] && !ourGroup(o[GROUP]) ? `its group "${GROUP}" holds a hook this installer did not write; give that group another name` : null;
+  };
   let current = {};
   if (hooksText !== null) {
     try { current = JSON.parse(hooksText); } catch (e) {
       console.error(`ERROR: ${hooksFile} is not valid JSON (${e.message}). Fix it and run this again; nothing was written.`);
       process.exit(1);
     }
-    const problem = settingsShapeProblem(current);
+    const problem = agy ? groupsProblem(current) : settingsShapeProblem(current);
     if (problem) {
       console.error(`ERROR: ${hooksFile} is not a hooks file (${problem}). Fix it and run this again; nothing was written.`);
       process.exit(1);
@@ -855,8 +925,16 @@ function installHost() {
   const group = ({ matcher }) => ({ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_S }] });
   // The team's entries updated where they stand, added where they are missing, or taken out; the user's own keep
   // their place, and a list is dropped only when taking ours out emptied it.
+  const agyCommand = (role) => ({ type: 'command', command: role ? `node "${hookFile}" --host ${host} --role ${role} role` : command, timeout: HOOK_TIMEOUT_S });
+  // The always-on group: a launch, and the call that answers a typed command. Nothing that matches another tool (FR-017).
+  const alwaysOn = { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [agyCommand()] }], PreInvocation: [agyCommand()] };
+  const roleHooks = (role) => `${JSON.stringify({ [GROUP]: { SessionStart: [agyCommand(role)], PreToolUse: [{ matcher: '*', hooks: [agyCommand(role)] }], Stop: [agyCommand(role)] } }, null, 2)}\n`;
   const withEntries = (obj, add) => {
     const next = JSON.parse(JSON.stringify(obj));
+    if (agy) {
+      if (add) next[GROUP] = alwaysOn; else delete next[GROUP];
+      return next;
+    }
     const hooks = next.hooks ?? {};
     for (const event of Object.keys(hooks)) {
       if (!hooks[event].some(mine)) continue;
@@ -875,18 +953,27 @@ function installHost() {
     return next;
   };
   const targets = [
-    ...AGENTS.map((role) => ({ src: `agents/${role}.md`, dst: at('agents', `${role}.toml`), role })),
-    ...['speckit-team', 'speckit-triage', 'speckit-patch'].map((n) => ({ src: `skills/${n}/SKILL.md`, dst: at('skills', n, 'SKILL.md') })),
+    ...AGENTS.map((role) => ({ src: `agents/${role}.md`, dst: at('agents', `${role}.${agy ? 'md' : 'toml'}`), role })),
+    ...['speckit-team', 'speckit-triage', 'speckit-patch'].map((n) => ({ src: `skills/${n}/SKILL.md`, dst: at('skills', n, 'SKILL.md'), skill: n })),
     ...[HOOK_FILE, DRIFT_FILE, 'speckit-hosts.mjs'].map((n) => ({ src: `hooks/${n}`, dst: at('hooks', n) })),
     ...MODULES.map((n) => ({ src: `modules/${n}`, dst: at('speckit-modules', n) })),
   ];
   const rolesFile = at('hooks', 'speckit-roles.json');
+  // Antigravity only: a hooks file beside each agent, and the full text of a skill too long to be typed. A hooks file
+  // is JSON in the host's own shape, with no place for the marker line: it is the installer's when every command in it is.
+  const roleHooksFile = (role) => at('agents', `${role}-hooks.json`);
+  const fullFile = (skill) => at('skills', skill, 'FULL.md');
+  const extras = agy ? [...AGENTS.map(roleHooksFile), ...targets.filter((t) => t.skill).map((t) => fullFile(t.skill))] : [];
+  const isOurs = (f) => {
+    if (!f.endsWith('-hooks.json')) return ours(f);
+    try { const o = JSON.parse(read(f)); return Object.keys(o).join() === GROUP && ourGroup(o[GROUP]); } catch { return false; }
+  };
 
   if (uninstall) {
     const r = record ?? {};
-    for (const dst of [...targets.map((t) => t.dst), rolesFile]) {
+    for (const dst of [...extras, ...targets.map((t) => t.dst), rolesFile]) {
       if (!fs.existsSync(dst)) continue;
-      if (!ours(dst)) { log('keep', `${dst} (not installed by speckit-agents)`); continue; }
+      if (!isOurs(dst)) { log('keep', `${dst} (not installed by speckit-agents)`); continue; }
       remove(dst);
       if (!dst.endsWith('SKILL.md')) continue;
       const folder = path.dirname(dst);
@@ -897,7 +984,7 @@ function installHost() {
       if (!dryRun) { try { fs.rmdirSync(folder); } catch { /* gone, or filled meanwhile */ } }
     }
     for (const { path: p, backup } of r.forceBackups ?? []) {
-      if (!fs.existsSync(at(backup)) || (fs.existsSync(at(p)) && !ours(at(p)))) continue;
+      if (!fs.existsSync(at(backup)) || (fs.existsSync(at(p)) && !isOurs(at(p)))) continue;
       log('restore', at(p));
       if (!dryRun) fs.renameSync(at(backup), at(p));
     }
@@ -942,18 +1029,23 @@ function installHost() {
   const rendered = new Map();
   try {
     const agentTexts = {};
-    for (const { src, dst, role } of targets) {
+    for (const { src, dst, role, skill } of targets) {
       const text = fs.readFileSync(path.join(SRC, src), 'utf8');
       if (role) agentTexts[role] = text;
-      const skill = src.endsWith('SKILL.md');
-      rendered.set(dst, role ? tomlAgent(role, text, hookFile) : (skill ? renderFor(host, text, hookFile, hostSkillNote()) : text.replaceAll('{{HOOK}}', hookFile)).replace(MARKER, STAMPED));
+      if (agy && skill) {
+        const full = fullFile(skill);
+        for (const [name, body] of Object.entries(agySkill(skill, text, hookFile, full.split(path.sep).join('/')))) rendered.set(name === 'FULL.md' ? full : dst, body);
+        continue;
+      }
+      rendered.set(dst, role ? (agy ? agyAgent : tomlAgent)(role, text, hookFile) : (skill ? renderFor(host, text, hookFile, hostSkillNote(hookFile)) : text.replaceAll('{{HOOK}}', hookFile)).replace(MARKER, STAMPED));
+      if (agy && role) rendered.set(roleHooksFile(role), roleHooks(role));
     }
     rendered.set(rolesFile, `${JSON.stringify(rolesManifest(agentTexts), null, 1)}\n`);
   } catch (e) {
     console.error(`ERROR: ${e.message}`);
     process.exit(1);
   }
-  const collisions = [...rendered.keys(), recordFile].filter((dst) => fs.existsSync(dst) && !ours(dst));
+  const collisions = [...rendered.keys(), recordFile].filter((dst) => fs.existsSync(dst) && !isOurs(dst));
   if (collisions.length && !force) {
     console.error('ERROR: these files exist and were not installed by speckit-agents:');
     for (const dst of collisions) console.error(`  ${dst}`);
@@ -963,7 +1055,7 @@ function installHost() {
 
   // The host version this build was last checked on (package.json config): the first step warns when the installed one is newer.
   const checkedOn = (() => { try { return JSON.parse(fs.readFileSync(path.join(SRC, 'package.json'), 'utf8')).config?.[host] ?? null; } catch { return null; } })();
-  console.log(`Installing the Spec Kit agent team for Codex into ${dir}\n`);
+  console.log(`Installing the Spec Kit agent team for ${agy ? 'Antigravity' : 'Codex'} into ${dir}\n`);
   // Recorded before anything is written: which of these folders this install creates, innermost first.
   const createdDirs = [...new Set([...(record?.createdDirs ?? []), ...['agents', 'hooks', 'skills', 'speckit-modules', '.'].filter((d) => !fs.existsSync(at(d)))])];
   const forceBackups = [...(record?.forceBackups ?? [])];
@@ -975,6 +1067,8 @@ function installHost() {
     }
     write(dst, text);
   }
+  // A skill that has become short enough to be typed whole leaves no full text of an earlier build beside it.
+  for (const f of extras) if (!rendered.has(f) && isOurs(f)) remove(f);
   // One backup of the user's own hooks.json, taken the first time this installer changes it.
   const next = withEntries(current, true);
   let hooksBackup = record?.hooksBackup ?? null;
@@ -988,20 +1082,36 @@ function installHost() {
     }
     write(hooksFile, serialize(next, styleOf(hooksText)));
   }
+  // On Antigravity each role carries its own rules, so `check` compares the agents and their hooks files with these.
+  const files = agy ? { files: Object.fromEntries([...rendered].filter(([dst]) => path.dirname(dst) === at('agents'))
+    .map(([dst, text]) => [relOf(dst), createHash('sha256').update(text).digest('hex')])) } : {};
   write(recordFile, `${JSON.stringify({ managedBy: MARKER, build: BUILD, version: VERSION, host, createdDirs,
-    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: ENTRIES.map(group), checkedOn }, null, 2)}\n`);
+    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: agy ? alwaysOn : ENTRIES.map(group), ...files, checkedOn }, null, 2)}\n`);
 
   if (!dryRun) {
-    // Run the installed hook as Codex will. Outside a Spec Kit repo it must exit 0 with nothing to say.
-    const smoke = spawnSync('node', [hookFile, '--host', host, 'role'], { input: '{}', encoding: 'utf8', cwd: os.tmpdir(), shell: false });
-    if (smoke.status !== 0 || smoke.stdout) {
+    // Run the installed hook as the host will. Outside a Spec Kit repo it must exit 0 with nothing to say, which
+    // Antigravity has to be told as an allow: it reads an empty answer as a refusal.
+    const input = agy ? { hookEventName: 'PreToolUse', conversationId: 'install', rootConversationId: 'install', cwd: os.tmpdir(), toolCall: { name: 'read_file', args: { Path: 'x' } } } : {};
+    const smoke = spawnSync('node', [hookFile, '--host', host, 'role'], { input: JSON.stringify(input), encoding: 'utf8', cwd: os.tmpdir(), shell: false });
+    if (smoke.status !== 0 || smoke.stdout !== (agy ? '{"decision":"allow"}' : '')) {
       console.error(`\nERROR: the installed hook does not run: ${smoke.error?.message ?? (smoke.stderr || smoke.stdout)}`);
-      console.error('Every guardrail fails open until this is fixed. Is `node` on the PATH Codex sees?');
+      console.error('Every guardrail fails open until this is fixed. Is `node` on the PATH ' + (agy ? 'Antigravity' : 'Codex') + ' sees?');
       process.exit(1);
     }
     log('verified', 'installed hook runs');
   }
-  for (const [cmd, why] of [['git', 'required by every hook'], ['codex', 'Codex CLI itself']].filter(([cmd]) => !have(cmd))) console.log(`WARNING: \`${cmd}\` not found on PATH (${why}).`);
+  for (const [cmd, why] of [['git', 'required by every hook'], agy ? ['agy', 'Antigravity CLI itself'] : ['codex', 'Codex CLI itself']].filter(([cmd]) => !have(cmd))) console.log(`WARNING: \`${cmd}\` not found on PATH (${why}).`);
+  if (agy) {
+    console.log(`
+Done. Next:
+  1. In a repo set up with Spec Kit (specify init --here --integration agy), start agy and run a feature:
+     /speckit-team <feature idea>. Its first step checks that the team's files are the installed ones, and names
+     each guardrail that is weaker here than on Claude Code.
+  2. A small change: /speckit-patch <change>
+  3. After an update of Antigravity CLI, look at that first step's lines again: the hooks were checked on ${checkedOn}.
+  Antigravity support is experimental: docs/hosts.md says what holds there and what does not.`);
+    process.exit(0);
+  }
   console.log(`
 Done. Next:
   1. Required: trust the team's hooks. Start codex, type /hooks and trust the speckit-agents entries. Codex runs no

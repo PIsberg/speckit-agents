@@ -357,3 +357,136 @@ test('011 T020 FR-025: a Codex agent\'s note tells it to stop and report when a 
   const out = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), '--host', 'codex', 'phase', 'analyze'], { cwd: r.dir, encoding: 'utf8' });
   assert.match(out.stdout, /^speckit-team: phase/, out.stdout.slice(0, 200) + out.stderr.slice(0, 200));
 });
+
+// ---- 011 T031: the installer for Antigravity (contracts/hosts.md section 1) --------------------------------------
+const agyInstall = (dir, ...more) => install(['--host', 'antigravity', '--antigravity-dir', dir, ...more]);
+const agyJson = (dir, rel) => JSON.parse(read(dir, rel));
+// The tools an Antigravity agent may name: the ones T028 recorded. A misspelt one may hang the agent (research.md R14).
+const AGY_TOOLS = { Bash: 'run_command', Read: 'read_file', Write: 'write_file', Edit: 'write_file' };
+const READ_BYTES = 46_080; const INLINE_BYTES = 24_000; // research.md R29, R30
+const bytesOf = (s) => new TextEncoder().encode(s).length;
+
+test('011 T031 FR-001 FR-002 FR-005 US4-1: --host antigravity writes the nine agents with their own hooks, three skills, the hook scripts and the manifest', () => {
+  const dir = path.join(tmp(), 'agy home', 'config');
+  const r = agyInstall(dir);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /experimental/);
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  const m = manifestFromAgents();
+  for (const role of AGENTS) {
+    const text = read(dir, `agents/${role}.md`);
+    const head = text.split('\n---\n')[0].split('\n');
+    assert.match(head[1], STAMP, role);
+    assert.ok(head.includes(`name: ${role}`));
+    const tools = head.slice(head.indexOf('tools:') + 1).filter((l) => l.startsWith('  - ')).map((l) => l.slice(4));
+    assert.deepEqual(tools.filter((t) => !t.startsWith('./')), [...new Set(m.roles[role].tools.map((t) => AGY_TOOLS[t]))], role);
+    assert.ok(head.includes('mainAgent: false'), role);
+    assert.ok(text.includes(`\nhooks:\n  - ./${role}-hooks.json\n`), role);
+    assert.doesNotMatch(text.split('\n---\n')[0], /^(model|color|omitClaudeMd):/m, `${role}: nothing that is Claude Code's, and no model`);
+    assert.doesNotMatch(text, /node "[^"]+speckit-team\.mjs" (?!--host antigravity )/, role);
+    assert.ok(text.includes(bodyOf(role).split('\n').find((l) => l.startsWith('## '))), `${role} keeps its text`);
+    // R12: PreToolUse is a list of groups with a matcher, the other events a list of commands.
+    const command = `node "${hook}" --host antigravity --role ${role} role`;
+    const one = { type: 'command', command, timeout: 120 };
+    assert.deepEqual(agyJson(dir, `agents/${role}-hooks.json`), { 'speckit-agents': { SessionStart: [one], PreToolUse: [{ matcher: '*', hooks: [one] }], Stop: [one] } }, role);
+  }
+  const always = { type: 'command', command: `node "${hook}" --host antigravity role`, timeout: 120 };
+  assert.deepEqual(agyJson(dir, 'hooks.json'), { 'speckit-agents': { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [always] }], PreInvocation: [always] } }, 'FR-017: nothing that matches another tool');
+  for (const f of ['speckit-team.mjs', 'speckit-drift.mjs', 'speckit-hosts.mjs']) assert.match(read(dir, `hooks/${f}`), STAMP, f);
+  assert.deepEqual(agyJson(dir, 'hooks/speckit-roles.json').roles, m.roles);
+  const rec = agyJson(dir, 'hooks/speckit-agents.install.json');
+  assert.equal(rec.host, 'antigravity');
+  assert.equal(rec.checkedOn, JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).config.antigravity);
+});
+
+test('011 T031 D5: on Antigravity a skill too long to be inlined is a short SKILL.md that runs check and names the full text, which fits one read', () => {
+  // A home as long as a user's: the hook path is in the text seven times.
+  const dir = path.join(tmp(), 'Users', 'someone-with-a-long-name', '.gemini', 'config');
+  assert.equal(agyInstall(dir).status, 0);
+  const hook = fwd(path.join(dir, 'hooks', 'speckit-team.mjs'));
+  for (const name of ['speckit-team', 'speckit-patch', 'speckit-triage']) {
+    const skill = read(dir, `skills/${name}/SKILL.md`);
+    const source = fs.readFileSync(path.join(ROOT, 'skills', name, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+    assert.match(skill, STAMP, name);
+    assert.ok(bytesOf(skill) <= INLINE_BYTES, `${name}: ${bytesOf(skill)} bytes, whole when typed`);
+    assert.equal(/^description: (.*)$/m.exec(skill)[1], /^description: (.*)$/m.exec(source)[1], name);
+    assert.equal(skill.split('\n').filter((l) => l === '## On Antigravity').length, 1, name);
+    const long = name === 'speckit-team';
+    assert.equal(fs.existsSync(path.join(dir, 'skills', name, 'FULL.md')), long, name);
+    const text = long ? read(dir, `skills/${name}/FULL.md`) : skill;
+    assert.doesNotMatch(text, /node "[^"]+speckit-team\.mjs" (?!--host antigravity )/, name);
+    assert.doesNotMatch(text, /--integration (claude|antigravity)\b/, `${name}: Spec Kit calls it agy`);
+    if (!long) continue;
+    assert.match(text, STAMP);
+    assert.ok(bytesOf(text) <= READ_BYTES, `${bytesOf(text)} bytes`);
+    assert.ok(text.split('\n').length <= 800);
+    assert.ok(skill.includes(fwd(path.join(dir, 'skills', name, 'FULL.md'))), 'named by its full path');
+    assert.ok(skill.indexOf(`node "${hook}" --host antigravity check team`) > 0 && skill.indexOf('check team') < skill.indexOf('FULL.md'), 'check comes first: a model that skips the read has still run it');
+    assert.ok(text.includes('## 7. Hand over'), 'the full text is all of it');
+  }
+  const note = read(dir, 'skills/speckit-team/SKILL.md');
+  for (const said of [/invoke_subagent/, /TypeName/, /check launch/, /--team skill-agents/, /--team hybrid/, /--side-by-side/, /weaker:/, /exits 1/]) assert.match(note, said);
+  assert.doesNotMatch(note, /\b(sonnet|opus|haiku|gemini-\d)\b/i, 'no model name in a skill');
+});
+
+test('011 T031 FR-003 FR-004 US4-3 US6-2 SC-006: on Antigravity the user\'s hook groups keep their content and order, a rerun changes nothing, and uninstall leaves the folder as it was', () => {
+  const dir = path.join(tmp(), 'agy home');
+  fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
+  const mine = '{\n    "lint": {"PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "./lint.sh"}]}]},\n    "gate": { "enabled": false, "PreInvocation": [{"command": "x"}] }\n}\n';
+  fs.writeFileSync(path.join(dir, 'hooks.json'), mine);
+  fs.writeFileSync(path.join(dir, 'agents', 'own.md'), 'mine\n');
+  fs.writeFileSync(path.join(dir, 'GEMINI.md'), 'my rules\n');
+  const before = tree(dir);
+  assert.equal(agyInstall(dir).status, 0);
+  const hooks = agyJson(dir, 'hooks.json');
+  assert.deepEqual(Object.keys(hooks), ['lint', 'gate', 'speckit-agents']);
+  assert.deepEqual([hooks.lint, hooks.gate], [JSON.parse(mine).lint, JSON.parse(mine).gate]);
+  const once = tree(dir);
+  assert.equal(agyInstall(dir).status, 0);
+  assert.deepEqual(tree(dir), once, 'a rerun changes nothing');
+  // The user's hook, a file of theirs that has our name, and a group added after the install all outlive an uninstall.
+  assert.equal(agyInstall(dir, '--uninstall').status, 0);
+  assert.deepEqual(tree(dir), before);
+  assert.equal(agyInstall(dir).status, 0);
+  fs.writeFileSync(path.join(dir, 'hooks.json'), JSON.stringify({ ...agyJson(dir, 'hooks.json'), later: { Stop: [{ command: 'y' }] } }, null, 4));
+  assert.equal(agyInstall(dir, '--uninstall').status, 0);
+  assert.deepEqual(Object.keys(agyJson(dir, 'hooks.json')), ['lint', 'gate', 'later']);
+  const empty = path.join(tmp(), 'new');
+  assert.equal(agyInstall(empty).status, 0);
+  assert.equal(agyInstall(empty, '--uninstall').status, 0);
+  assert.deepEqual(tree(empty), {}, 'a folder the install made is left empty');
+});
+
+test('011 T031 FR-001 FR-003: on Antigravity a hooks file that is not JSON, a file that is not the installer\'s and an option of another host stop the install with nothing written', () => {
+  const stopped = (setup, args, said) => {
+    const dir = path.join(tmp(), 'config');
+    fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
+    setup(dir);
+    const before = tree(dir);
+    const r = install(['--host', 'antigravity', '--antigravity-dir', dir, ...args]);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, said);
+    assert.deepEqual(tree(dir), before);
+  };
+  stopped((d) => fs.writeFileSync(path.join(d, 'hooks.json'), '{ "a": '), [], /not valid JSON/);
+  stopped((d) => fs.writeFileSync(path.join(d, 'hooks.json'), '[]'), [], /not a hooks file/);
+  stopped((d) => fs.writeFileSync(path.join(d, 'hooks.json'), '{"speckit-agents": {"Stop": [{"command": "mine"}]}}'), [], /speckit-agents/);
+  stopped((d) => fs.writeFileSync(path.join(d, 'agents', 'architect.md'), 'mine\n'), [], /architect\.md/);
+  stopped((d) => fs.writeFileSync(path.join(d, 'agents', 'architect-hooks.json'), '{"x":{}}'), [], /architect-hooks\.json/);
+  for (const [args, said] of [[['--board'], /--board/], [['--models', 'fast'], /--models/], [['--codex-dir', 'x'], /--codex-dir/]]) stopped(() => {}, args, said);
+  assert.match(install(['--antigravity-dir', tmp()]).out, /--antigravity-dir goes with --host antigravity/);
+  assert.match(install(['--host', 'antigravity', '--antigravity-dir']).out, /needs a directory/);
+});
+
+test('011 T031 US4-2 US4-3: the installed Antigravity hooks hold a role to its lane through the command as written, in a folder with a space', () => {
+  const dir = path.join(tmp(), 'agy home');
+  assert.equal(agyInstall(dir).status, 0);
+  const { dir: repoDir } = repo();
+  const { SessionStart: [start], PreToolUse: [pre] } = agyJson(dir, 'agents/architect-hooks.json')['speckit-agents'];
+  const run = (command, p) => JSON.parse(spawnSync(command, { shell: true, cwd: path.join(dir, 'agents'), encoding: 'utf8',
+    input: JSON.stringify({ conversationId: 'c1', rootConversationId: 'r1', cwd: repoDir, workspacePaths: [repoDir], ...p }) }).stdout);
+  assert.ok(run(start.command, { hookEventName: 'SessionStart' }));
+  const write = (rel) => run(pre.hooks[0].command, { hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { Path: path.join(repoDir, rel), Content: 'x' } } });
+  assert.equal(write('src/main/New.java').decision, 'deny');
+  assert.equal(write('specs/001-demo/plan.md').decision, 'allow');
+});
