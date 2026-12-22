@@ -116,7 +116,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - With `--module`, follow each module only while acting as a role it names. pinned (014 T008, D1 A); text.
 
 ### skills/speckit-team/SKILL.md: Skill agents
-<!-- fingerprint: 4f4d3945 -->
+<!-- fingerprint: 341a9a54 -->
 - One Skill call per role, one role per response, its Inputs as `args`. pinned.
 - Never a role as an agent. pinned; hook `gate` denies the launch and the mode stays (#606; before, the launch ended the mode in silence and the next role skill was denied as if the request had not been typed with it).
 - A Stop sent back with `not an error, the hand-on` is the run going on: take the next step and tell the user nothing failed. pinned; hook `lane role` writes those words first, since Claude Code labels every Stop sent back a blocking error (#606).
