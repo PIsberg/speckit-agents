@@ -223,6 +223,8 @@ if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].i
           const ti = input.tool_input;
           if (input.tool_name === 'Edit' && Array.isArray(ti?.file_paths)) {
             input = { ...input, tool_input: { ...ti, file_paths: ti.file_paths.map((p) => (typeof p === 'string' ? path.resolve(sent, p) : p)) } };
+          } else if (typeof ti?.file_path === 'string') {
+            input = { ...input, tool_input: { ...ti, file_path: path.resolve(sent, ti.file_path) } };
           } else if ((input.tool_name === 'Bash' || input.tool_family === 'Bash') && !input.host_unreadable) {
             input = { ...input, host_unreadable: "a shell command run from another folder than the session's (run it from the repository's folder)" };
           }

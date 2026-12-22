@@ -172,21 +172,22 @@ function typedStep(steps, before) {
 const turnOf = (steps) => { const s = steps?.findLast(isTyped); return s ? { prompt_id: keyOfStep(s) } : {}; };
 // The last text of a role, which is what the host hands its parent when it goes idle (R26); a Stop payload has none.
 // Whether the transcript already holds the closing text when the Stop hook runs is not measured, so an unfinished
-// one is read again for up to a second.
+// one is read again for up to a second. One that is still not there gives nothing, so the report counts as having no
+// last line: an earlier message of the role is not its report.
 function lastText(file) {
   const said = (s) => s.source === 'MODEL' && s.type === 'PLANNER_RESPONSE';
   for (const until = Date.now() + 1000; ;) {
     const steps = stepsOf(file);
     const closed = steps?.findLast((s) => s.source === 'MODEL');
-    if (!steps || (closed && said(closed) && closed.content && !closed.tool_calls?.length) || Date.now() >= until) {
-      return steps?.findLast((s) => said(s) && typeof s.content === 'string' && s.content.trim())?.content;
-    }
+    if (closed && said(closed) && typeof closed.content === 'string' && closed.content.trim() && !closed.tool_calls?.length) return closed.content;
+    if (!steps || Date.now() >= until) return undefined;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
 }
 // A tool call by the name and the input the hook reads. `write_file`, `read_file`, `run_command`, `invoke_subagent` and
 // `send_message` were recorded; any other tool that by its name changes files is judged by the paths it names, and one
 // that names none is unreadable. A name this does not know stays as it is, so a role's tools line refuses it.
+const AGY_NO_PATH = ['Content', 'Overwrite', 'toolSummary'];
 const AGY_FOLDER = ['Cwd', 'cwd', 'WorkingDirectory', 'WorkDir', 'Dir'];
 function agyTool(raw, parent, platform) {
   const call = isObject(raw.toolCall) ? raw.toolCall : {};
@@ -218,8 +219,11 @@ function agyTool(raw, parent, platform) {
     return { ...id, tool_name: name, tool_family: 'Bash', tool_input: args, host_typed: true };
   }
   if (/write|edit|create|replace|delete|remove|move|rename|copy|patch|notebook/i.test(name)) {
-    const paths = Object.entries(args).filter(([k]) => /path|file|target|dest|source/i.test(k)).map(([, v]) => v);
-    return paths.length && paths.every(text) ? { ...id, tool_name: 'Edit', tool_input: { file_paths: paths } }
+    // An argument that is neither a path by its name nor known to be none could be a file this would not check.
+    const isPath = (k) => /path|file|target|dest|source/i.test(k);
+    const known = Object.keys(args).every((k) => isPath(k) || AGY_NO_PATH.includes(k));
+    const paths = Object.entries(args).filter(([k]) => isPath(k)).map(([, v]) => v);
+    return known && paths.length && paths.every(text) ? { ...id, tool_name: 'Edit', tool_input: { file_paths: paths } }
       : { ...id, tool_name: 'Edit', tool_input: {}, host_unreadable: `the paths of a ${name} call` };
   }
   return { ...id, tool_name: name || undefined, tool_input: args };

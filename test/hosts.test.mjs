@@ -923,6 +923,8 @@ test('011 T029: on Antigravity, a payload the edge cannot read is refused for a 
     assert.equal(out.decision, 'deny', `${name} ${JSON.stringify(args)}`);
   }
   assert.match(say('edit_file', { Path: 'test/a.test.js' }).reason, /test/, 'a file tool of another name is judged by its path');
+  // Found by the security review of 87e1c35: a path under an argument name nobody recorded was left out of the check.
+  assert.match(say('edit_file', { Path: 'src/main/A.java', Uri: 'test/a.test.js', Content: 'x' }).reason, /could not be read/, 'an argument it does not know');
   assert.equal(say('manage_task', { Action: 'list' }).decision, 'allow');
   assert.match(say('manage_task', { Action: 'send_input', TaskId: 't', Input: 'rm x' }).reason, /may not type into a running command/);
   const odd = raw(dir, AGY('implementer'), '{ not json', hook);
@@ -996,12 +998,31 @@ test('011 T029 US4-5: on Antigravity a report without its last line is refused b
   assert.match(back.reason, /VERDICT: PASS/);
   assert.deepEqual(stop('spec-auditor', 'm2', 'Two gaps.\n\nVERDICT: FAIL', { continuationActive: true }), {});
   assert.equal(verdict(), 'FAIL', 'the last text is the report, not an earlier one');
+  // A transcript whose closing text is not there yet: an earlier message is not the report (security review of 87e1c35).
+  startAgy(hook, dir, 'spec-auditor', { conversationId: 'm5' });
+  const early = steps(dir, 'm5.jsonl', [modelStep('First pass.\n\nVERDICT: PASS'), modelStep('', { content: undefined, tool_calls: [{ name: 'read_file' }] })]);
+  assert.equal(ask(hook, dir, 'spec-auditor', agy('Stop-first-role', dir, { conversationId: 'm5', transcriptPath: early })).decision, 'continue');
+  assert.equal(verdict(), 'FAIL', 'the earlier PASS is not recorded');
   // The same for a word (ends) and a result.
   recordPass(dir);
   startAgy(hook, dir, 'implementer', { conversationId: 'm3' });
   assert.equal(stop('implementer', 'm3', 'Built.').decision, 'continue');
   startAgy(hook, dir, 'test-writer', { conversationId: 'm4' });
   assert.match(send('test-writer', 'm4', 'Tests written.').reason, /RED, BLOCKED, FIXED/);
+});
+
+test('011 T029: on Antigravity a relative path is judged from the folder the call names, not from where the role started', () => {
+  const hook = agyCopy();
+  const { dir } = repo();
+  recordPass(dir);
+  fs.mkdirSync(path.join(dir, 'src', 'main'), { recursive: true });
+  startAgy(hook, dir, 'test-writer');
+  const from = (cwd, Path) => ask(hook, dir, 'test-writer', agyCall('write_file', { Path, Content: 'x' }, dir, { cwd })).decision;
+  // test/new.test.js is a test file from the repository's folder; from src/main the same words name a file under src/main.
+  assert.equal(from(dir, 'test/new.test.js'), 'allow');
+  assert.equal(from(path.join(dir, 'src', 'main'), 'App.java'), 'deny');
+  assert.equal(from(path.join(dir, 'test'), '../src/main/App.java'), 'deny', 'read from the start folder this names a file outside the repository');
+  assert.equal(from(path.join(dir, 'src', 'main'), '../../test/new.test.js'), 'allow', 'and one that leads back to the tests is the tests');
 });
 
 test('011 T029 FR-026: on Antigravity what the start hook hands a role is injected before its first model call', () => {
