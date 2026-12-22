@@ -274,7 +274,6 @@ Then make sure the work is on a feature branch. Spec Kit's git extension creates
 speckit-specify; Spec Kit 1.x installs that extension only with `specify init --extension git`.
 If you are still on main or master, create the branch yourself, named after the feature directory
 (`git switch -c <its basename>`); uncommitted work moves with it.
-If security-reviewer is in the team: launch security-reviewer in the foreground (`run_in_background: false`) with `phase: spec` and the feature directory to review `spec.md`. On FAIL, route CRITICAL and HIGH findings to product-owner (or to the user if product-owner is absent), a contested finding as in step 3, then relaunch security-reviewer. After two FAILs, hand the findings to the user. On PASS, proceed to the spec review stop.
 **Stop:** one stop for the questions and the spec. With `--yes` (## Team), this stop takes every recommended answer and the approval without asking. Relay the questions with AskUserQuestion,
 product-owner's options as it listed them, recommended first, and ask in the same call whether the
 user approves `spec.md` as written; with no question, the stop is the spec review alone. When every
@@ -287,6 +286,8 @@ Only an explicit approval of `spec.md` ends the stop. Then commit it, and the co
 wrote it, on that branch, in the message that launches the architect: Claude Code runs the calls of
 one message in order, so the commit lands before the architect starts and needs no request of its
 own, which would re-read your whole context.
+If security-reviewer is in the team: after that approval, launch security-reviewer in the foreground (`run_in_background: false`) with `phase: spec` and the feature directory, so it reviews `spec.md` with the answers in it; the commit then goes in the message that launches it. On FAIL, route CRITICAL and HIGH findings to product-owner (or to the user if product-owner is absent), a contested finding as in step 3, repeat the stop on the revision, saying what the findings changed (with `--yes`, take it as the first), then relaunch security-reviewer. After two FAILs, hand the findings to the user. On PASS, launch the architect.
+The hook refuses the architect while `spec.md` differs from the text that passed: after a later change to it (a decision's `Spec:` line, an audit fix), relaunch security-reviewer before you relaunch the architect.
 
 ## 2. Plan and tasks: architect
 Only when architect is in the team; without it, skip this step.

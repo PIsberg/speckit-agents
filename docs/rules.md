@@ -150,11 +150,11 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Draft from what the repo states, mark inferred rules, ask, then `speckit-constitution`. text.
 
 ### skills/speckit-team/SKILL.md: 1. Spec: product-owner
-<!-- fingerprint: 31447d7b -->
+<!-- fingerprint: 7911b314 -->
 - Relay the questions with product-owner's options as listed, recommended first; relaunch only on a report without `READY FOR PLAN`. pinned (#216).
 - One stop for the questions and the spec; every answer the recommended one and the spec approved: `clarifications --recommended` chained to the commit, no product-owner launch; only an explicit approval ends the stop. pinned (#427); script `clarifications --recommended` (all or nothing); hook `gate` refuses an architect or spec-auditor launch, agent or role skill, while `## Open Questions` lists a question.
 - Work on a feature branch. text; visible in the PR.
-- security-reviewer on the spec, FAIL routing, two FAILs to the user. pinned.
+- security-reviewer on the spec after the user approved it, FAIL routing with the stop repeated, two FAILs to the user. pinned; hook `gate` refuses the architect, agent or role skill, without a `VERDICT: PASS` on `spec.md` as it is now, so a spec changed after the review is reviewed again (#625).
 - Stop for the spec review, which `--yes` answers with the recommendations and the approval (#431); commit it with the architect's launch. pinned.
 
 ### skills/speckit-team/SKILL.md: 2. Plan and tasks: architect
@@ -517,7 +517,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 
 ### agents/security-reviewer.md: Report
 <!-- fingerprint: 9ac2c233 -->
-- `VERDICT: PASS` or `VERDICT: FAIL` last. hook `ends`; recorded nowhere, so it never touches spec-auditor's verdict.
+- `VERDICT: PASS` or `VERDICT: FAIL` last. hook `ends`, which records it with the spec's fingerprint for the architect's launch (#489, #625), apart from spec-auditor's verdict; in skill-agents, `lane role` and the next role call do.
 
 ## agents/patcher.md
 

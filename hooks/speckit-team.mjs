@@ -1445,7 +1445,7 @@ function roleTexts(file, offset) {
 // Record what the closing role reported (contract section 6, step 2): the auditor's VERDICT or the gatekeeper's word.
 // `last` is one more text after the transcript's: the first `args` line of the next Skill call, or the Stop's last message.
 function recordReport(rec, last = null, where = 'stop') {
-  if (rec.role !== 'spec-auditor' && rec.role !== 'spec-gatekeeper') return;
+  if (rec.role !== 'spec-auditor' && rec.role !== 'spec-gatekeeper' && rec.role !== 'security-reviewer') return;
   // A null offset: the transcript was unreadable when the role started, so its texts cannot be told from
   // earlier turns' and only `last` counts.
   const startUnknown = rec.offset === null;
@@ -1481,6 +1481,19 @@ function recordReport(rec, last = null, where = 'stop') {
       else writeJson(auditFile(feat), { feature: feat, fails: (Number(auditRecord(feat).fails) || 0) + 1, approved: false, at });
     }
     addNote(`spec-auditor role recorded VERDICT: ${verdict} for ${feat}`);
+    return;
+  }
+  // #625: as the agent's at `ends`, for holdSecuritySpec: unrecorded, the architect role was refused for good.
+  if (rec.role === 'security-reviewer') {
+    const verdict = verdictIn(texts.join('\n'));
+    if (!verdict) {
+      if (read === null) return unread();
+      refuseOnce(rec, where, 'word', noWordWhy(rec.role, where));
+      addNote('speckit-team: the security-reviewer role ended without a final VERDICT: PASS or VERDICT: FAIL line, so no verdict was recorded.');
+      return;
+    }
+    if (!feat) { addNote(`speckit-team: the security-reviewer role's VERDICT: ${verdict} was not recorded: no active feature.`); return; }
+    writeJsonAtomic(securityFile(feat), { verdict, word: `VERDICT: ${verdict}`, feature: feat, specFingerprint: specFingerprint(feat), head: git(root, 'rev-parse', 'HEAD'), at, agent_id: null, role: rec.role });
     return;
   }
   // #185: the report and the hand-over can share one response, so the last word line counts, not the last line.
@@ -1782,7 +1795,7 @@ function closeRole(rec, at, gate = null) {
 // At a call the record keeps the key, so the same call made again goes through. Returns when it stands.
 // #351: why a role's report is sent back for its missing end word, in the words of the agent's `ends`.
 function noWordWhy(role, at) {
-  const words = { 'spec-auditor': ['VERDICT: PASS', 'VERDICT: FAIL'], 'spec-gatekeeper': ['APPROVED', 'REJECTED'], ...END_WORDS }[role];
+  const words = { 'spec-auditor': ['VERDICT: PASS', 'VERDICT: FAIL'], 'spec-gatekeeper': ['APPROVED', 'REJECTED'], 'security-reviewer': ['VERDICT: PASS', 'VERDICT: FAIL'], ...END_WORDS }[role];
   return `The ${role} role's report has no final line that is exactly one of: ${words.join(', ')}. `
     + (at === 'skill' ? "Start the `args` of this Skill call with the report's last line, that word, and make the call again."
       : at === 'agent' ? "Start this launch's prompt with the report's last line, that word, on a line of its own, and make the launch again." : 'End the report with that line.');
@@ -1838,6 +1851,8 @@ function handOnWord(rec) {
     return verdict === 'FAIL' && !(feat && Number(auditRecord(feat).fails) >= AUDIT_FAIL_LIMIT) ? 'VERDICT: FAIL' : null;
   }
   if (rec.role === 'spec-gatekeeper') return lastGatekeeperWord(text) === 'REJECTED' ? 'REJECTED' : null;
+  // #625: the spec stop comes before the review, so its PASS goes on to the architect (and the result's to the hand-over).
+  if (rec.role === 'security-reviewer') return verdictIn(text) === 'PASS' ? 'VERDICT: PASS' : null;
   if (!Object.hasOwn(HAND_ON, rec.role)) return null;
   const word = text.split('\n').map(lastWord).reverse().find((w) => END_WORDS[rec.role].includes(w));
   if (word === 'RESULT: RED' && feat && redCount(readState(retryFile(feat)), feat) >= MAX_RED) return null;
@@ -3021,8 +3036,8 @@ function dryRunDecisions(feat) {
   return r.problems.length ? `Open Decisions check: ${r.problems.join('; ')}. Fix the formatting in ${planRel} so decisions --recommended can record them.` : null;
 }
 // #489: when security-reviewer is in the session's team (not default skill-agents/hybrid unless --security was active), architect
-// waits for security-reviewer's last verdict on the feature to be PASS. Not tied to the spec's text: the answers of the spec
-// stop are written into spec.md after the review, so the record's specFingerprint differs in every run that had a question.
+// waits for security-reviewer's last verdict on the feature to be PASS, on spec.md as it is now (#625): the review comes after
+// the spec stop, so the answers are in the text it read, and a later change (a decision's Spec: line, an audit fix) is not.
 function holdSecuritySpec(feat) {
   if (!feat) return;
   const t = teamOf();
@@ -3031,6 +3046,10 @@ function holdSecuritySpec(feat) {
   if (!s || typeof s !== 'object' || s.verdict !== 'PASS') {
     deny(`speckit-team: security-reviewer is in this session's team and has not passed ${feat}/spec.md${s?.verdict ? ` (last verdict: ${s.verdict})` : ''}. `
       + 'Run security-reviewer (phase: spec) and get VERDICT: PASS before launching architect.');
+  }
+  if (s.specFingerprint !== specFingerprint(feat)) {
+    deny(`speckit-team: ${feat}/spec.md has changed since security-reviewer passed it, so the plan would rest on text nobody reviewed. `
+      + 'Run security-reviewer (phase: spec) again and get VERDICT: PASS before launching architect.');
   }
 }
 if (mode === 'audit') {

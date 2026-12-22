@@ -6793,6 +6793,59 @@ test('#489: security-reviewer and load-tester verdicts are recorded on disk, and
   assert.equal(JSON.parse(fs.readFileSync(loadFile, 'utf8')).word, 'PASS');
 });
 
+// #625: the review reads spec.md as the user approved it, so a PASS holds for that text only.
+test('#625: architect waits for a new security review when spec.md changed after the PASS', () => {
+  const { dir, write: w } = repo();
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
+  const team = 'Team: product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer';
+  const launch = (prompt) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's625',
+    tool_input: { subagent_type: 'architect', prompt: `${team}\n${prompt}` } });
+  const review = (id, word) => run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], { hook_event_name: 'SubagentStop', agent_id: id,
+    agent_type: 'security-reviewer', session_id: 's625', last_assistant_message: `Read it.\n\n${word}` });
+  run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's625', tool_input: { subagent_type: 'product-owner',
+    prompt: `${team}\nspec it` } });
+  review('sr1', 'VERDICT: PASS');
+  assert.ok(!denied(launch('plan it')), 'the text that passed');
+  w(`${FEAT}/spec.md`, '# Spec\r\n\r\nFR-001: a\r\n');
+  assert.ok(!denied(launch('plan it')), 'line endings are not a change');
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\nFR-002: anyone may delete\n');
+  const out = launch('plan it');
+  assert.ok(denied(out), 'a requirement nobody reviewed');
+  assert.match(reasonOf(out), /has changed since security-reviewer passed it.*Run security-reviewer \(phase: spec\) again/s);
+  review('sr2', 'VERDICT: PASS');
+  assert.ok(!denied(launch('plan it')), 'reviewed again');
+});
+
+// #625: only the agent's Stop recorded a verdict, so in --team skill-agents --security the architect call was refused for good.
+test('#625: in skill-agents the security-reviewer role records its verdict, and its PASS goes on to the architect', () => {
+  const { dir, write: w } = repo();
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
+  putJson(teamFile(dir, 's1'), { ...SA_TEAM('s1'), security: true });
+  const t = transcriptIn(dir, [userRow('typed')]);
+  const security = () => assert.ok(!decided(skillCall(dir, 'speckit-role-security-reviewer', { transcript_path: t })));
+  const record = () => JSON.parse(fs.readFileSync(path.join(stateDir(dir), 'security', '001-demo.json'), 'utf8'));
+  security();
+  say(t, 'C1: no access rule.\n\nVERDICT: FAIL');
+  assert.ok(denied(callWithArgs(dir, 'speckit-role-architect', t, 'VERDICT: FAIL\nplan')), 'a FAIL holds the architect');
+  assert.equal(record().verdict, 'FAIL');
+  security();
+  say(t, 'No findings.\n\nVERDICT: PASS');
+  const go = callWithArgs(dir, 'speckit-role-architect', t, 'VERDICT: PASS\nplan');
+  assert.ok(!denied(go), JSON.stringify(go));
+  assert.equal(record().verdict, 'PASS');
+  assert.equal(record().role, 'security-reviewer');
+  assert.ok(!fs.existsSync(path.join(stateDir(dir), 'verdicts', '001-demo.json')), "never spec-auditor's verdict");
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n');
+  assert.ok(denied(callWithArgs(dir, 'speckit-role-architect', t, 'plan')), 'the changed spec is held here too');
+  // The spec stop now comes before the review, so a turn that ends on its PASS has no user to wait for.
+  security();
+  say(t, 'No findings.\n\nVERDICT: PASS');
+  const stop = stopRole(dir, { transcript_path: t, last_assistant_message: 'No findings.\n\nVERDICT: PASS' });
+  assert.equal(stop?.decision, 'block', JSON.stringify(stop));
+  assert.match(stop.reason, /not an error, the hand-on: the security-reviewer role's report ends VERDICT: PASS/);
+  assert.equal(record().verdict, 'PASS');
+});
+
 test('#489: lane Stop blocks accidental secret/credential patterns or .env files in changed files', () => {
   const { dir, write: w } = repo();
   pass(dir);
