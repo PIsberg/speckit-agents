@@ -4386,17 +4386,18 @@ const GIT_READS = new Set(['annotate', 'archive', 'blame', 'cat-file', 'check-at
 const GIT_CONFIG_VALUED = ['-f', '--file', '--blob', '--type', '--default', '--comment', '--value', '--url'];
 const GIT_CONFIG_WORDS = ['get', 'list', 'set', 'unset', 'rename-section', 'remove-section', 'edit'];
 // The file `git config -f` names, read as git reads it: options end at the first name, a subcommand aside, and the
-// value of another option (--comment -f) is not one. Undefined without one.
-function configFile(a) {
-  let file;
-  for (let k = 0; k < a.length && a[k] !== '--'; k++) {
+// value of another option (--comment -f) is not one. `file` is undefined without one; `end` is where the names start.
+function configOptions(a) {
+  let file; let k = 0;
+  for (; k < a.length; k++) {
     const w = a[k];
+    if (w === '--') { k++; break; }
     if (!w.startsWith('-')) { if (k === 0 && GIT_CONFIG_WORDS.includes(w)) continue; break; }
     if (longIs(w, '--file', 5)) file = w.includes('=') ? w.slice(w.indexOf('=') + 1) : a[++k];
     else if (w.startsWith('--')) { if (!w.includes('=') && GIT_CONFIG_VALUED.some((v) => v.startsWith('--') && longIs(w, v))) k++; }
     else if (w.includes('f')) file = w.slice(w.indexOf('f') + 1) || a[++k];
   }
-  return file;
+  return { file, end: k };
 }
 const GIT_TREE = new Set(['add', 'am', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'commit-tree', 'fetch',
   'filter-branch', 'gc', 'init', 'merge', 'notes', 'prune', 'pull', 'push', 'rebase', 'replace', 'reset', 'revert', 'stash', 'submodule',
@@ -4411,7 +4412,8 @@ function gitReadsOnly(sub, a) {
     && (!pos.length || a.some((w) => /^(-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at)$/.test(w)));
   if (sub === 'config') {
     if (a.some((w) => w === '-e' || ['--add', '--replace-all', '--unset', '--unset-all', '--rename-section', '--remove-section', '--edit'].some((name) => longIs(w, name, 3)))) return false;
-    const words = positionals(a, GIT_CONFIG_VALUED);
+    // Git's options end at the first name: in `git config a.b -f` the -f is the value it sets.
+    const { end } = configOptions(a); const words = [...(GIT_CONFIG_WORDS.includes(a[0]) ? [a[0]] : []), ...a.slice(end)];
     if (['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(words[0])) return false;
     return words.length < 2 || ['get', 'list'].includes(words[0]) || a.some((w) => w === '-l' || w === '--list' || /^--get(-|$)/.test(w));
   }
@@ -4948,7 +4950,7 @@ function writesOf(cmds, command, assigned) {
       } else if (GIT_TREE.has(sub)) {
         if (gitReadsOnly(sub, ga)) continue;
         // `git config -f file` writes the file it names, judged like any other.
-        const inFile = sub === 'config' ? configFile(ga) : undefined;
+        const inFile = sub === 'config' ? configOptions(ga).file : undefined;
         if (inFile !== undefined) { at(inFile, base); continue; }
         found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
         // The configuration of this repository names programs git runs (core.hooksPath, an alias): no role's to set.
