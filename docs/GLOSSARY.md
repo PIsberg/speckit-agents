@@ -87,8 +87,10 @@ Words this repository uses in a sense of its own. Where a README section explain
   TypeScript object literal that is assigned, returned, yielded, exported, or opened right after a `(`, a `[` or an
   argument is code too, unless the call or array holds the not-implemented signal or the literal is a decorator's (#611).
   So is one after `||`, `&&` or `??`, in a branch of a conditional, or given to a JSX attribute (#614).
-  In any language a type on one line is code when a function, a static or an init block in it has a filled body, and so is an `if`, a
-  loop or a `try` that calls something on its first line; in JavaScript and TypeScript, so is a call
+  The names CommonJS exports, a Swift enum's `case`, a type alias, and a type on one line whose fields have no value or
+  whose enum members have literal ones are declarations too (#637).
+  In any language a type on one line is code when a function, a static or an init block, a Swift property or a Kotlin
+  delegate in it has a filled body, or code follows it, and so is an `if`, a loop or a `try` that calls something on its first line; in JavaScript and TypeScript, so is a call
   given an empty object or function over two lines (#617).
 - **`Team:`**, **`Unbuilt:`**, **`Project:` lines**: lines of a launch prompt the skill writes and the hook reads
   ([INVARIANTS.md](INVARIANTS.md)).
