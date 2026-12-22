@@ -6955,6 +6955,18 @@ test('#625: the hold on the architect outlives a Team line that drops security-r
 });
 
 test('#625: the security-reviewer role is held to the same: the phase, the text it started from, and an exact last line', () => {
+test('#625: a user who typed the security review and then agrees to drop it is not held to it', () => {
+  const { dir, t, add } = choiceRepo();
+  typedTeam(dir, '--team architect,spec-auditor,security-reviewer plan it', { transcript_path: t });
+  const go = (roles) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', transcript_path: t, tool_input: { subagent_type: 'architect', prompt: `Team: ${roles}\nplan` } });
+  assert.ok(denied(go('architect, spec-auditor')), 'nobody agreed to it yet');
+  assert.ok(denied(go('architect, spec-auditor')), 'and asking twice is no answer');
+  add(...askLines('q1'));
+  assert.match(whyDenied(go('architect, spec-auditor, security-reviewer')), /has not passed/, 'an answer that keeps it keeps the hold');
+  assert.ok(!denied(go('architect, spec-auditor')), 'dropped with the user\'s word');
+  assert.deepEqual(teamRecord(dir).roles, ['architect', 'spec-auditor']);
+});
+
   const start = (args) => {
     const r = repo();
     r.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');

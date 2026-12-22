@@ -586,6 +586,22 @@ test('011 T033: on Antigravity a launch is refused when the role\'s own hooks fi
   assert.equal(t.launch('probe-role').decision, 'allow', 'an agent that is not the team\'s is left alone');
 });
 
+test('011 T033: on Antigravity a role named in another case is refused, and a launch with no prompt meets the gate', () => {
+  const t = agyTeam();
+  const args = (a) => ({ toolCall: { name: 'invoke_subagent', args: a } });
+  assert.equal(t.launch('product-owner').decision, 'allow');
+  t.start('product-owner', 'c1');
+  const named = t.launch('Architect', args({ TypeName: 'Architect', Prompt: 'plan' }));
+  assert.equal(named.decision, 'deny', 'its start could not be told from the role before it');
+  assert.match(named.reason, /architect/);
+  t.repo.write('specs/001-demo/spec.md', '# Spec\n\n## Open Questions\n\n### Q1: Which?\n\n- A (recommended): one\n- B: two\n');
+  for (const more of [{ Prompt: 'plan' }, {}, { Prompt: 7 }]) {
+    const r = t.launch('architect', args({ TypeName: 'architect', ...more }));
+    assert.equal(r.decision, 'deny', JSON.stringify(more));
+    assert.match(r.reason, /open questions/);
+  }
+});
+
 test('011 T033 FR-020: on Antigravity, check launch passes only when the launched role\'s own hooks left a record since it was asked for', () => {
   const t = agyTeam();
   assert.equal(t.check('launch').status, 1, 'nothing launched');

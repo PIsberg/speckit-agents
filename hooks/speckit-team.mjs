@@ -770,6 +770,9 @@ if (mode === 'role' && !inputProblem) {
       fs.mkdirSync(path.dirname(f), { recursive: true });
       fs.writeFileSync(f, JSON.stringify({ role, build: selfBuild, at: new Date().toISOString() }));
     };
+    if (launching && !teamAgents.includes(launching) && teamAgents.includes(launching.trim().toLowerCase())) {
+      deny(`speckit-team: launch the agent by its own name, ${launching.trim().toLowerCase()}: under another spelling its start cannot be told from another role's.`);
+    }
     if (teamAgents.includes(launching)) {
       const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
       if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
@@ -2503,8 +2506,11 @@ if (mode === 'gate') {
     if (role === 'architect' || role === 'spec-auditor') holdQuestions(feature());
     if (role === 'architect') {
       const line = parseTeam(input.tool_input.prompt);
-      const typed = readState(choiceFile(id))?.typed;
-      holdSecuritySpec(feature(), [...(line && !('bad' in line) ? line.roles : []), ...(Array.isArray(typed) ? typed : [])]);
+      const own = line && !('bad' in line) ? line.roles : [];
+      // The typed team holds until the user has answered; a launch without the review after that is their choice.
+      const choice = readState(choiceFile(id));
+      const typed = Array.isArray(choice?.typed) && !(own.length && choice.typed.includes('security-reviewer') && !own.includes('security-reviewer') && answeredLater(choice, id)) ? choice.typed : [];
+      holdSecuritySpec(feature(), [...own, ...typed]);
     }
     if (role === 'spec-auditor') holdAudit(feature(), str(input.tool_use_id));
     const line = parseTeam(input.tool_input.prompt);
