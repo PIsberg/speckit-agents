@@ -1142,15 +1142,17 @@ const phaseIn = (prompt) => {
 };
 const securityStart = (feat, prompt) => ({ feature: feat, specFingerprint: feat ? specFingerprint(feat) : null,
   phase: phaseIn(prompt ?? '') });
-// Record the verdict of a spec review for holdSecuritySpec; returns why a PASS was not, or null. A result review leaves the
-// spec's verdict as it is: its findings are implementer's, and its PASS says nothing about the spec.
+// Record the verdict of a spec review for holdSecuritySpec; returns why it was not, or null. A result review leaves the
+// spec's verdict as it is: its findings are implementer's, and its PASS says nothing about the spec. A launch that named
+// neither phase says nothing either: its FAIL would shut out the architect for findings in the code.
 function recordSecurity(who, feat, verdict, start, by) {
   if (start?.phase === 'result') return null;
-  const why = !start || typeof start !== 'object' ? 'its start was not recorded'
-    : start.feature !== feat || start.specFingerprint !== specFingerprint(feat) ? `${feat}/spec.md changed after it started reading`
-      : start.phase !== 'spec' ? 'its launch named no phase' : null;
-  if (verdict === 'PASS' && why) {
-    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${why}, so it passes no spec. Run it again with \`phase: spec\` on a line of its own in its prompt before the architect.`;
+  const unnamed = !start || typeof start !== 'object' ? 'its start was not recorded' : start.phase !== 'spec' ? 'its launch named no phase' : null;
+  if (unnamed) {
+    return `speckit-team: ${who}'s VERDICT: ${verdict} was not recorded: ${unnamed}, so it is no verdict on the spec. Launch it with \`phase: spec\` or \`phase: result\` on a line of its own in its prompt; the architect waits for a PASS of the first.`;
+  }
+  if (verdict === 'PASS' && (start.feature !== feat || start.specFingerprint !== specFingerprint(feat))) {
+    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${feat}/spec.md changed after it started reading, so it passes no spec. Run it again with \`phase: spec\` on a line of its own in its prompt before the architect.`;
   }
   writeJsonAtomic(securityFile(feat), { verdict, word: `VERDICT: ${verdict}`, feature: feat, specFingerprint: specFingerprint(feat), head: git(root, 'rev-parse', 'HEAD'), at: new Date().toISOString(), ...by });
   return null;
@@ -1271,8 +1273,8 @@ const HYBRID_START = (load) => `speckit-team: hybrid for this request: product-o
 // The start message of a typed --team skill-agents request; it names load-tester only when --load-test was typed (#419:
 // 012 FR-002, no added text in a run without the role).
 const SKILL_AGENTS_START = (load) => (load
-  ? `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer, load-tester and spec-gatekeeper, spec-auditor's verdict and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer, and inside load-tester (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`
-  : `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer and spec-gatekeeper, spec-auditor's verdict and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`);
+  ? `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer, load-tester and spec-gatekeeper, spec-auditor's and security-reviewer's verdicts and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer, and inside load-tester (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`
+  : `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer and spec-gatekeeper, spec-auditor's and security-reviewer's verdicts and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`);
 // The project of a session's launches (feature 007, contracts/project.md section 5): a name, never content.
 const projectFile = (sessionId) => path.join(stateDir, 'project', `${sessionId}.json`);
 const parseProject = (prompt) => /^Project: ?([A-Za-z0-9][A-Za-z0-9_-]{0,63})[ \t]*$/m.exec(prompt)?.[1] ?? null;
@@ -2410,7 +2412,11 @@ if (mode === 'gate') {
         + `the request again without --team ${typedAs}.`);
     }
     if (role === 'architect' || role === 'spec-auditor') holdQuestions(feature());
-    if (role === 'architect') holdSecuritySpec(feature());
+    if (role === 'architect') {
+      const line = parseTeam(input.tool_input.prompt);
+      const typed = readState(choiceFile(id))?.typed;
+      holdSecuritySpec(feature(), [...(line && !('bad' in line) ? line.roles : []), ...(Array.isArray(typed) ? typed : [])]);
+    }
     if (role === 'spec-auditor') holdAudit(feature(), str(input.tool_use_id));
     const line = parseTeam(input.tool_input.prompt);
     if (role === 'implementer' && (!line || 'bad' in line || line.roles.includes('test-writer'))) {
@@ -2489,11 +2495,12 @@ if (mode === 'gate') {
           + 'Go on without it; if the user asked for it in this request, launch it with a Team: line that names it.');
       }
     }
-    // Within a request the team never loses spec-auditor once it has it (#101); a typed /speckit-team
-    // starts the next request. The rest of the line still narrows the team.
-    if (was?.roles.includes('spec-auditor') && !roles.includes('spec-auditor')) {
-      roles = TEAM_ROLES.filter((r) => r === 'spec-auditor' || roles.includes(r));
-      addNote("speckit-team: the Team line drops spec-auditor, which this request's team has; the audit gate stays on. A new /speckit-team request chooses a new team.");
+    // Within a request the team never loses spec-auditor once it has it (#101), nor security-reviewer (#625): each has a
+    // gate that reads the team. A typed /speckit-team starts the next request. The rest of the line still narrows the team.
+    for (const [gatekeeper, gate] of [['spec-auditor', 'the audit gate stays on'], ['security-reviewer', 'the architect still waits for its PASS on the spec']]) {
+      if (!was?.roles.includes(gatekeeper) || roles.includes(gatekeeper) || (gatekeeper === 'security-reviewer' && was.skillAgents)) continue;
+      roles = TEAM_ROLES.filter((r) => r === gatekeeper || roles.includes(r));
+      addNote(`speckit-team: the Team line drops ${gatekeeper}, which this request's team has; ${gate}. A new /speckit-team request chooses a new team.`);
     }
     writeJsonAtomic(teamFile(id), { session_id: id, roles, ...(choice !== undefined || was?.request === true ? { request: true } : {}), at: new Date().toISOString() });
     if (team && 'bad' in team) addNote(`speckit-team: the Team line names ${team.bad}, not a team role; the full team's gates apply`);
@@ -3092,10 +3099,13 @@ function dryRunDecisions(feat) {
 // #489: when security-reviewer is in the session's team (not default skill-agents/hybrid unless --security was active), architect
 // waits for security-reviewer's last verdict on the feature to be PASS, on spec.md as it is now (#625): the review comes after
 // the spec stop, so the answers are in the text it read, and a later change (a decision's Spec: line, an audit fix) is not.
-function holdSecuritySpec(feat) {
+// `named`: the roles of the launch's own Team line and of the typed request, since a request's first launch comes before its
+// team is on record.
+function holdSecuritySpec(feat, named = []) {
   if (!feat) return;
   const t = teamOf();
-  if (!t || !t.roles.includes('security-reviewer') || (t.skillAgents && !t.security)) return;
+  const onRecord = Boolean(t) && t.roles.includes('security-reviewer') && !(t.skillAgents && !t.security);
+  if (!onRecord && !named.includes('security-reviewer')) return;
   const s = readState(securityFile(feat));
   if (!s || typeof s !== 'object' || s.verdict !== 'PASS') {
     deny(`speckit-team: security-reviewer is in this session's team and has not passed ${feat}/spec.md${s?.verdict ? ` (last verdict: ${s.verdict})` : ''}. `

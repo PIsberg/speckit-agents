@@ -6819,6 +6819,9 @@ test('#625: a PASS counts only for the spec its review started from, in the spec
   const none = fresh();
   assert.match(msg(securityReview(none.dir, 'a3', 's1', PASS, { phase: 'look at it' })), /not recorded.*phase: spec/s);
   assert.ok(denied(arch(none.dir)), 'no phase named');
+  const inProse = fresh();
+  securityReview(inProse.dir, 'a9', 's1', PASS, { phase: 'Now the phase: spec review of specs/001-demo' });
+  assert.ok(denied(arch(inProse.dir)), 'the phase is a line of its own');
   const unseen = fresh();
   assert.match(msg(securityReview(unseen.dir, 'a4', 's1', PASS, { started: false })), /not recorded/);
   assert.ok(denied(arch(unseen.dir)), 'no start record');
@@ -6832,6 +6835,44 @@ test('#625: a PASS counts only for the spec its review started from, in the spec
   securityReview(kept.dir, 'a5', 's1', PASS);
   securityReview(kept.dir, 'a6', 's1', 'VERDICT: FAIL', { phase: 'phase: result' });
   assert.ok(!denied(arch(kept.dir)), 'the spec PASS stands');
+  // Nor does a FAIL whose launch says neither phase shut the architect out: it is said, and read as no verdict on the spec.
+  const unnamed = msg(securityReview(kept.dir, 'a10', 's1', 'VERDICT: FAIL', { phase: 'Review the result: git diff main...HEAD' }));
+  assert.match(unnamed, /VERDICT: FAIL was not recorded.*phase: spec` or `phase: result/s);
+  assert.ok(!denied(arch(kept.dir)), 'the spec PASS stands');
+  securityReview(kept.dir, 'a11', 's1', 'VERDICT: FAIL');
+  assert.ok(denied(arch(kept.dir)), 'a FAIL of the spec review takes the PASS back');
+  // A reviewer resumed after its spec changed keeps the text it first read: its PASS is on that one.
+  const resumed = fresh();
+  securityReview(resumed.dir, 'a12', 's1', 'VERDICT: FAIL');
+  resumed.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n');
+  run(resumed.dir, ['start'], { hook_event_name: 'SubagentStart', agent_id: 'a12', agent_type: 'security-reviewer', session_id: 's1' });
+  const again = run(resumed.dir, ['ends', PASS, 'VERDICT: FAIL'], { hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback', agent_id: 'a12',
+    agent_type: 'security-reviewer', session_id: 's1', tool_input: { message: `Read it.\n\n${PASS}` } });
+  assert.match(msg(again), /not recorded.*spec\.md changed/s);
+  assert.ok(denied(arch(resumed.dir)), 'the start record of its first run stands');
+  // A review started for another feature passes nothing here, though the two specs read the same.
+  const other = fresh();
+  const moved = securityReview(other.dir, 'a13', 's1', PASS, { meanwhile: () => {
+    other.write('specs/002-other/spec.md', '# Spec\n\nFR-001: a\n');
+    other.write('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/002-other' }));
+  } });
+  assert.match(msg(moved), /not recorded/);
+});
+// Found by the Fable review of PR #631: the hold read the session's team record alone.
+test('#625: the hold on the architect outlives a Team line that drops security-reviewer, and holds at a request\'s first launch', () => {
+  const launch = (dir, role, roles) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: role, prompt: `Team: ${roles}\ndo it` } });
+  const core = 'product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper';
+  const dropped = repo();
+  assert.ok(!denied(launch(dropped.dir, 'product-owner', `${core}, security-reviewer`)));
+  const narrowed = launch(dropped.dir, 'product-owner', core);
+  assert.match(msg(narrowed), /drops security-reviewer/);
+  assert.match(whyDenied(launch(dropped.dir, 'architect', core)), /security-reviewer is in this session's team and has not passed/);
+  // Without product-owner the architect's launch is the request's first, so no team is on record yet.
+  const first = repo();
+  assert.match(whyDenied(launch(first.dir, 'architect', 'architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer')), /has not passed/);
+  const plain = repo();
+  assert.ok(!denied(launch(plain.dir, 'architect', core)), 'a team without it is not held');
 });
 
 test('#625: the security-reviewer role is held to the same: the phase, the text it started from, and an exact last line', () => {
@@ -6857,10 +6898,10 @@ test('#625: the security-reviewer role is held to the same: the phase, the text 
   say(ticked.t, 'First pass.\n\nVERDICT: PASS');
   say(ticked.t, 'C1: no access rule.\n\n`VERDICT: FAIL`');
   assert.ok(denied(arch(ticked)), 'nor one in backticks');
-  const prose = start('The spec phase, spec-gatekeeper included, is over.\nphase: result\nspecs/001-demo');
+  const prose = start('Now the phase: spec review of specs/001-demo');
   say(prose.t, 'No findings.\n\nVERDICT: PASS');
   assert.ok(denied(arch(prose, 'VERDICT: PASS\nplan')), 'the phase is a line, not a word in a sentence');
-  const both = start('phase: result\nphase: spec\nspecs/001-demo');
+  const both = start('phase: spec\nphase: result\nspecs/001-demo');
   say(both.t, 'No findings.\n\nVERDICT: PASS');
   assert.ok(denied(arch(both, 'VERDICT: PASS\nplan')), 'two phases are none');
   const result = start('phase: result\nspecs/001-demo');

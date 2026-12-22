@@ -54,6 +54,9 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
   `specs/014-context-modules-jira/contracts/module.md` C6), and `SubagentStart` gives each module's block,
   or the command that prints it when the start has no room, to the roles it names. Both halves are held together by `test/install.test.mjs` (014 T008) and
   `test/modules.test.mjs`.
+- `phase:` line of security-reviewer's launch prompt or role-skill `args` (`phase: spec`, `phase: result`): the skill writes it on a line
+  of its own, the hook reads it with `phaseIn` at the launch and records only a `phase: spec` verdict for the architect's gate (#625).
+  The skill's half is held by `test/install.test.mjs`, the hook's by `test/hook.test.mjs`.
 - `--team noagents` reaches the hook only from the user's typed `/speckit-team` (`UserPromptExpansion`,
   `typedRoles`), never from a launch prompt, because it opens the main session's `/speckit-implement`
   gate. Held by `test/install.test.mjs` and `test/hook.test.mjs`; the typed path by `test/e2e.test.mjs`.

@@ -70,7 +70,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - test-writer ticks its own tasks. text.
 - implementer: `last round` when no round follows and spec-gatekeeper is not in the team (#430); `stub` for a stub pass. pinned.
 - spec-gatekeeper: the `Unbuilt:` line. pinned.
-- security-reviewer: the `phase:` line. hook `start` keeps the phase and the spec it starts from, and `ends` records a PASS only for `phase: spec` on that text, saying so when it does not (#625).
+- security-reviewer: the `phase:` line. hook `start` keeps the phase and the spec it starts from, and `ends` records a verdict only for `phase: spec`, a PASS only on that text, saying so when it does not; a launch that names no phase gives no verdict, FAIL included (#625).
 - patcher's draft after an ESCALATE: a `Draft:` line to product-owner and architect to read, to implementer after `RED` to start from, never to test-writer (#476). pinned; unseen: nothing checks that a test-writer prompt lacks it, and no run has used a draft.
 - The `Team:` line, exact and in pipeline order. hook `gate` (records it at the launch and opens the audit gate by it), pinned.
 - The `Project:` line. hook `start` (injects the block), pinned.
@@ -116,7 +116,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - With `--module`, follow each module only while acting as a role it names. pinned (014 T008, D1 A); text.
 
 ### skills/speckit-team/SKILL.md: Skill agents
-<!-- fingerprint: 9d862b9f -->
+<!-- fingerprint: 4f4d3945 -->
 - One Skill call per role, one role per response, its Inputs as `args`. pinned.
 - Never a role as an agent. pinned; hook `gate` denies the launch and the mode stays (#606; before, the launch ended the mode in silence and the next role skill was denied as if the request had not been typed with it).
 - A Stop sent back with `not an error, the hand-on` is the run going on: take the next step and tell the user nothing failed. pinned; hook `lane role` writes those words first, since Claude Code labels every Stop sent back a blocking error (#606).
@@ -151,11 +151,11 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Draft from what the repo states, mark inferred rules, ask, then `speckit-constitution`. text.
 
 ### skills/speckit-team/SKILL.md: 1. Spec: product-owner
-<!-- fingerprint: 7911b314 -->
+<!-- fingerprint: 64548d85 -->
 - Relay the questions with product-owner's options as listed, recommended first; relaunch only on a report without `READY FOR PLAN`. pinned (#216).
 - One stop for the questions and the spec; every answer the recommended one and the spec approved: `clarifications --recommended` chained to the commit, no product-owner launch; only an explicit approval ends the stop. pinned (#427); script `clarifications --recommended` (all or nothing); hook `gate` refuses an architect or spec-auditor launch, agent or role skill, while `## Open Questions` lists a question.
 - Work on a feature branch. text; visible in the PR.
-- security-reviewer on the spec after the user approved it, FAIL routing with the stop repeated, two FAILs to the user. pinned; hook `gate` refuses the architect, agent or role skill, without a `VERDICT: PASS` on `spec.md` as it is now, so a spec changed after the review is reviewed again (#625).
+- security-reviewer on the spec after the user approved it, FAIL routing with the stop repeated, two FAILs to the user. pinned; hook `gate` refuses the architect, agent or role skill, without a `VERDICT: PASS` on `spec.md` as it is now, so a spec changed after the review is reviewed again (#625). Without product-owner it runs before the architect all the same. pinned; the hold reads the launch's own `Team:` line, since such a request has no team on record yet.
 - Stop for the spec review, which `--yes` answers with the recommendations and the approval (#431); commit it with the architect's launch. pinned.
 
 ### skills/speckit-team/SKILL.md: 2. Plan and tasks: architect

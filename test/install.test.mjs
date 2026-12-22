@@ -2114,6 +2114,9 @@ test('#625: the skill has the spec reviewed for security after the user approved
   assert.equal(step.indexOf('`phase: spec`', review + 1), -1, 'one launch of it');
   assert.match(step, /repeat the stop on the revision/);
   assert.match(step, /The hook refuses the architect while `spec\.md` differs from the text that passed/);
+  // Without product-owner the step has no stop, and the review still comes before the architect.
+  assert.match(step, /without it, do only the security review that ends this step/);
+  assert.match(step, /\(without product-owner, before the architect\), launch security-reviewer/);
 });
 
 // #628, owner decision 2026-12-22: three real sessions were REJECTED for a gate no local run can pass, and each opened
