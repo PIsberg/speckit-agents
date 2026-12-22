@@ -838,6 +838,12 @@ test('scope on Bash (#632): a write is read after then, do and !, in (( )) and $
     `echo "\${x:-it's}" && npm test`, 'for f in a b; do cat $f; done']) {
     assert.equal(bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor' }), null, command);
   }
+  // A cd in a subshell or a substitution ends with it; one in eval or in braces does not.
+  fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
+  for (const command of [`(cd test && ls); rm ${T}`, `x=$(cd test && pwd); rm ${T}`, `sh -c 'cd test'; rm ${T}`, `if true; then (cd test; (cd ..; ls)); fi; rm ${T}`, `((cd test; ls) ); rm ${T}`]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
+  }
+  for (const command of ['cd test && rm App.java', '{ cd test; }; rm App.java', "eval 'cd test'; rm App.java", '(cd test && rm App.java)', 'f() { ls; }; cd test; rm App.java', 'case x in a) cd test;; esac; rm App.java']) assert.equal(bash(dir, tests, command, who), null, command);
   // What the shell itself would refuse as unfinished is not guessed at.
   for (const command of ['echo ${x:-a; cp a.txt b', 'a=(x; cp a.txt b']) assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /too involved to read/, command);
 });

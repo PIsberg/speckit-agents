@@ -4107,11 +4107,13 @@ function balanced(src, i, openCh, closeCh, inDouble = false) {
   for (let k = i; k < src.length; k++) {
     const c = src[k]; const last = before; before = 'x'; // the character before, as the shell joins the line; x: inside a word
     if (c === '\\') { if (src[k + 1] === '\n') before = last; k++; continue; }
+    if (c === '$' && src[k + 1] === "'" && !inDouble) { k += 2; while (k < src.length && src[k] !== "'") k += src[k] === '\\' ? 2 : 1; continue; }
     if (c === "'" && !inDouble) { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
     if (c === '"') { k = doubleEnd(src, k) - 1; continue; }
     // A comment in a $(...) or an array ends at its line; an apostrophe in it opens nothing.
-    if (c === '#' && openCh === '(' && /[\s;&|(]/.test(last)) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; before = '\n'; continue; }
+    if (c === '#' && openCh === '(' && /[ \t\n;&|()<>]/.test(last)) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; before = '\n'; continue; }
     if (c === '$' && src[k + 1] === '(') { k = balanced(src, k + 1, '(', ')')[1] - 1; continue; }
+    if (c === '$' && src[k + 1] === '{') { k = balanced(src, k + 1, '{', '}', inDouble)[1] - 1; continue; }
     before = c;
     if (c === openCh) depth++;
     else if (c === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1, true];
@@ -4177,7 +4179,9 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   };
   // Text the shell runs as a command (a substitution, sh -c, eval, a here-string to a shell) is
   // read as commands of its own, with the variables known at that point.
-  const sub = (inner) => { cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); };
+  const sub = (inner, own = true) => { if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); if (own) edge(-1); };
+  // Where a subshell starts (1) and ends (-1), as a command of no words: a cd inside it ends with it (#632).
+  const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
   // The substitutions in text that is no command itself: arithmetic, ${x:-...}, a here-document's body (#632).
   const embedded = (text) => {
     for (let k = 0; k < text.length; k++) {
@@ -4202,7 +4206,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[a-z]*c[a-z]*$/i.test(done[k + 1] ?? ''));
     if (shellAt >= 0 && done[shellAt + 2] !== undefined) sub(done[shellAt + 2]);
     const evalAt = done.indexOf('eval');
-    if (evalAt >= 0) sub(done.slice(evalAt + 1).join(' '));
+    if (evalAt >= 0) sub(done.slice(evalAt + 1).join(' '), false);
   };
   const add = (s) => { word = (word ?? '') + s; };
   // An unquoted expansion is split into words on IFS (the command's own, if it sets one).
@@ -4324,7 +4328,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       word = null; i = after; continue;
     }
     if (c === '\n' && withWrites) { end(); i = hereBodies(i + 1); lineStart = cmds.length; continue; }
-    if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); i++; continue; }
+    if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); if (c === '(' || c === ')') edge(c === '(' ? 1 : -1); i++; continue; }
     if (/\s/.test(c)) { push(); i++; continue; }
     if ((c === '{' || c === '}') && word === null && /[\s;]/.test(src[i + 1] ?? ' ')) { end(); i++; continue; }
     if (c === '{') { braces++; add(BRACE_OPEN); i++; continue; }
@@ -4401,7 +4405,8 @@ function configOptions(a) {
     if (w === '--') { k++; break; }
     if (!w.startsWith('-')) { if (k === 0 && GIT_CONFIG_WORDS.includes(w)) continue; break; }
     opts.push(w);
-    if (longIs(w, '--file', 5)) file = w.includes('=') ? w.slice(w.indexOf('=') + 1) : a[++k];
+    if (longIs(w, '--no-file', 6)) file = undefined;
+    else if (longIs(w, '--file', 5)) file = w.includes('=') ? w.slice(w.indexOf('=') + 1) : a[++k];
     else if (w.startsWith('--')) { if (!w.includes('=') && GIT_CONFIG_VALUED.some((v) => v.startsWith('--') && longIs(w, v, 3))) k++; }
     else if (w.includes('f')) file = w.slice(w.indexOf('f') + 1) || a[++k];
   }
@@ -4827,7 +4832,7 @@ function bashWrites(command) {
 }
 // What the simple commands of a shell command write, in bashWrites' shape; psWrites (#541) gives it PowerShell's.
 function writesOf(cmds, command, assigned) {
-  const found = { targets: [], unknown: [], tree: [] };
+  const found = { targets: [], unknown: [], tree: [], finds: [] };
   let dir = cwd;
   const shown = (w) => w.replaceAll(DYN, '$(...)');
   const at = (w, base = dir) => {
@@ -4838,7 +4843,10 @@ function writesOf(cmds, command, assigned) {
   };
   const isDir = (w) => dir !== null && !w.includes(DYN) && (() => { try { return fs.statSync(path.resolve(dir, w)).isDirectory(); } catch { return false; } })();
   const exists = (w, base) => base !== null && !w.includes(DYN) && fs.existsSync(path.resolve(base, w));
+  const outer = [];
   for (const cmd of cmds) {
+    if (cmd.subshell === 1) outer.push(dir);
+    else if (cmd.subshell === -1 && outer.length) dir = outer.pop(); // a case pattern's ) opened none
     for (const t of cmd.writes ?? []) at(t);
     const words = unprefixed(cmd);
     if (!words.length) continue;
@@ -4879,6 +4887,10 @@ function writesOf(cmds, command, assigned) {
       const rest = xargsCommand(a);
       if (writesUnseen(rest)) found.unknown.push(`what xargs hands to ${rest[0]}`);
     } else if (prog === 'find') {
+      // The folders it starts in, null for one only the run can tell, for the fast track's rule on the git directory (#632).
+      let s = 0; while (/^-([HLP]|O\d*|D)$/.test(a[s] ?? '')) s += a[s] === '-D' ? 2 : 1;
+      const tests = a.findIndex((x, k) => k >= s && /^[-(!]/.test(x)); const from = a.slice(s, tests < 0 ? undefined : tests);
+      for (const r of from.length ? from : ['.']) found.finds.push(r.includes(DYN) || (dir === null && !path.isAbsolute(r)) ? null : path.resolve(dir ?? cwd, r));
       // Every -exec, not only the first (#352): `-exec echo {} ; -exec rm {} ;` runs both.
       const runs = a.flatMap((w, k) => (/^-(exec|execdir|ok|okdir)$/.test(w) ? [a.slice(k + 1)] : []));
       const writer = runs.find((rest) => writesUnseen(rest));
@@ -4963,7 +4975,7 @@ function writesOf(cmds, command, assigned) {
         found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
         // The configuration of this repository names programs git runs (core.hooksPath, an alias): no role's to set.
         // Another repository's is, as a test sets one up; so is the user's own, which is outside every lane.
-        if (sub === 'config' && !configOptions(ga).opts.some((w) => longIs(w, '--global') || longIs(w, '--system'))) {
+        if (sub === 'config' && !(configOptions(ga).opts.some((w) => longIs(w, '--global') || longIs(w, '--system')) && !configOptions(ga).opts.some((w) => w.startsWith('--no-')))) {
           const from = gitDir === null ? base : gitDir.includes(DYN) || (base === null && !path.isAbsolute(gitDir)) ? null : path.resolve(base ?? cwd, gitDir);
           if (from === null) { found.unknown.push('the configuration of a repository'); continue; }
           const own = git(from, 'rev-parse', '--absolute-git-dir');
@@ -5474,11 +5486,7 @@ function gitDirCommand(command, shell) {
   const parsed = shellCommands(command, null, null, 0, {}, true);
   if (parsed.some((c) => [...c, ...(c.writes ?? [])].some((w) => /(^|[\\/])\.git([\\/]|$)/i.test(w) || (!w.includes(DYN) && !w.startsWith('-') && inGitDir(path.resolve(cwd, w)))))) return named;
   // What a find's tests leave out is not worked out here: started in the folder it means, it needs none.
-  return parsed.map((c) => unprefixed(c)).some((w) => {
-    if (program(w[0] ?? '') !== 'find') return false;
-    const first = w.findIndex((x, k) => k > 0 && /^[-(!]/.test(x)); const roots = w.slice(1, first < 0 ? undefined : first);
-    return (roots.length ? roots : ['.']).some((r) => r.includes(DYN) || holds(path.resolve(cwd, r)));
-  }) ? 'a find that starts above the git directory and hands what it finds to a command that writes (start it in the folder you mean: find src ...)' : null;
+  return found.finds.some((r) => r === null || holds(r)) ? 'a find that starts above the git directory and hands what it finds to a command that writes (start it in the folder you mean: find src ...)' : null;
 }
 function treeCommand(command, start) {
   if (typeof command !== 'string') return null;

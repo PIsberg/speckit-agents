@@ -1050,7 +1050,7 @@ and any other change is caught at the end.
   allow rule. Deny rules still match the command's own part.
 - **Writes in the git directory** ([#632](https://github.com/PIsberg/speckit-agents/issues/632)): the run's record and `.git/config` are there, so a command that reaches it
   is denied by the path it writes (`cd .git && rm -rf ...`, `rm -rf .g*`, `git config <name> <value>`), not only by its text. So is a `find` or `xargs` that could hand on something
-  kept there: one that starts above `.git` and changes what it finds is refused whatever its tests (`find . -name "*.tmp" -delete`), and
+  kept there: one that starts above `.git`, after any `cd`, and changes what it finds is refused whatever its tests (`find . -name "*.tmp" -delete`), and
   one that starts in a folder of the source is not (`find src -name "*.tmp" -delete`). So is a command the hook cannot read to its end.
 - **Wholesale restores**: `git reset --hard` or `--merge` (also shortened, or in a variable), `git clean`, `git checkout-index`, `git read-tree`, and a `git checkout` or `git restore` of
   `.`, a folder, a pattern or a file uncommitted at the start are denied on every Bash call, because
@@ -1430,9 +1430,10 @@ A file git ignores (a test log, a coverage report) passes, because the lane chec
 the git directory never does.
 Since [#632](https://github.com/PIsberg/speckit-agents/issues/632) the command after a word of the shell's own is judged too
 (`if true; then cp a b; fi`, `for f in ...; do sed -i ...`, `! rm x`), and so is one inside `$(( ))`, `${x:-$(...)}` or
-`((a b) )`, which the shell runs as commands; a `>` in `if [[ a > b ]]` or `if ((2 > 1))` compares. `git config` with a value
+`((a b) )`, which the shell runs as commands; a `>` in `if [[ a > b ]]` or `if ((2 > 1))` compares. A `cd` in `( ... )` or `$(...)` ends with it, so `(cd test && ls); rm a` names `a` and not `test/a`. `git config` with a value
 to set counts as a write to `.git/config` for every role, since it can name the programs git runs (`core.hooksPath`);
-`--global` and another repository are outside the lane, and `git config -f <file>` is judged by the file it names.
+`--global` and another repository are outside the lane, and `git config -f <file>` is judged by the file it names. Git's own files moved by a variable on the line
+(`HOME=... git config --global`, `GIT_CONFIG_GLOBAL`, `GIT_DIR`) are not followed.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),
 and every `-exec` of a `find`, not only the first (#352).
 Some commands write files only the run can tell (#378): every `curl` and every `wget` (their options, `-K`
@@ -2064,7 +2065,7 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 372 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 373 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 90 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 44 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; what Antigravity's recorded payloads carry; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
 | [`test/modules.test.mjs`](test/modules.test.mjs) | 30 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |

@@ -539,7 +539,8 @@ test('patch (#632): the git directory is protected however a command reaches it,
   for (const command of ['cd .git && rm -rf speckit-team', 'rm -rf .git/speck*', 'rm -rf .git', 'rm -rf .gi?', 'rm -rf .*', 'find .git -name "speckit*" -exec rm -r {} +',
     'D=.git; rm -rf $D/hooks', 'rm -rf $PWD/.git/speckit-team', 'echo x > "$PWD/.git/config"', 'echo x > .git/config', 'git config -f .git/config a.b c',
     'find . -name "speckit-team" -exec rm -rf {} +', 'find . -delete', 'find . -name "*.json" -delete', 'find . -path "*speckit*" -print0 | xargs -0 rm -rf', 'find . -iname "SPECKIT*" -exec rm -r {} +', 'find . -name "*.tmp" -o -type f -delete',
-    'find . -not -path "./.git/hooks/*" -delete', 'find . -not -name .git -delete', 'find . -not -path "./.git/*" -o -delete', 'find . -name "*.sample" -delete', 'find . -name "*.tmp" -delete', 'find . -not -path "./.git/*" -name x -delete', 'find -delete', 'a=(x \\\n# it\'s\n); rm -rf .g*; echo \')\'', 'git config --c -f core.hooksPath x', 'a=(x\\ #); rm -rf .g*\n b)',
+    'find . -not -path "./.git/hooks/*" -delete', 'find . -not -name .git -delete', 'find . -not -path "./.git/*" -o -delete', 'find . -name "*.sample" -delete', 'find . -name "*.tmp" -delete', 'find . -not -path "./.git/*" -name x -delete', 'find -delete', 'a=(x \\\n# it\'s\n); rm -rf .g*; echo \')\'', 'git config --c -f core.hooksPath x', 'git config --global --no-global core.hooksPath x', 'git config -f a.ini --no-file core.hooksPath x',
+    "a=($'it\\'s' b); rm -rf .g*; echo 'x'", 'a=(${x:- #} b); rm -rf .g*\n)', '(cd src; ls)# )\nrm -rf .g*', 'cd src && find .. -name x -delete', 'find -L . -name x -delete', 'a=(x\\ #); rm -rf .g*\n b)',
     'git config --comment -f .git/config a.b c', 'git config -zf .git/config a.b c', 'git config core.hooksPath -f', "a=( # it's\n b ); rm -rf .g*", 'git config core.hooksPath x', 'if true; then rm -rf .git; fi', 'cd src; rm -rf ../.git/*']) {
     assert.match(why(bash(dir, command)) ?? 'allowed', /may not run (a command (that writes in the git directory|on the fast track's state)|a find that starts above the git directory)/, command);
   }
@@ -549,7 +550,7 @@ test('patch (#632): the git directory is protected however a command reaches it,
     ['git checkout --pathspec-from-file=x --', 'git checkout --pathspec-from-file'], ['P=.; git restore $P', 'git restore .'], ['git restore $(git diff --name-only)', 'git restore']]) {
     assert.match(why(bash(dir, command)) ?? 'allowed', new RegExp('may not run ' + esc(name)), command);
   }
-  for (const command of ['cat .git/HEAD', 'git config --get user.name', 'echo x > .gitignore', 'rm -f src/x*', 'find src -name "*.tmp" -delete', 'find ./src test -name "*.orig" -delete', 'find . -type f | xargs grep -l TODO', 'git config -f settings.ini a.b c', "a=( # it's\n b ); echo ok", 'mkdir -p src/new && cp src/a.js src/new/']) {
+  for (const command of ['cat .git/HEAD', 'git config --get user.name', 'echo x > .gitignore', 'rm -f src/x*', 'find src -name "*.tmp" -delete', 'find ./src test -name "*.orig" -delete', 'find . -type f | xargs grep -l TODO', 'cd src && find . -name "*.orig" -delete', 'git config -f settings.ini a.b c', "a=( # it's\n b ); echo ok", 'mkdir -p src/new && cp src/a.js src/new/']) {
     assert.equal(bash(dir, command), null, command);
   }
 });
