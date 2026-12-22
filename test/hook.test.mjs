@@ -6514,6 +6514,12 @@ test('#466: SubagentStart gives the building and checking agents the repo\'s com
     assert.equal(run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: type, agent_id: `n-${type}`, session_id: 's1' }), null, type);
   }
 });
+test('#466: a CI step written as a YAML block names no command, whatever its indicators', () => {
+  const { dir, write: w } = metaRepo();
+  w('.github/workflows/ci.yml', `jobs:\n  t:\n    steps:\n      - run: npm ci\n${['|', '>', '|-', '>-', '|+', '|2-', '|- # two commands'].map((b) => `      - run: ${b}\n          npm run build\n`).join('')}      - run: npm test\n`);
+  const ctx = metaOf(run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_type: 'architect', agent_id: 'yaml', session_id: 's1' }));
+  assert.match(ctx, /^- CI runs: npm ci; npm test$/m);
+});
 
 test('#466: nothing to name gives no block, a broken package.json is skipped, and a long command is cut', () => {
   const { dir, write: w } = repo();

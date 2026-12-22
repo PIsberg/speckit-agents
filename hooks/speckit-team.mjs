@@ -3373,7 +3373,7 @@ function repoMeta() {
   let runs = [];
   try {
     for (const f of fs.readdirSync(wf).filter((n) => /\.ya?ml$/.test(n)).sort()) {
-      runs.push(...[...readOr(path.join(wf, f), '').matchAll(/^\s*-?\s*run:\s*(\S.*)$/gm)].map((m) => m[1].replace(/^['"]|['"]$/g, '').trim()).filter((r) => r && r !== '|' && r !== '>'));
+      runs.push(...[...readOr(path.join(wf, f), '').matchAll(/^\s*-?\s*run:\s*(\S.*)$/gm)].map((m) => m[1].replace(/^['"]|['"]$/g, '').trim()).filter((r) => r && !/^[|>][-+\d]*(?:\s+#.*)?$/.test(r)));
     }
   } catch { /* no workflows */ }
   runs = [...new Set(runs)].slice(0, 6);
