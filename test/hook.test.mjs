@@ -1029,7 +1029,8 @@ test('scope on Bash (#640): what an if, a case, || or a break leaves for the com
   // A part that ends the shell leaves nothing; one that may not end it does.
   for (const command of ['f=B; if ls; then f=T; exit 1; fi; rm $f', 'f=B; ls || { f=T; exit 1; }; rm $f', 'f=B; if ls; then f=T; echo x | cat; exit 1; fi; rm $f', 'ls || { cd src; exit 1; }; rm B']) passes(command.replaceAll('T', T).replaceAll('B', B));
   for (const command of ['f=B; if ls; then f=T; ls && exit 1; fi; rm $f', 'f=B; if ls; then f=T; ls && { ls; exit 1; }; fi; rm $f', 'f=B; if ls; then f=T; exit | cat; fi; rm $f', 'f=B; if ls; then f=T; { exit; } & fi; rm $f', 'f=B; if ls; then f=T; ls || exit; fi; rm $f', 'f=B; if ls; then f=T; (exit 1); fi; rm $f',
-    'f=B; if ls; then f=T; g() { return; }; fi; rm $f', 'f=B; if ls; then f=T; function g { return; }; fi; rm $f',
+    'f=B; if ls; then f=T; g() { return; }; fi; rm $f', 'f=B; if ls; then f=T; function g { return; }; fi; rm $f', 'f=B; if ls; then f=T; function g\n{ return; }\nfi; rm $f', 'f=B; if ls; then f=T; g()\n{ return; }\nfi; rm $f',
+    'f=B; if ls; then f=T; ls && exit $(cat x); fi; rm $f', 'f=B; if ls; then f=T; for x in $(ls); do exit; done; fi; rm $f',
     // A here-document of a part left out moves nothing after it out of sight.
     'if ls; then cat <<EOF; cd test; fi\n$(ls)\nEOF\nx=$(rm T)', 'ls || { bash <<EOF; cd test; }\nls; if ls; then ls; fi\nEOF\nx=$(ls; rm T)']) named(command.replaceAll('T', T).replaceAll('B', B));
   // A loop left early: what it leaves in its variable goes into the loop after it. One that runs to its end leaves its last word.

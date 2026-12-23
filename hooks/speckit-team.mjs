@@ -4407,7 +4407,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // #640: a part of the text that may not run (what follows ||, an arm of an if or a case, a while's body) is a choice read
   // like a loop's word: `parts` holds the ones open here. vars['#from'] has, for each variable and for the folder ('#dir'), the
   // loops and choices its value depends on; '#reads' those the words of the command being read do.
-  const parts = []; let groups = 0; const subs = new Map(); let bodyAt = null; let count = 0; let defines = false; let headAt = 0; let patternAt = 0;
+  const parts = []; let groups = 0; const subs = new Map(); let bodyAt = null; let count = 0; let defines = false; let after = ''; let headAt = 0; let patternAt = 0;
   const here = vars['#path'] ?? ''; vars['#text'] ??= src;
   if (!vars['#word']) vars['#reads'] = new Set();
   const reads = vars['#reads']; const from = (name) => vars['#from']?.[name] ?? [];
@@ -4500,7 +4500,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
   // The commands read since `from` ran in a shell of their own: a part of a pipeline, a list in the background (#638).
   const apart = (from) => { if (cmds.length > from) { cmds.splice(from, 0, Object.assign([], { subshell: 1 })); edge(-1); } };
-  const open = (kind) => { const group = /^(if|while|until|case)$/.test(kind) ? newGroup() : null; blocks.push({ list, part, piped, kind, group, guarded: joinedAt === cmds.length && joined === '&&' }); list = part = cmds.length; piped = false; };
+  const open = (kind) => { const group = /^(if|while|until|case)$/.test(kind) ? newGroup() : null; blocks.push({ list, part, piped, kind, group, guarded: after === '&&' || kind === 'for' || kind === 'select' }); list = part = cmds.length; piped = false; };
   const leads = () => { for (const w of cur) { if (OPENS.has(w)) open(w); if (!RESERVED.has(w) && w !== 'time' && w !== '-p') break; } };
   const close = () => { if (piped) apart(part); if (blocks.length) { const b = blocks.pop(); ({ list, part, piped } = b); if (b.vars) back(b.vars); } };
   // The end of a command at an operator, or at a line's end, which ends nothing right after && || or |.
@@ -4519,7 +4519,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (cmds.length) cmds.at(-1).joined ??= op;
     piped = pipe; part = cmds.length;
     if (!pipe && op !== '&&' && op !== '||') list = cmds.length;
-    joined = op; joinedAt = cmds.length;
+    joined = op; joinedAt = cmds.length; after = op;
     if (withWrites && op === '||') enter(newGroup(), { or: true });
   };
   // The substitutions in text that is no command itself: arithmetic, ${x:-...}, a here-document's body (#632). In a
@@ -4572,13 +4572,15 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if (FOLDER_MOVES.has(prog)) movesFolder();
       if (done.includes('break') || done.includes('eval')) for (const b of blocks) b.broke = true;
       // A part that ends the shell leaves nothing to what follows it.
-      if (/^(exit|return)$/.test(prog) && parts.length && !(joined === '&&' && joinedAt === cmds.length - 1) && !blocks.slice(parts.at(-1).depth).some((b) => b.vars || b.guarded || b.kind === 'function')) parts.at(-1).exits = true;
+      if (loop[0] === 'function') defines = true;
+      if (/^(exit|return)$/.test(prog) && parts.length && after !== '&&' && !blocks.slice(parts.at(-1).depth).some((b) => b.vars || b.guarded || b.kind === 'function')) parts.at(-1).exits = true;
     }
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[A-Za-z]*c[A-Za-z]*$/.test(done[k + 1] ?? ''));
     if (shellAt >= 0 && done[shellAt + 2] !== undefined) { sub(done[shellAt + 2]); done.script = cmds.at(-1); }
     const evalAt = done.indexOf('eval');
     if (evalAt >= 0) { const n = cmds.length; sub(done.slice(evalAt + 1).join(' '), false); if (withWrites && cmds.slice(n).some((c) => FOLDER_MOVES.has(program(c[0] ?? '')))) movesFolder(); }
     if (!vars['#word']) reads.clear();
+    if (done.length) after = '';
   };
   const movesFolder = () => { vars['#dir'] = (vars['#dir'] ?? 0) + 1; depends('#dir', [...from('#dir'), ...reads]); };
   const add = (s) => { word = (word ?? '') + s; };
@@ -4790,7 +4792,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     // As a command's argument a brace is a word like any other.
     const lead = !withWrites || (/[{}]/.test(c) && braceLeads(c, cur));
     if (withWrites && !lead && word === null && (c === '{' || c === '}') && ends.test(src[i + 1] ?? ' ')) { add(c); i++; continue; }
-    if ((c === '{' || c === '}') && word === null && (withWrites && c === '}' ? /[\s;&|()<>]/ : /[\s;]/).test(src[i + 1] ?? ' ')) { if (c === '{' && unreserved(cur)[0] === 'function') defines = true; end(); if (withWrites) { if (c === '{') open(defines ? 'function' : '{'); else close(); } defines = false; i++; continue; }
+    if ((c === '{' || c === '}') && word === null && (withWrites && c === '}' ? /[\s;&|()<>]/ : /[\s;]/).test(src[i + 1] ?? ' ')) { end(); if (withWrites) { if (c === '{') open(defines ? 'function' : '{'); else close(); } defines = false; i++; continue; }
     if (c === '{') { braces++; add(BRACE_OPEN); i++; continue; }
     if (c === ',' && braces > 0) { add(BRACE_COMMA); i++; continue; }
     if (c === '}' && braces > 0) { braces--; add(BRACE_CLOSE); i++; continue; }
