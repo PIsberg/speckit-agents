@@ -4359,6 +4359,10 @@ function setsPwd([prog, ...a]) {
 // A value only known at run time: a substitution's output, $@ or $1, an unset variable, an expansion
 // this reading does not compute. Where git's subcommand or a program word would be, it is denied.
 const DYN = '\u0004';
+// Programs whose arguments writesOf() does not read, so that one only the run can tell hides no option that writes.
+const ARGS_UNREAD = new Set(['node', 'npm', 'npx', 'python', 'python3', 'java', 'mvn', 'gradle', 'make', 'cargo', 'go', 'echo', 'printf', 'true', 'test', '[']);
+// The outcome of a choice a reading leaves open (#640): unknown too, and told from what is unknown in every reading.
+const OPEN = `${DYN}?`;
 // #508: a plain mktemp prints a path in the OS temp folder ($TMPDIR, else the system's), never the repo. Only one plain
 // mktemp command counts: no metacharacter, quote or expansion, no -p or --tmpdir=DIR, and a template only with -t or
 // --tmpdir (without them mktemp makes it in the current folder). A temp folder inside the repo does not count.
@@ -4413,40 +4417,45 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // #640: a part of the text that may not run (what follows ||, an arm of an if or a case, a while's body) is a choice read
   // like a loop's word: `parts` holds the ones open here. vars['#from'] has, for each variable and for the folder ('#dir'), the
   // loops and choices its value depends on; '#reads' those the words of the command being read do.
-  const parts = []; let groups = 0; const subs = new Map(); let bodyAt = null; let count = 0; let defines = false; let after = ''; let headAt = 0; let patternAt = 0;
+  const parts = []; let groups = 0; const subs = new Map(); let bodyAt = null; let count = 0; let defines = false; let after = ''; let closed = 0; let fromVar = false; let headAt = 0; let patternAt = 0;
   const here = vars['#path'] ?? ''; vars['#text'] ??= src;
   if (!vars['#word']) vars['#reads'] = new Set();
   const reads = vars['#reads']; const from = (name) => vars['#from']?.[name] ?? [];
   const depends = (name, keys) => { vars['#from'] = { ...vars['#from'], [name]: [...new Set(keys)] }; };
   const record = (name, value) => { vars[name] = value; depends(name, reads); if (assigned) (assigned[name] ??= new Set()).add(value); };
-  const choice = (key, words, deps = []) => { if (!assigned) return; const all = assigned[LOOPS] ??= new Map(); all.set(key, { words: new Set(words), deps: [...all.get(key)?.deps ?? [], ...deps] }); };
-  const newGroup = () => { const group = { key: `?${here}:${groups++}`, arms: [], count: 0, all: false, free: false, changed: false, word: null, hit: false, fall: false }; choice(group.key, [], inLoops()); return group; };
+  const choice = (key, words, deps = [], folder = false) => { if (!assigned) return; const all = assigned[LOOPS] ??= new Map(); all.set(key, { words: new Set(words), deps: [...all.get(key)?.deps ?? [], ...deps], folder }); };
+  const newGroup = () => { const group = { key: `?${here}:${groups++}`, arms: [], count: 0, all: false, loose: false, changed: false, names: false, word: null, hit: false, fall: false }; choice(group.key, [], inLoops()); return group; };
   const enter = (group, { or = false, never = false } = {}) => { const arm = String(group.count++); if (!never) group.arms.push(arm); parts.push({ group, arm, or, never, depth: blocks.length, from: cmds.length, vars: { ...vars } }); };
   const leave = () => {
-    const { group, arm, or, never, exits, from: at, vars: was } = parts.pop(); const tail = joinedAt === cmds.length;
+    const { group, arm, or, never, exits, skips, from: at, vars: was } = parts.pop(); const tail = joinedAt === cmds.length;
     const names = Object.keys(was).filter((k) => k[0] !== '#' && (vars[k] !== was[k] || vars['#from']?.[k] !== was['#from']?.[k])); const moved = vars['#dir'] !== was['#dir'];
-    const changed = !never && !exits && (moved || names.length > 0); group.changed ||= changed;
+    const changed = !never && !exits && (moved || names.length > 0); group.changed ||= changed; group.names ||= changed && names.length > 0;
     const chosen = pin?.loops?.get(group.key); const runs = !never && (chosen === undefined || chosen === arm);
-    if (!runs) for (const c of cmds.splice(at)) assigned?.[SITES]?.delete(c.site); else if (exits) apart(at);
+    if (!runs) { const cut = cmds.splice(at); for (const c of cut) assigned?.[SITES]?.delete(c.site); pin?.left?.push(...cut); } else if (exits) apart(at);
+    // In the reading that takes it, nothing after an arm that ends the shell (or the pass of a loop) runs: '#over' says from
+    // where, until the subshell, the function or the loop around it ends.
+    if (!runs) vars['#over'] = was['#over']; else if ((exits || skips) && chosen === arm) vars['#over'] ??= { at, loop: !exits };
+    // An arm that only moves the folder may leave it where it was: writesOf() sees whether it does.
+    if (runs && moved && !names.length && cmds.length > at) { (cmds[at].starts ??= []).push(group.key); (cmds.at(-1).ends ??= []).push(group.key); }
     if (!runs || exits) { for (const k of names) { vars[k] = was[k]; depends(k, was['#from']?.[k] ?? []); } vars['#dir'] = was['#dir']; depends('#dir', was['#from']?.['#dir'] ?? []); }
     if (changed) {
       for (const k of [...names, ...(moved ? ['#dir'] : [])]) depends(k, [...from(k), ...was['#from']?.[k] ?? [], group.key]);
-      if (pin?.other) { for (const k of names) vars[k] = pin.other; if (moved) cmds.push(['cd', pin.other]); }
+      if (pin?.other && (!pin.unknown || group.open || pin.unknown.has(group.key))) { for (const k of names) vars[k] = pin.other; if (moved) cmds.push(['cd', pin.other]); }
     }
-    // What follows a || runs because the command before it failed: a cd there moved nothing.
-    if (or && chosen === arm && at) cmds[at - 1].failed = true;
+    // What follows a || runs because the command before it failed: a cd there moved nothing, and where it does not run, it did.
+    if (or && chosen !== undefined && at) cmds[at - 1][(chosen === arm) !== (cmds[at - 1].negated === true) ? 'failed' : 'worked'] = true;
     if (!or) list = part = cmds.length;
     if (tail) joinedAt = cmds.length;
     lineStart = Math.min(lineStart, cmds.length);
     return runs;
   };
   const leaveTo = (depth) => { while (parts.length && parts.at(-1).depth >= depth) leave(); };
-  const finish = (group) => choice(group.key, group.changed && !group.free ? [...group.arms, ...(group.all || (group.word !== null && group.hit) ? [] : ['none'])] : []);
+  const finish = (group) => choice(group.key, group.changed ? [...group.arms, ...(!group.loose && (group.all || (group.word !== null && group.hit)) ? [] : ['none'])] : [], [], !group.names);
   // Back to the variables a ( ) started with; one it set first stays, since its value is the only one known.
   const back = (was) => {
     const own = Object.entries(vars['#from'] ?? {}).filter(([k]) => !Object.hasOwn(was, k) && k !== '#dir');
     for (const k of Object.keys(was)) if (k[0] !== '#') vars[k] = was[k];
-    vars['#dir'] = was['#dir']; vars['#from'] = { ...Object.fromEntries(own), ...was['#from'] };
+    vars['#over'] = was['#over']; vars['#dir'] = was['#dir']; vars['#from'] = { ...Object.fromEntries(own), ...was['#from'] };
   };
   // A word of the shell's own where a command starts: where the arms of an if and the body of a while begin and end.
   const shellWord = (w) => {
@@ -4456,8 +4465,10 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (b.group && (b.kind === 'if' ? w === 'then' || w === 'else' : b.kind !== 'case' && w === 'do')) { if (w === 'else') b.group.all = true; enter(b.group); }
     if (!CLOSES.has(w)) return;
     if (b.group) finish(b.group);
+    // A break or a continue ends here, and so may an exit in a loop over words that may be none.
+    if (w === 'done' && vars['#over'] && (vars['#over'].loop || b.maybe)) vars['#over'] = b.over;
     // A loop that ran to its end leaves its last word; one a break may have ended leaves any.
-    if (w === 'done' && b.loop && b.last !== undefined && !b.broke && from(b.name).join() === b.loop) { vars[b.name] = b.last; depends(b.name, b.reads); }
+    if (w === 'done' && b.loop && b.last !== undefined && !b.broke && vars[b.name] === b.value && from(b.name).join() === b.loop) { vars[b.name] = b.last; depends(b.name, b.reads); }
   };
   // The word a case compares, where the text gives it: the variable of a loop around it that only the loop sets.
   const caseWord = (raw) => {
@@ -4477,7 +4488,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     enter(group, { never: !takes });
   };
   // IFS unset is the shell's default, so an unquoted ${IFS} splits words (git${IFS}push).
-  const value = (name) => { for (const k of from(name)) reads.add(k); return valueOf(name); };
+  const value = (name) => { for (const k of from(name)) reads.add(k); if (withWrites && word === null && !unprefixed(cur).length) fromVar = true; return valueOf(name); };
   const valueOf = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
   const printed = (inner) => (vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner))
     || (!vars['#moved'] && !Object.keys(vars).some((k) => k.startsWith('GIT_')) && namedPath(inner)) || DYN;
@@ -4486,12 +4497,15 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     const w = word; const plain = !quoted; word = null; quoted = false; braces = 0;
     const m = /^([A-Za-z_]\w*)=([^]*)$/.exec(w);
     if (m && unreserved(cur).every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); set = true; return; }
-    if (withWrites && plain && unreserved(cur).every((x) => CLOSES.has(x))) shellWord(w);
+    const opens = withWrites && plain && unreserved(cur).every((x) => CLOSES.has(x));
+    if (opens) shellWord(w);
     if (withWrites && w === 'esac' && plain && cases.length && cases.at(-1) !== '(' && unreserved(cur).every((x) => CLOSES.has(x))) cases.pop();
+    if (opens && CLOSES.has(w)) { close(); closed++; } // at once: the next word may close the one around it (fi fi)
     cur.push(...braceExpand(w).filter((x) => x !== '' || !w.includes(BRACE_OPEN)));
     if (withWrites && w === 'in' && unreserved(cur)[0] === 'case' && unreserved(cur).length > 2) {
+      const w0 = unreserved(cur)[1];
       leads(); cases.push(true); cur = []; patternAt = i;
-      if (blocks.at(-1)?.group) blocks.at(-1).group.word = caseWord(src.slice(headAt, i).trim().replace(/in$/, '').trim());
+      if (blocks.at(-1)?.group) Object.assign(blocks.at(-1).group, { word: caseWord(src.slice(headAt, i).trim().replace(/in$/, '').trim()), open: w0.includes(OPEN) });
     }
     if (withWrites && w === 'case' && unreserved(cur).length === 1) headAt = i;
   };
@@ -4499,16 +4513,24 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // read as commands of its own, with the variables known at that point.
   const inLoops = () => [...new Set([...vars['#loops'] ?? [], ...blocks.flatMap((b) => b.loop ?? []), ...parts.map((p) => p.group.key)])];
   // `inSub`: the text of a $( ) or <( ), where bash ends a here-document at `EOF)` too.
-  const sub = (inner, own = true, inSub = false) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, { ...vars, '#sub': inSub ? '1' : undefined, '#loops': inLoops(), '#path': place() }, withWrites)); if (own) edge(-1); };
+  // `given`: text the words of this command made (sh -c "rm $f"), which depends on what they did. Returns its name.
+  const sub = (inner, own = true, inSub = false, given = false) => {
+    if (vars['#word']) return null;
+    const path = place(); const over = vars['#over'] && { at: -1, loop: false };
+    if (own) edge(1);
+    cmds.push(...shellCommands(inner, pin, assigned, depth + 1, { ...vars, '#sub': inSub ? '1' : undefined, '#loops': given ? [...new Set([...inLoops(), ...reads])] : inLoops(), '#path': path, '#over': over }, withWrites));
+    if (own) edge(-1);
+    return path;
+  };
   // A substitution's own name is where it stands, so leaving a part out renames none after it (#640).
   const place = () => { const at = `${here}/${bodyAt ?? i}`; const n = subs.get(at) ?? 0; subs.set(at, n + 1); return `${at}.${n}`; };
   // Where a subshell starts (1) and ends (-1), as a command of no words: a cd inside it ends with it (#632).
   const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
   // The commands read since `from` ran in a shell of their own: a part of a pipeline, a list in the background (#638).
   const apart = (from) => { if (cmds.length > from) { cmds.splice(from, 0, Object.assign([], { subshell: 1 })); edge(-1); } };
-  const open = (kind) => { const group = /^(if|while|until|case)$/.test(kind) ? newGroup() : null; blocks.push({ list, part, piped, kind, group, guarded: after === '&&' || kind === 'for' || kind === 'select' }); list = part = cmds.length; piped = false; };
+  const open = (kind) => { const group = /^(if|while|until|case)$/.test(kind) ? newGroup() : null; blocks.push({ list, part, piped, kind, group, over: vars['#over'], guarded: after === '&&' || kind === 'for' || kind === 'select' }); list = part = cmds.length; piped = false; };
   const leads = () => { for (const w of cur) { if (OPENS.has(w)) open(w); if (!RESERVED.has(w) && w !== 'time' && w !== '-p') break; } };
-  const close = () => { if (piped) apart(part); if (blocks.length) { const b = blocks.pop(); ({ list, part, piped } = b); if (b.vars) back(b.vars); } };
+  const close = () => { if (piped) apart(part); if (blocks.length) { const b = blocks.pop(); ({ list, part, piped } = b); if (b.vars) back(b.vars); if (b.kind === 'function') vars['#over'] = b.over; } };
   // The end of a command at an operator, or at a line's end, which ends nothing right after && || or |.
   const join = (op) => {
     end();
@@ -4521,6 +4543,8 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if ((pipe || piped || op === '&') && parts.length) parts.at(-1).exits = false; // it ended a shell of its own
     if (pipe || piped) apart(part);
     if (!pipe) while (parts.at(-1)?.or && parts.at(-1).depth >= blocks.length) { const { group } = parts.at(-1); if (!leave() && cmds.length) cmds.at(-1).joined = op; finish(group); }
+    // What ended in a pipeline or in the background ended a shell of its own.
+    if ((pipe || piped || op === '&') && vars['#over']?.at >= (op === '&' ? list : part)) vars['#over'] = undefined;
     if (op === '&') apart(list);
     if (cmds.length) cmds.at(-1).joined ??= op;
     piped = pipe; part = cmds.length;
@@ -4553,7 +4577,8 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   const end = () => {
     push();
     const done = withWrites ? unreserved(cur) : cur;
-    if (withWrites) { for (const w of cur) { if (!CLOSES.has(w)) break; close(); } leads(); }
+    if (withWrites) { for (const w of cur) { if (!CLOSES.has(w)) break; if (closed) closed--; else close(); } leads(); }
+    closed = 0; const not = withWrites && cur.slice(0, cur.length - done.length).filter((w) => w === '!').length % 2 === 1;
     cur = [];
     if (curWrites.length) { done.writes = curWrites; curWrites = []; }
     const loop = unreserved(done);
@@ -4562,33 +4587,43 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       // One loop is its name and words, and the loops around it: a reading may ask for one word, and its body then has that.
       const around = inLoops(); const key = [...around, ...loop.slice(1)].join('\0');
       choice(key, words, [...around, ...uses]);
-      if (blocks.length) Object.assign(blocks.at(-1), { loop: key, name: loop[1], last: words.at(-1), reads: uses });
+      if (blocks.length) Object.assign(blocks.at(-1), { loop: key, name: loop[1], last: words.at(-1), reads: uses, maybe: !words.length || words.some((v) => v.includes(DYN) || /[*?[]/.test(v)) });
       depends(loop[1], [key]);
-      if (pin?.loops) vars[loop[1]] = pin.loops.get(key) ?? pin.other ?? vars[loop[1]];
+      if (pin?.loops) vars[loop[1]] = pin.loops.get(key) ?? (pin.unknown && !pin.unknown.has(key) && !key.includes(OPEN) ? undefined : pin.other) ?? vars[loop[1]];
+      if (blocks.length) blocks.at(-1).value = vars[loop[1]];
     }
     if (done.some((w) => MOVES.has(w)) || (loop[0] === 'function' && REDEFINES.has(loop[1])) || (loop.some((w) => SETS_NAMES.has(w)) && setsPwd(unprefixed(loop)))) vars['#moved'] = '1';
     if (withWrites && done.some((w) => program(w) === 'git')) done.vars = { ...vars };
     if (done.length || done.writes) { cmds.push(done); for (const h of heredocs) h.cmd ??= done; }
     if (withWrites) {
       const run = unprefixed(done); const prog = program(run[0] ?? '');
-      if (assigned && (done.writes || loop[0] === 'for' || (run.length && !WRITES_NOTHING.has(prog)))) {
+      if (not) done.negated = true;
+      if (vars['#over']) done.over = true;
+      if (assigned && !done.over && (done.writes || loop[0] === 'for' || (run.length && (fromVar || !WRITES_NOTHING.has(prog))))) {
         done.site = `${here}:${count}`; (assigned[SITES] ??= new Map()).set(done.site, [...inLoops(), ...reads, ...from('#dir')]);
       }
       count++;
-      if (FOLDER_MOVES.has(prog)) movesFolder();
+      if (FOLDER_MOVES.has(prog)) { done.leftAt = pin?.left?.length ?? 0; movesFolder(); }
       if (done.includes('break') || done.includes('eval')) for (const b of blocks) b.broke = true;
       // A part that ends the shell leaves nothing to what follows it.
       if (loop[0] === 'function') defines = true;
-      if (/^(exit|return)$/.test(prog) && parts.length && after !== '&&' && !blocks.slice(parts.at(-1).depth).some((b) => b.vars || b.guarded || b.kind === 'function')) parts.at(-1).exits = true;
+      const sure = parts.length && after !== '&&' && !blocks.slice(parts.at(-1).depth).some((b) => b.vars || b.guarded || b.kind === 'function');
+      if (sure && /^(exit|return)$/.test(prog)) parts.at(-1).exits = true;
+      if (sure && /^(break|continue)$/.test(prog) && run.length === 1 && blocks.slice(0, parts.at(-1).depth).some((b) => /^(for|select|while|until)$/.test(b.kind))) parts.at(-1).skips = true;
     }
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[A-Za-z]*c[A-Za-z]*$/.test(done[k + 1] ?? ''));
-    if (shellAt >= 0 && done[shellAt + 2] !== undefined) { sub(done[shellAt + 2]); done.script = cmds.at(-1); }
+    if (shellAt >= 0 && done[shellAt + 2] !== undefined) { sub(done[shellAt + 2], true, false, true); done.script = cmds.at(-1); }
     const evalAt = done.indexOf('eval');
-    if (evalAt >= 0) { const n = cmds.length; sub(done.slice(evalAt + 1).join(' '), false); if (withWrites && cmds.slice(n).some((c) => FOLDER_MOVES.has(program(c[0] ?? '')))) movesFolder(); }
+    if (evalAt >= 0) {
+      const n = cmds.length; const path = sub(done.slice(evalAt + 1).join(' '), false, false, true);
+      // A choice in its text is one of this shell's own.
+      if (withWrites && cmds.slice(n).some((c) => FOLDER_MOVES.has(program(c[0] ?? '')))) movesFolder([...assigned?.[LOOPS] ?? []].filter(([k, { words }]) => words.size > 1 && (k.startsWith(`?${path}:`) || k.startsWith(`?${path}/`))).map(([k]) => k));
+    }
     if (!vars['#word']) reads.clear();
+    fromVar = false;
     if (done.length) after = '';
   };
-  const movesFolder = () => { vars['#dir'] = (vars['#dir'] ?? 0) + 1; depends('#dir', [...from('#dir'), ...reads]); };
+  const movesFolder = (more = []) => { vars['#dir'] = (vars['#dir'] ?? 0) + 1; depends('#dir', [...from('#dir'), ...reads, ...more]); };
   const add = (s) => { word = (word ?? '') + s; };
   // A word any part of which is quoted is no word of the shell's own (esac).
   const addQuoted = (s) => { quoted = true; add(s); };
@@ -4748,7 +4783,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if (op === '<<<') {
         const n = cmds.length;
         // Text to any program but a shell: there it need not read as commands. The line's end says which it is.
-        try { sub(expanded(src.slice(from, k))); } catch (e) { unread = e; cmds.length = n; }
+        try { sub(expanded(src.slice(from, k)), true, false, true); } catch (e) { unread = e; cmds.length = n; }
       }
       if (withWrites && op.includes('>')) curWrites.push(expanded(src.slice(from, k)));
       if (withWrites && op === '<<') {
@@ -4786,7 +4821,11 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
         const group = blocks.at(-1)?.group; const ran = parts.length > 0 && !parts.at(-1).never;
         leaveTo(blocks.length);
         // ;& runs the next arm as well and ;;& goes on comparing: more than one arm may run.
-        if (group && op !== ';;') { group.free = true; if (ran && op === ';&') group.fall = true; if (op === ';;&') group.hit = false; }
+        // The arms from here are a choice of their own then, beside the ones before.
+        if (group && op !== ';;') {
+          group.loose = true; finish(group);
+          blocks.at(-1).group = Object.assign(newGroup(), { loose: true, open: group.open, word: group.word, hit: op === ';&' && group.hit, fall: ran && op === ';&' });
+        }
       }
       continue;
     }
@@ -5312,77 +5351,111 @@ function bashWrites(command) {
   // the readings that choose what it depends on (#638, #640), the outer loop first, since an inner loop's words may name the
   // outer's variable; what does not depend on one another is not combined.
   if (![...assigned[LOOPS] ?? []].some(([, loop]) => loop.words.size > 1)) return found;
-  const MOST = 512; const kept = new Map(); const read = new Map(); const sites = [];
-  const reading = (chosen) => {
-    const id = JSON.stringify([...chosen]);
+  const MOST = 512; const MOST_READ = 1_000_000; const read = new Map(); const todo = []; let size = 0;
+  const tooMany = () => new Error(`a loop over more than ${MOST} words or combinations of them, whose writes depend on which`);
+  // `unknown`: the choices whose outcome this reading leaves open, so that what depends on one shows.
+  const reading = (chosen, unknown = []) => {
+    const id = JSON.stringify([[...chosen], unknown]);
     if (!read.has(id)) {
-      const names = {}; const cmds = shellCommands(command, { loops: chosen }, names, 0, {}, true);
-      read.set(id, { cmds, loops: names[LOOPS] ?? new Map(), sites: names[SITES] ?? new Map(), walked: new Set() });
+      const names = {}; const left = []; const pin = { loops: chosen, left, ...(unknown.length ? { other: OPEN, unknown: new Set(unknown) } : {}) };
+      const cmds = shellCommands(command, pin, names, 0, {}, true);
+      size += cmds.length;
+      if (size > MOST_READ) throw tooMany();
+      const seen = { bySite: new Map(), still: new Map(), left }; writesOf([...cmds], command, assigned, seen);
+      const r = { chosen, loops: names[LOOPS] ?? new Map(), sites: names[SITES] ?? new Map(), walked: new Set(), ...seen };
+      read.set(id, r);
       // A command only this reading has, in an arm the others leave out, starts from here.
-      for (const site of names[SITES]?.keys() ?? []) if (!chosen.size || !read.get('[]').sites.has(site)) sites.push([site, chosen]);
+      if (!unknown.length) for (const site of r.sites.keys()) if (!chosen.size || !read.get('[[],[]]').sites.has(site)) todo.push([site, chosen]);
     }
     return read.get(id);
   };
-  const walk = (site, chosen) => {
-    if (kept.size > MOST) return;
-    const r = reading(chosen); const uses = r.sites.get(site);
-    if (!uses || r.walked.has(site)) return;
-    r.walked.add(site);
-    const all = new Set(uses); for (const key of all) for (const k of r.loops.get(key)?.deps ?? []) all.add(k);
-    const next = [...r.loops].find(([key, loop]) => loop.words.size > 1 && all.has(key) && !chosen.has(key));
-    if (!next) { if (!kept.has(r)) kept.set(r, new Set()); kept.get(r).add(site); return; }
-    for (const w of next[1].words) walk(site, new Map([...chosen, [next[0], w]]));
+  const keysOf = (r, site) => { const all = new Set(r.sites.get(site)); for (const key of all) for (const k of r.loops.get(key)?.deps ?? []) all.add(k); return all; };
+  // The readings that choose everything `site` depends on but `skip`; false when they are more than MOST.
+  const walk = (site, chosen, skip, leaves, walked) => {
+    const r = reading(chosen);
+    if (!r.sites.has(site) || walked.has(r)) return true;
+    walked.add(r);
+    const all = keysOf(r, site); const next = [...r.loops].find(([key, loop]) => loop.words.size > 1 && all.has(key) && !chosen.has(key) && !skip.has(key));
+    if (!next) return leaves.push(r) <= MOST;
+    return [...next[1].words].every((w) => walk(site, new Map([...chosen, [next[0], w]]), skip, leaves, walked));
   };
-  reading(new Map());
-  for (const [site, chosen] of sites) walk(site, chosen); // and the ones a reading adds
+  const NONE = { targets: [], unknown: [], tree: [], finds: [] };
+  const writes = (r, site) => r.bySite.get(site) ?? NONE;
+  const same = (r, site, keys) => { const w = writes(reading(r.chosen, keys), site); const own = writes(r, site); return !w.open && ['targets', 'unknown', 'tree'].every((k) => JSON.stringify(w[k]) === JSON.stringify(own[k])); };
+  const kept = new Map(); const keep = (r, site) => { if (!kept.has(site)) kept.set(site, new Set()); kept.get(site).add(r); };
+  const base = reading(new Map());
+  for (const [site, chosen] of todo) { // and the ones a reading adds
+    const start = reading(chosen); let leaves = [];
+    if (start.walked.has(site)) continue;
+    start.walked.add(site);
+    // One that writes the same whatever they are is tried once.
+    const many = [...start.loops].filter(([k, loop]) => loop.words.size > 1 && !chosen.has(k) && keysOf(start, site).has(k)).map(([k]) => k);
+    if (many.length > 4 && !writes(reading(chosen, many), site).hides && same(start, site, many)) { keep(start, site); continue; }
+    // More than are worth trying: what the command writes may still not depend on all of them. A choice left open that
+    // changes nothing is no choice of this command's, nor is a part that brings the folder back to where it found it.
+    if (!walk(site, chosen, new Set(), leaves, new Set())) {
+      if (same(start, site, many)) leaves = [start];
+      else {
+        const still = many.filter((k) => start.loops.get(k).folder && start.still.get(k)); const open = many.filter((k) => !still.includes(k) && same(start, site, [k]));
+        leaves = [];
+        if (!walk(site, chosen, new Set([...still, ...open]), leaves, new Set())) throw tooMany();
+        if (!leaves.every((r) => still.every((k) => r.still.get(k) !== false) && (!open.length || same(r, site, open)))) throw tooMany();
+      }
+      for (const r of leaves) if (writes(r, site).finds.length) keep(reading(r.chosen, many), site);
+    }
+    for (const r of leaves) keep(r, site);
+  }
   // A command no reading judged is judged as the first one has it.
-  const base = reading(new Map()); const judgedIn = new Set([...kept.values()].flatMap((s) => [...s]));
-  for (const site of base.sites.keys()) if (!judgedIn.has(site)) { if (!kept.has(base)) kept.set(base, new Set()); kept.get(base).add(site); }
-  let out = { targets: [], unknown: [], tree: [], finds: [] };
-  // More than are worth trying: fine where no write depends on a choice, which a word only the run can tell shows.
-  if (kept.size > MOST) {
-    const judged = ({ targets, unknown, tree }) => JSON.stringify([targets, unknown, tree]);
-    const cmds = shellCommands(command, { loops: new Map(), other: DYN }, null, 0, {}, true); const open = writesOf([...cmds], command, assigned);
-    if (cmds.some((cmd) => (unprefixed(cmd)[0] ?? '').includes(DYN)) || judged(open) !== judged(found)) throw new Error(`a loop over more than ${MOST} words or combinations of them, whose writes depend on which`);
-    out = found; out.finds.push(...open.finds);
-  }
-  const seen = new Set(Object.keys(out).flatMap((k) => out[k].map((x) => k + JSON.stringify(x))));
-  for (const [{ cmds }, only] of kept) {
-    const more = writesOf([...cmds], command, assigned, only);
-    for (const k of Object.keys(out)) for (const x of more[k]) { const id = k + JSON.stringify(x); if (!seen.has(id)) { seen.add(id); out[k].push(x); } }
-  }
+  for (const site of base.sites.keys()) if (!kept.has(site)) keep(base, site);
+  const out = { targets: [], unknown: [], tree: [], finds: [] }; const seen = new Set();
+  for (const [site, rs] of kept) for (const r of rs) for (const k of Object.keys(out)) for (const x of writes(r, site)[k]) { const id = k + JSON.stringify(x); if (!seen.has(id)) { seen.add(id); out[k].push(x); } }
   return out;
 }
 // What the simple commands of a shell command write, in bashWrites' shape; psWrites (#541) gives it PowerShell's.
-// `only`: the commands (their `site`) whose writes count, the others only move the folder (#640).
-function writesOf(cmds, command, assigned, only = null) {
+// `seen` (#640): `left`, the commands of the parts this reading leaves out; `bySite` gets what each command (its `site`) writes,
+// and `still`, for a part that only moves the folder, whether it ends in the one it started in.
+function writesOf(cmds, command, assigned, seen = null) {
   const found = { targets: [], unknown: [], tree: [], finds: [] };
-  let dir = cwd;
+  let dir = cwd; let adrift = false; // whether a folder left open was gone to
   const shown = (w) => w.replaceAll(DYN, '$(...)');
   const at = (w, base = dir, keeps = false) => {
     if (w.includes(DYN)) { found.unknown.push(shown(w)); return; }
     if (/^\/dev\//.test(w) || /^nul$/i.test(w)) return;
-    if (base === null && !path.isAbsolute(w)) { found.unknown.push(w); return; }
+    if (base === null && !path.isAbsolute(w)) { found.unknown.push(adrift ? `${shown(OPEN)}/${w}` : w); return; }
     found.targets.push({ abs: path.resolve(base ?? cwd, w), shown: w, keeps });
   };
   const isDir = (w) => dir !== null && !w.includes(DYN) && (() => { try { return fs.statSync(path.resolve(dir, w)).isDirectory(); } catch { return false; } })();
   const exists = (w, base) => base !== null && !w.includes(DYN) && fs.existsSync(path.resolve(base, w));
-  const into = (d, base) => (d === '-' || d.includes(DYN) || (base === null && !path.isAbsolute(d)) ? null : path.resolve(base ?? cwd, d));
+  const into = (d, base) => ((adrift ||= d.includes(OPEN)), d === '-' || d.includes(DYN) || (base === null && !path.isAbsolute(d)) ? null : path.resolve(base ?? cwd, d));
   // A cd to a folder that is not there leaves the shell where it is (#638). Only a plain relative path is looked up, and
   // only while no command before it can have made the folder; any other is read as if the cd worked. The commands of a
-  // shell's script are in the list themselves.
+  // shell's script and of a loop's body are in the list themselves.
   const missing = (d, before) => !/^[/~-]|[*?[\\]/.test(d) && !d.includes(DYN) && !path.isAbsolute(d) && dir !== null && fs.existsSync(dir) && !fs.existsSync(path.resolve(dir, d))
-    && !process.env.CDPATH && !Object.hasOwn(assigned, 'CDPATH') && before.every((c) => { const w = unprefixed(c); const p = program(w[0] ?? ''); return !w.length || (c.script && SHELLS.has(p)) || ['export', 'touch'].includes(p) || (p !== 'mkdir' && FOLDER_COMPANIONS.has(p)); });
-  const outer = []; const wrapped = []; let stays = null;
-  let marks = null; const mute = () => { if (marks) for (const k of Object.keys(found)) found[k].length = marks[k]; };
+    && !process.env.CDPATH && !Object.hasOwn(assigned, 'CDPATH') && before.every((c) => { const w = unprefixed(c); const p = program(w[0] ?? ''); return !w.length || CLOSES.has(w[0]) || w[0] === 'for' || (c.script && SHELLS.has(p)) || ['export', 'touch'].includes(p) || (p !== 'mkdir' && FOLDER_COMPANIONS.has(p)); });
+  // A mkdir of the folder in a part left out: the line makes it, so where that part does not run it is there.
+  const made = (d) => seen?.left.some((c) => { const w = unprefixed(c); const f = d.replace(/\/+$/, ''); return program(w[0] ?? '') === 'mkdir' && positionals(w.slice(1), VALUE_OPTIONS.mkdir).some((p) => p === f || p.startsWith(`${f}/`)); });
+  const outer = []; const wrapped = []; let stays = null; const began = new Map();
+  let last = null;
+  const settle = () => {
+    if (seen && last?.cmd.site !== undefined) {
+      const was = seen.bySite.get(last.cmd.site); const own = Object.fromEntries(Object.keys(found).map((k) => [k, [...was?.[k] ?? [], ...found[k].slice(last.marks[k])]]));
+      seen.bySite.set(last.cmd.site, { ...own, open: was?.open || (unprefixed(last.cmd)[0] ?? '').includes(OPEN),
+        hides: was?.hides || (last.cmd.some((w) => w.includes(OPEN)) && !ARGS_UNREAD.has(program(unprefixed(last.cmd)[0] ?? ''))) });
+    }
+  };
   for (const [n, cmd] of cmds.entries()) {
-    mute(); marks = only && !only.has(cmd.site) ? Object.fromEntries(Object.entries(found).map(([k, v]) => [k, v.length])) : null;
+    settle(); last = { cmd, marks: Object.fromEntries(Object.entries(found).map(([k, v]) => [k, v.length])) };
     // env -C moved its own command only, with the script a shell runs in it; a list after a cd that failed is over at
     // its ;, its line's end or ||.
     while (wrapped.length && (!wrapped.at(-1).script || wrapped.at(-1).script === cmds[n - 1])) dir = wrapped.pop().dir;
     if (stays && /^(;.*|&|\n|\|\|)$/.test(cmds[n - 1].joined ?? '')) { dir = stays.dir; stays = null; }
+    if (seen) {
+      for (const k of cmds[n - 1]?.ends ?? []) seen.still.set(k, seen.still.get(k) !== false && began.get(k) === dir && dir !== null && !stays);
+      for (const k of cmd.starts ?? []) began.set(k, stays ? null : dir);
+    }
     if (cmd.subshell === 1) { outer.push({ dir, stays }); stays = null; }
     else if (cmd.subshell === -1 && outer.length) ({ dir, stays } = outer.pop()); // the ) of a case in $( ) may open none
+    if (cmd.over) continue; // after an exit in this reading
     for (const t of cmd.writes ?? []) at(t);
     const moves = []; const envSets = {};
     const words = unprefixed(cmd, moves, envSets);
@@ -5410,7 +5483,7 @@ function writesOf(cmds, command, assigned, only = null) {
       const d = positionals(a)[0];
       if (cmd.failed) continue;
       if (d === undefined) dir = os.homedir();
-      else if (cmd.joined && missing(d, cmds.slice(0, n))) { if (cmd.joined === '&&') { stays = { dir }; dir = into(d, dir); } }
+      else if (cmd.joined && !cmd.worked && !made(d) && missing(d, [...cmds.slice(0, n), ...seen?.left.slice(0, cmd.leftAt) ?? []])) { if (cmd.joined === '&&') { stays = { dir }; dir = into(d, dir); } }
       else dir = into(d, dir);
     } else if (prog === 'popd') dir = null;
     else if (EVERY_ARG.has(prog)) positionals(a, VALUE_OPTIONS[prog]).forEach((w) => at(w, dir, prog === 'mkdir'));
@@ -5551,7 +5624,7 @@ function writesOf(cmds, command, assigned, only = null) {
       } else if (!GIT_READS.has(sub)) found.unknown.push(`what git ${shown(sub)} changes`);
     }
   }
-  mute();
+  settle();
   return found;
 }
 

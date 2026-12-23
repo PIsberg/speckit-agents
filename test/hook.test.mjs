@@ -930,13 +930,14 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   // Past 512 combinations a loop that writes nothing it names passes, and one that does is refused rather than half read.
   const lots = Array.from({ length: 300 }, (_, k) => `test/w${k}`).join(' ');
   for (const command of [`for d in ${lots}; do for f in a b; do echo $d/$f; done; done`, `for d in ${lots}; do for f in $d/a $d/b; do cat $f >> test/out.test.js; done; done`, `for d in ${lots}; do for p in a b; do find $d -name "$p"; done; done`]) passes(command);
+  named(`for d in ${lots}; do for p in rm ls; do $p ${T}; done; done`); // which loop decides is known
   // A file git ignores is in no lane, in a loop as well.
   fs.writeFileSync(path.join(dir, '.gitignore'), '*.o\n*.log\n');
   passes(`for f in ${many}; do rm -f src/$f.o src/$f.log; done`);
   assert.match(why('for f in a b c; do rm -f src/$f.o src/$f.c; done'), /src\/[abc]\.c is production code/);
   fs.rmSync(path.join(dir, '.gitignore'));
   for (const command of [`for d in ${lots} src/main test; do for f in $d/App.java $d/b.test.js; do rm $f; done; done`, `for d in ${lots} src/main test; do for f in App.java b.test.js; do rm $d/$f; done; done`,
-    `for d in ${lots} src/main test; do for f in $d/App.java test/x.test.js; do rm $f; done; done`, `for d in ${lots}; do for p in rm ls; do $p ${T}; done; done`]) {
+    `for d in ${lots} src/main test; do for f in $d/App.java test/x.test.js; do rm $f; done; done`]) {
     assert.match(why(command), /too involved to read \(a loop over more than 512/);
   }
   // Bash ends a here-document in $( ) at a line that goes on with the ) too.
@@ -1052,6 +1053,42 @@ test('scope on Bash (#640): what an if, a case, || or a break leaves for the com
   // -C is an option of bash's own, and no -c.
   for (const command of ["bash -C <<< 'echo $('", "bash -Cs x <<< 'echo $('"]) assert.match(why(command), /too involved to read/, command);
   passes('bash -C test/a.sh');
+});
+
+// #640, the review: ordinary lines the first version refused or read too narrowly.
+test('scope on Bash (#640): an arm that exits, a folder made when it is missing, and more choices than are tried', () => {
+  const { dir } = repo();
+  const { why, named, passes } = lane638(dir);
+  const T = T638; const B = 'test/b.test.js'; const fill = (s) => s.replaceAll('T', T).replaceAll('B', B);
+  fs.mkdirSync(path.join(dir, 'test/old'), { recursive: true });
+  // Nothing after an arm that ends the shell runs in the reading that takes it; nor after a break or a continue, up to done.
+  for (const command of ['if [ -d test ]; then cd test; else exit 1; fi; touch data.json', 'case $1 in unit) cd test;; *) echo usage; exit 1;; esac; touch data.json', 'f=T; if [ -f B ]; then f=B; else echo none; exit 1; fi; touch $f',
+    'f() { if ls; then cd test; else return; fi; touch data.json; }', 'for x in 1 2; do if [ -d test ]; then cd test; else continue; fi; touch data.json; cd ..; done', 'while read x; do if ls; then cd test; else break; fi; touch data.json; cd ..; done < l',
+    'for x in 1 2; do cd test || exit 1; done; touch data.json', 'cd test || cd test/old || exit 1; touch data.json', 'if ls; then if ls; then cd test; else exit 1; fi; else exit 2; fi; touch data.json']) passes(fill(command));
+  // It ends with the subshell, the pipeline, the function or the loop it stands in.
+  for (const command of ['f=T; if ls; then f=T; break; else f=B; fi; rm $f', 'for x in 1; do if ls; then f=T; break; else f=B; fi; done; rm $f', 'f=T; if ls; then exit; else f=B; fi | cat; rm $f', 'f=T; if ls; then exit; else f=B; fi & rm $f', 'f=T; g() { if ls; then return; else f=B; fi; }; rm $f',
+    'f=T; for x in $(ls); do if ls; then exit; else f=B; fi; done; rm $f', 'if ls; then cd test; exit; fi; rm T', 'f=T; (if ls; then exit; else f=B; fi); rm $f']) named(fill(command));
+  // The folder a line makes when it is not there: the cd worked where its || did not run, and a mkdir in a part left out counts.
+  for (const command of ['cd test/new || { mkdir -p test/new; cd test/new; }; touch data.json', 'd=test/new; cd $d || { mkdir -p $d; cd $d; }; touch data.json', 'pushd test/new || { mkdir -p test/new; pushd test/new; }; touch data.json',
+    'if [ -d test/new ]; then cd test/new; else mkdir -p test/new; cd test/new; fi; touch data.json', 'N=0; [ -d test/new ] || { mkdir -p test/new; N=1; }; cd test/new; echo "$N" > data.json', 'f=B; ! cd test/old || f=x.txt; rm $f']) passes(fill(command));
+  named('f=B; ls || { mkdir test/other; f=T; }; cd nope; rm ../$f $f'.replaceAll('T', T).replaceAll('B', B));
+  // A closing word makes no folder: `cd nope` after it still stays where it was.
+  for (const command of ['if ls; then ls; fi; cd nope; rm T', 'case $X in a) if ls; then ls; fi;; *) cd test\ncd ..\ncd nope;; esac; rm T', 'for x in 1; do ls; done; cd nope; rm T']) named(fill(command));
+  // Each command is tried with the choices it depends on, and one whose writes do not change with a choice is not tried with it.
+  const rc = 'rc=0\n' + Array.from({ length: 10 }, (_, k) => `npm run t${k} || rc=1`).join('\n');
+  passes(rc + '\nfor f in a b; do rm test/$f.test.js; done\necho $rc > test/rc.test.js'); passes(rc + '\nnode report.mjs $rc');
+  passes('for f in ' + Array.from({ length: 20 }, (_, k) => 'f' + k).join(' ') + '; do ' + [1, 2, 3, 4, 5].map((k) => `ls || s${k}=${k}`).join('; ') + '; echo $s1 $s2 $s3 $s4 $s5 >> test/log/$f; done');
+  const nine = Array.from({ length: 9 }, (_, k) => `if ls; then x${k}=a; else x${k}=b; fi`).join('\n'); const all9 = Array.from({ length: 9 }, (_, k) => `\${x${k}}`).join('');
+  passes(nine + '\n' + Array.from({ length: 600 }, (_, k) => `node a.js ${all9} ${k}`).join('\n'));
+  for (const command of [nine + `\no=-n; ls || o=-i; sed $o s/a/b/ ${T}; echo ${all9}`, nine.replace('x0=a', 'x0=-i').replace('x0=b', 'x0=-n') + `\nsed $x0 -e s/$x1$x2$x3$x4$x5/b/ ${T}`]) named(command);
+  const there = Array.from({ length: 12 }, (_, k) => `if [ -f a${k} ]; then cd test; cd ..; fi`).join('\n');
+  passes(there + '\ntouch ' + B); named(there + '\nrm ' + T);
+  for (const command of [there + '\nif ls; then cd src/main; fi\nrm App.java', 'f=' + T + '\n' + Array.from({ length: 11 }, (_, k) => `ls || f=test/${k}.test.js`).join('\n') + '\nrm $f', there.replaceAll('cd ..', 'cd $x') + '\nrm App.java',
+    'for w in ' + Array.from({ length: 600 }, (_, k) => 'w' + k).join(' ') + ' b c; do case $w in w*) f=x.test.js;; b) f=T;; *) f=x.test.js;; esac; rm $f; done'.replaceAll('T', T)]) assert.notEqual(why(command), 'allowed', command);
+  // A loop's variable given another value in it, and text handed to a shell or to eval, which depends on what its words did.
+  for (const command of ['for f in b.test.js App.java; do f=src/main/$f; done; rm $f', 'f=T; if ls; then f=B; fi; bash -c "rm $f"', 'f=T; if ls; then f=B; fi; eval "rm $f"', 'f=T; if ls; then f=B; fi; bash <<< "rm $f"', 'for f in T B; do ls && break; done; eval "rm $f"', 'd=src/main; ls || d=test; eval "cd $d"; rm App.java', 'eval "ls || cd test"; rm T',
+    'if ls; then cd test; if ls; then ls; fi fi; rm T', 'case $X in a) if ls; then cd test; fi esac; rm T', '{ if ls; then if ls; then cd test; fi fi }; rm T',
+    'r=rm; if [ -n "$DRY" ]; then r="echo rm"; fi; $r T', 'f=B; case $X in a) f=T;;& b) f=B;; esac; rm $f', 'f=T; case $X in a) f=B;;& b) f=B;; esac; rm $f']) named(fill(command));
 });
 
 test('scope on Bash (#638): git files a variable moves, and pwd, git or PWD redefined on the line', () => {
