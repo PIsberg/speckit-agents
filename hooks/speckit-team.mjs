@@ -4137,7 +4137,8 @@ const unreserved = (words) => { const k = words.findIndex((w) => !RESERVED.has(w
 const OPENS = new Set(['if', 'while', 'until', 'for', 'select', 'case']);
 const CLOSES = new Set(['fi', 'done', 'esac']);
 // pwd, git or PWD given another meaning on the line, so what they print is not known (#638); an alias is one of MOVES.
-const REDEFINED = /\b(pwd|git)\s*\(\s*\)|\bfunction\s+(pwd|git)\b|\b(read|mapfile|readarray|unset|getopts|let|printf\s+-v)\b[^;&|\n]*\bPWD\b/;
+const REDEFINES = new Set(['pwd', 'git']);
+const SETS_NAMES = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts', 'let', 'printf']);
 // A value only known at run time: a substitution's output, $@ or $1, an unset variable, an expansion
 // this reading does not compute. Where git's subcommand or a program word would be, it is denied.
 const DYN = '\u0004';
@@ -4186,12 +4187,11 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   const cmds = []; const vars = { ...inherit }; let cur = []; let word = null; let braces = 0;
   // Not $TMPDIR's value: only a mktemp after it is unknown (vars keys that no shell name can be).
   if (MAY_SET_TMPDIR.test(src)) vars['#tmpdir'] = '1';
-  if (REDEFINED.test(src)) vars['#moved'] = '1';
   let curWrites = []; let heredocs = []; let lineStart = 0;
   // How the commands are joined (#638): where the list and the part of a pipeline being read start in cmds, whether that
   // part follows a |, the operator last read and where; `blocks` keeps these for the { }, ( ) or if ... fi around them.
   // `cases` is, for each case ... esac open here, whether a pattern comes next.
-  let list = 0; let part = 0; let piped = false; let joined = ''; let joinedAt = -1; const blocks = []; const cases = [];
+  let list = 0; let part = 0; let piped = false; let joined = ''; let joinedAt = -1; let set = false; const blocks = []; const cases = [];
   const record = (name, value) => { vars[name] = value; if (assigned) (assigned[name] ??= new Set()).add(value); };
   // IFS unset is the shell's default, so an unquoted ${IFS} splits words (git${IFS}push).
   const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
@@ -4201,7 +4201,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (word === null) return;
     const w = word; word = null; braces = 0;
     const m = /^([A-Za-z_]\w*)=([^]*)$/.exec(w);
-    if (m && unreserved(cur).every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); return; }
+    if (m && unreserved(cur).every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); set = true; return; }
     if (withWrites && w === 'esac' && cases.length && !unreserved(cur).length) cases.pop();
     cur.push(...braceExpand(w).filter((x) => x !== '' || !w.includes(BRACE_OPEN)));
     if (withWrites && w === 'in' && unreserved(cur)[0] === 'case' && unreserved(cur).length > 2) { leads(); cases.push(true); cur = []; }
@@ -4219,7 +4219,10 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // The end of a command at an operator, or at a line's end, which ends nothing right after && || or |.
   const join = (op) => {
     end();
-    if (op === '\n' && joinedAt === cmds.length && /^(&&|\|\||\||\|&)$/.test(joined)) return;
+    // An assignment is a command that leaves none in cmds: the list goes on past it, or ends there.
+    const only = set && joinedAt === cmds.length; set = false;
+    if (op === '\n' && !only && joinedAt === cmds.length && /^(&&|\|\||\||\|&)$/.test(joined)) return;
+    if (only && cmds.at(-1)?.joined === '&&') cmds.at(-1).joined = op;
     if (cmds.length) cmds.at(-1).joined ??= op;
     const pipe = op === '|' || op === '|&';
     if (pipe || piped) apart(part);
@@ -4235,6 +4238,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     let inDouble = false;
     for (let k = 0; k < text.length; k++) {
       if (text[k] === '\\' || pid(text, k)) k++;
+      else if (text[k] === '$' && text[k + 1] === '{') { const [inner, after] = balanced(text, k + 1, '{', '}', as === 'text' || inDouble); embedded(inner, as === 'text' || inDouble ? 'text' : 'word'); k = after - 1; }
       else if (as !== 'text' && text[k] === '"') inDouble = !inDouble;
       else if (as !== 'text' && !inDouble && text[k] === '$' && text[k + 1] === "'") { k += 2; while (k < text.length && text[k] !== "'") k += text[k] === '\\' ? 2 : 1; }
       else if (as !== 'text' && !inDouble && text[k] === "'") { const e = text.indexOf("'", k + 1); k = e < 0 ? text.length : e; }
@@ -4258,11 +4262,11 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (curWrites.length) { done.writes = curWrites; curWrites = []; }
     const loop = unreserved(done);
     if (loop[0] === 'for' && loop[2] === 'in') for (const v of loop.slice(3)) record(loop[1], v);
-    if (done.some((w) => MOVES.has(w))) vars['#moved'] = '1';
+    if (done.some((w) => MOVES.has(w)) || (loop[0] === 'function' && REDEFINES.has(loop[1])) || (SETS_NAMES.has(loop[0]) && loop.some((w) => /(^|\W|^-v)PWD\b/.test(w)))) vars['#moved'] = '1';
     if (withWrites && done.some((w) => program(w) === 'git')) done.vars = { ...vars };
     if (done.length || done.writes) cmds.push(done);
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[a-z]*c[a-z]*$/i.test(done[k + 1] ?? ''));
-    if (shellAt >= 0 && done[shellAt + 2] !== undefined) sub(done[shellAt + 2]);
+    if (shellAt >= 0 && done[shellAt + 2] !== undefined) { sub(done[shellAt + 2]); done.script = cmds.at(-1); }
     const evalAt = done.indexOf('eval');
     if (evalAt >= 0) sub(done.slice(evalAt + 1).join(' '), false);
   };
@@ -4398,7 +4402,8 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     }
     if (withWrites && cases.at(-1) && /[()|\n]/.test(c)) {
       // A pattern of a case is no command, and its brackets are no subshell's (#638).
-      push();
+      const open = cases.length; push();
+      if (cases.length < open) continue; // it was esac: what ends its command is read as after any other
       if (c === ')') { cur = []; cases[cases.length - 1] = false; list = part = cmds.length; }
       if (c === '\n') { i = hereBodies(i + 1); lineStart = cmds.length; } else i++;
       continue;
@@ -4410,10 +4415,14 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if (cases.length && op.length > 1 && op[0] === ';') cases[cases.length - 1] = true;
       continue;
     }
+    if (c === '(' && /^\([ \t]*\)/.test(src.slice(i, i + 9))) { const [name, ...more] = unreserved(word === null ? cur : [...cur, word]); if (!more.length && REDEFINES.has(name)) vars['#moved'] = '1'; }
     if (withWrites && c === '(') { end(); edge(1); open(); i++; continue; }
     if (withWrites && c === ')') { end(); close(); edge(-1); i++; continue; }
     if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); i++; continue; }
     if (blank.test(c)) { push(); i++; continue; }
+    // As a command's argument a brace is a word like any other.
+    const lead = !withWrites || !unreserved(cur).length || (c === '{' && cur[0] === 'function');
+    if (withWrites && !lead && word === null && (c === '{' || c === '}') && ends.test(src[i + 1] ?? ' ')) { add(c); i++; continue; }
     if ((c === '{' || c === '}') && word === null && (withWrites && c === '}' ? /[\s;&|()<>]/ : /[\s;]/).test(src[i + 1] ?? ' ')) { end(); if (withWrites) { if (c === '{') open(); else close(); } i++; continue; }
     if (c === '{') { braces++; add(BRACE_OPEN); i++; continue; }
     if (c === ',' && braces > 0) { add(BRACE_COMMA); i++; continue; }
@@ -4421,6 +4430,8 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     add(c); i++;
   }
   if (withWrites) join(''); else end();
+  // Patterns to the end of the text: a case never closed, or a quoted word taken for one. What came after `in` is unread.
+  if (cases.at(-1)) throw new Error('a case with no esac');
   return cmds;
 }
 // Every reading worth checking: the command as it runs once, then once per value each assigned
@@ -4574,9 +4585,10 @@ function destOperands(prog, a) {
   return { into, pos };
 }
 // The words after sudo, env NAME=value, nohup and the other programs that only run the next one.
-// The folders they change to on the way go to `moves`, in order (#638).
-function unprefixed(words, moves = []) {
+// The folders they change to on the way go to `moves`, in order, and what env sets to `set` (#638).
+function unprefixed(words, moves = [], set = {}) {
   let w = words; let k = 0;
+  const assigns = (x) => { const m = /^([A-Za-z_]\w*)=([^]*)$/.exec(x); if (m) set[m[1]] = m[2]; return Boolean(m); };
   for (;;) {
     const p = k < w.length ? program(w[k]) : '';
     if (!Object.hasOwn(PREFIX_PROGRAMS, p)) break;
@@ -4584,8 +4596,8 @@ function unprefixed(words, moves = []) {
     k++;
     while (k < w.length) {
       const x = w[k];
-      if (p === 'env' && /^[A-Za-z_]\w*=/.test(x)) { k++; continue; }
-      if (x === '--') { k++; while (p === 'env' && /^[A-Za-z_]\w*=/.test(w[k] ?? '')) k++; break; }
+      if (p === 'env' && assigns(x)) { k++; continue; }
+      if (x === '--') { k++; while (p === 'env' && assigns(w[k] ?? '')) k++; break; }
       if (!x.startsWith('-')) break;
       // env -S splits its string into more of its own words: assignments, then the command.
       const split = p === 'env' && (x === '-S' ? w[k + 1] ?? '' : x.startsWith('-S') ? x.slice(2) : longIs(x, '--split-string', 3) ? (x.includes('=') ? x.slice(x.indexOf('=') + 1) : w[k + 1] ?? '') : null);
@@ -4935,19 +4947,20 @@ function writesOf(cmds, command, assigned) {
   // A cd to a folder that is not there leaves the shell where it is (#638). Only a plain relative path is looked up, and
   // only while no command before it can have made the folder; any other is read as if the cd worked.
   const missing = (d, before) => !/^[/~-]|[*?[\\]/.test(d) && !d.includes(DYN) && !path.isAbsolute(d) && dir !== null && fs.existsSync(dir) && !fs.existsSync(path.resolve(dir, d))
-    && !process.env.CDPATH && !Object.hasOwn(assigned, 'CDPATH') && before.every((c) => { const w = unprefixed(c); return !w.length || (w[0] !== 'mkdir' && FOLDER_COMPANIONS.has(program(w[0]))); });
-  const outer = []; let wrapped = null; let stays = null;
+    && !process.env.CDPATH && !Object.hasOwn(assigned, 'CDPATH') && before.every((c) => { const w = unprefixed(c); const p = program(w[0] ?? ''); return !w.length || (p !== 'mkdir' && FOLDER_COMPANIONS.has(p)); });
+  const outer = []; const wrapped = []; let stays = null;
   for (const [n, cmd] of cmds.entries()) {
-    // env -C moved its own command only; a list after a cd that failed is over at its ; or line's end.
-    if (wrapped) { dir = wrapped.dir; wrapped = null; }
-    if (stays && /^(;.*|&|\n)$/.test(cmds[n - 1].joined ?? '')) { dir = stays.dir; stays = null; }
-    if (cmd.subshell === 1) outer.push(dir);
-    else if (cmd.subshell === -1 && outer.length) dir = outer.pop(); // the ) of a case in $( ) may open none
+    // env -C moved its own command only, with the script a shell runs in it; a list after a cd that failed is over at
+    // its ;, its line's end or ||.
+    while (wrapped.length && (!wrapped.at(-1).script || wrapped.at(-1).script === cmds[n - 1])) dir = wrapped.pop().dir;
+    if (stays && /^(;.*|&|\n|\|\|)$/.test(cmds[n - 1].joined ?? '')) { dir = stays.dir; stays = null; }
+    if (cmd.subshell === 1) { outer.push({ dir, stays }); stays = null; }
+    else if (cmd.subshell === -1 && outer.length) ({ dir, stays } = outer.pop()); // the ) of a case in $( ) may open none
     for (const t of cmd.writes ?? []) at(t);
-    const moves = [];
-    const words = unprefixed(cmd, moves);
+    const moves = []; const envSets = {};
+    const words = unprefixed(cmd, moves, envSets);
     if (!words.length) continue;
-    if (moves.length) { wrapped = { dir }; for (const d of moves) dir = into(d, dir); }
+    if (moves.length) { wrapped.push({ dir, script: cmd.script }); for (const d of moves) dir = into(d, dir); }
     const prog = program(words[0]); const a = words.slice(1);
     const { words: run, script } = unrunner(words);
     if (script) { found.unknown.push(`the script ${prog} runs`); continue; }
@@ -5080,18 +5093,22 @@ function writesOf(cmds, command, assigned) {
         // Another repository's is, as a test sets one up; so is the user's own, which is outside every lane unless a
         // variable on the line puts its file in the repository (#638).
         if (sub !== 'config') continue;
-        const set = (name) => cmd.slice(0, Math.max(0, cmd.length - words.length)).findLast((w) => w.startsWith(`${name}=`))?.slice(name.length + 1) ?? cmd.vars?.[name];
+        const set = (name) => envSets[name] ?? cmd.vars?.[name];
         const { opts } = configOptions(ga); const wide = opts.some((w) => w.startsWith('--no-')) ? undefined : opts.findLast((w) => longIs(w, '--global') || longIs(w, '--system'));
         if (wide) {
           const named = set(longIs(wide, '--system') ? 'GIT_CONFIG_SYSTEM' : 'GIT_CONFIG_GLOBAL');
           if (named) at(named, base);
           else if (longIs(wide, '--global')) {
             if (set('HOME')) at(path.posix.join(set('HOME'), '.gitconfig'), base);
-            if (set('XDG_CONFIG_HOME')) at(path.posix.join(set('XDG_CONFIG_HOME'), 'git/config'), base);
+            // Git takes this one only when it is there and ~/.gitconfig is not.
+            const xdg = set('XDG_CONFIG_HOME') && path.posix.join(set('XDG_CONFIG_HOME'), 'git/config');
+            if (xdg && (xdg.includes(DYN) || exists(xdg, base)) && !exists(path.posix.join(set('HOME') ?? slashed(os.homedir()), '.gitconfig'), base)) at(xdg, base);
           }
           continue;
         }
-        // GIT_DIR counts beside the folder, not in its place: set without export it does not reach git.
+        // GIT_CONFIG is the file of a git config with no option that names one. It and GIT_DIR count beside the folder, not in
+        // its place: set without export they do not reach git.
+        if (set('GIT_CONFIG')) at(set('GIT_CONFIG'), base);
         for (const d of [gitDir ?? '.', ...(gitDir === null && set('GIT_DIR') ? [set('GIT_DIR')] : [])]) {
           const from = into(d, base);
           if (from === null) { found.unknown.push('the configuration of a repository'); continue; }

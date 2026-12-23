@@ -867,7 +867,7 @@ const lane638 = (dir) => {
 };
 test('scope on Bash (#638): a process id before a quote, a case in a subshell, and blanks bash does not split on', () => {
   const { dir } = repo();
-  const { named, passes } = lane638(dir);
+  const { why, named, passes } = lane638(dir);
   const T = T638;
   fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
   // $$ is the process id; the quote or the brace after it is one of its own.
@@ -877,10 +877,18 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
     `case x in\n  a)\n    ls\n    ;;\n  *)\n    rm ${T}\nesac`, `case x in a) cat <<EOF ;;\nit's\nEOF\n  b) rm ${T};; esac`, `case x in a) (cd test; ls);; esac; rm ${T}`, `case x in a) case y in b) (cd test);; esac;; c) rm ${T};; esac`]) named(command);
   for (const command of ['(cd test; case x in x) ls;; esac; rm App.java)', '(cd test; case x in x) ls;; (y) ls;; esac; rm App.java)', 'cd test; case x in rm) ls;; esac; rm App.java',
     '(cd test; case x in x) echo a;& y) ls;;& *) ls; esac; rm App.java)', 'cd test; echo case in; rm App.java']) passes(command);
+  // The line's end right after esac ends the case and its command, and so does a ).
+  const CASE = 'case x in\n  a) ls ;;\nesac';
+  for (const command of [`${CASE}\nrm ${T}`, `case x in a) ls;; esac\nrm ${T}`, `(cd test; case x in a) ls;; esac); rm ${T}`, `${CASE}\ncurl -o ${T} http://x`, `${CASE}\nX=${T}\ncat a > $X`]) named(command);
+  passes(`${CASE}\ncd test\nrm App.java`);
+  assert.ok(denied(bash(dir, ['scope', 'none'], `${CASE}\ngit reset --hard`, { agent_type: 'spec-auditor' })));
   // Bash splits words on a space, a tab and a line's end only.
   for (const blank of ['\f', '\v', '\xa0']) named(`echo x${blank}# y; rm ${T}`);
   // A quoted substitution before a live one hides nothing, and is none itself.
-  for (const command of [`cat <<< '\`'"$(rm ${T})"`, `cat <<< '$('"$(rm ${T})"`, `a=('$(' "$(rm ${T})")`, `a=(x # it's\n "$(rm ${T})")`, `echo \${x:-'$('"$(rm ${T})"}`, `echo "\${x:-'$(rm ${T})'}"`]) named(command);
+  for (const command of [`cat <<< '\`'"$(rm ${T})"`, `cat <<< '$('"$(rm ${T})"`, `a=('$(' "$(rm ${T})")`, `a=(x # it's\n "$(rm ${T})")`, `echo \${x:-'$('"$(rm ${T})"}`, `echo "\${x:-'$(rm ${T})'}"`,
+    `cat <<< "\${x:-"it's"}$(rm ${T})"`, `a=("\${x:-"it's"}" "$(rm ${T})")`]) named(command);
+  // A case never closed, or a quoted word taken for one, leaves the rest unread.
+  assert.match(why(`'case' x in y\nrm ${T}`), /too involved to read/);
   for (const command of [`a=('$(rm ${T})')`, `echo \${x:-'$(rm ${T})'}`]) passes(command);
 });
 
@@ -900,10 +908,18 @@ test('scope on Bash (#638): the folder a cd, env -C or sudo -D leaves the next c
   for (const command of [`mkdir test/new; cd test/new; rm ${T}`, `git clone x test/new; cd test/new; rm ${T}`, `cd "$GONE"; rm ${T}`, `CDPATH=/x; cd gone; rm ${T}`]) {
     assert.doesNotMatch(why(command), /(^|\s)src\/main\/App\.java is production code/, command);
   }
+  // The folder a failed cd left is its subshell's own, an argument { or } opens and closes nothing, and mkdir is mkdir by its path.
+  for (const command of [`(cd test; cd gone && ls); rm ${T}`, `x=$(cd test; cd gone && ls); rm ${T}`, `{ cd test; echo }; ls; } | cat; rm ${T}`, `{ cd test; echo { ; ls; } | cat; rm ${T}`, `function f { ls; }; { cd test; } | cat; rm ${T}`]) named(command);
+  passes('/bin/mkdir -p test/new; cd test/new; rm App.java');
+  // The list after a failed cd ends at a line's end after an assignment too, and at ||.
+  fs.mkdirSync(path.join(dir, 'test/old'), { recursive: true });
+  for (const command of [`(cd test && cd gone && ls); rm ${T}`, `cd test/gone && F=x.log\nrm ${T}`, `cd test/gone && F=x.log; rm ${T}`, `cd test/gone && ls || echo fail > ${T}`]) named(command);
+  for (const command of ['cd test/gone && rm a.java', 'cd test/old && F=x.log\nrm a.java', 'cd test/old && ls || rm a.java', 'cd test/gone || F=x && ls']) passes(command);
   // A wrapper that changes the folder does so for its own command only.
   for (const command of ['env -C src rm main/App.java', 'env --chdir=src rm main/App.java', 'env --chdir src rm main/App.java', 'env -iC src rm main/App.java', 'sudo -D src rm main/App.java', 'sudo --chdir=src rm main/App.java',
     'env -S "-C src rm main/App.java"', 'nice env -C src rm main/App.java']) assert.match(why(command), /App\.java is production code/, command);
-  named(`env -C test ls; rm ${T}`);
+  for (const command of [`env -C test ls; rm ${T}`, `env -C test sh -c 'ls'; rm ${T}`, `env -C test bash -c 'rm ../${T}'`, `sudo -D test sh -c 'rm ../${T}'`, `env -C test sh -c 'env -C .. rm ${T}'`, `env -C test sh -c 'env -C old ls; ls'; rm ${T}`]) named(command);
+  for (const command of ["env -C test sh -c 'rm App.java'", "env -C test sh -c 'env -C old ls; rm App.java'", "sudo -D test bash -c 'cd old; rm App.java'"]) passes(command);
   for (const command of ['env -C test rm App.java', 'sudo -u me -D test rm App.java', 'env -C test touch a.test.js']) passes(command);
   // An unquoted ~ is the home folder, which is outside the repository.
   const none = (command) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor' });
@@ -916,17 +932,26 @@ test('scope on Bash (#638): git files a variable moves, and pwd, git or PWD rede
   const { why, named, passes } = lane638(dir);
   const D = dir.replaceAll('\\', '/');
   for (const command of ['GIT_CONFIG_GLOBAL=.git/config git config --global a.b c', 'export GIT_CONFIG_GLOBAL=.git/config; git config --global a.b c', 'env GIT_CONFIG_GLOBAL=.git/config git config --global a.b c',
-    'GIT_CONFIG_SYSTEM=.git/config git config --system a.b c', `cd /; GIT_DIR=${D}/.git git config a.b c`, `cd /; env GIT_DIR=${D}/.git git config a.b c`, 'GIT_DIR=/tmp/x/.git; git config a.b c']) {
+    'GIT_CONFIG_SYSTEM=.git/config git config --system a.b c', `cd /; GIT_DIR=${D}/.git git config a.b c`, `cd /; env GIT_DIR=${D}/.git git config a.b c`, 'GIT_DIR=/tmp/x/.git; git config a.b c',
+    `cd /; GIT_CONFIG=${D}/.git/config git config a.b c`, 'env -S "GIT_CONFIG_GLOBAL=.git/config git config --global a.b c"']) {
     assert.match(why(command), /may not write .*\.git\/config/, command);
   }
-  for (const [command, f] of [['HOME=src git config --global a.b c', 'src/.gitconfig'], ['env HOME=src git config --global a.b c', 'src/.gitconfig'], ['XDG_CONFIG_HOME=src git config --global a.b c', 'src/git/config'],
+  for (const [command, f] of [['HOME=src git config --global a.b c', 'src/.gitconfig'], ['env HOME=src git config --global a.b c', 'src/.gitconfig'], 
     ['GIT_CONFIG_GLOBAL=src/a.ini git config --global a.b c', 'src/a.ini']]) assert.ok(why(command).includes(`${f} is production code`), `${command}: ${why(command)}`);
   for (const command of ['git config --global a.b c', 'HOME=/tmp/x git config --global a.b c', 'HOME="$T" git config --global a.b c', 'HOME=$(mktemp -d) git config --global a.b c', 'GIT_CONFIG_GLOBAL=/tmp/x git config --global a.b c',
     'GIT_CONFIG_GLOBAL=.git/config git config --global --get a.b']) passes(command);
+  // Git takes the file under XDG_CONFIG_HOME only when it is there and ~/.gitconfig is not.
+  passes('XDG_CONFIG_HOME=src git config --global a.b c');
+  fs.mkdirSync(path.join(dir, 'src/git'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/git/config'), '');
+  assert.ok(why('HOME=/tmp/no-such XDG_CONFIG_HOME=src git config --global a.b c').includes('src/git/config is production code'));
   // Redefined, they print what only the run can tell.
   const T = T638;
   for (const command of [`pwd() { echo /tmp; }; rm "$(pwd)/${T}"`, `function git { echo /tmp; }; rm "$(git rev-parse --show-toplevel)/${T}"`, `echo /tmp | { read PWD; rm "$PWD/${T}"; }`, `read -r PWD < f; rm "$PWD/${T}"`,
     `printf -v PWD x; rm "$PWD/${T}"`]) passes(command);
+  // Text that only speaks of it redefines nothing.
+  for (const command of [`grep -rn 'function git' src; rm "$(git rev-parse --show-toplevel)/${T}"`, `echo 'pwd() is a function'; rm "$PWD/${T}"`, `grep 'read PWD' a; rm "$PWD/${T}"`]) named(command);
+  for (const command of [`pwd () { echo /tmp; }\nrm "$(pwd)/${T}"`, `while read -r PWD; do rm "$PWD/${T}"; done < f`, `unset PWD; rm "$PWD/${T}"`]) passes(command);
   for (const command of [`git status; rm "$(pwd)/${T}"`, `read x < f; rm "$PWD/${T}"`, `(cat a); rm "$PWD/${T}"`]) named(command);
 });
 
