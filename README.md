@@ -1453,7 +1453,7 @@ A `cd` counts only for the commands it reaches: not from one part of a pipeline 
 (`cd test && npm test & rm a`), and not when the folder is missing (`cd gone; rm a` names `a`), unless a command before it may have made it.
 The `)` of a `case` pattern closes no subshell and no `$(...)`, nor does one in a here-document there; a `$(` that never closes is refused. An unquoted `~` is the home folder. After `pwd`, `git` or `PWD` is given another meaning on the
 line (`pwd() { ...; }`, `read PWD`), what they print is a value only the run can tell. Every word of a `for` loop is tried in its body, not only the last (`for f in src/a.js test/b.js; do rm $f; done`), nested loops in every
-combination. A loop of more than 512 words or combinations passes when what it writes does not depend on them, and is refused otherwise.
+combination. Loops with more than 512 words or combinations between them pass when what they write does not depend on which, and are refused otherwise.
 Still misread: `a || cd b` and a `cd` in one arm of a `case` are read as if they ran, so a write after them is judged in that folder;
 a variable set again in an `if`, in `( )` or after `||` has its new value from there on; and a write one arm of a `case` or an `if` guards
 (`case $f in src/*) ;; *) echo x >> $f;; esac`) is judged for every word of the loop.

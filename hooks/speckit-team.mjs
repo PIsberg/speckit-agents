@@ -937,8 +937,15 @@ if (event === 'PreToolUse' && agentKey && str(input.tool_name) && input.tool_nam
 // Compare paths the way the file system will resolve them: through symlinks of the part that exists,
 // and on Windows ignoring case and trailing dots and spaces in names (".GIT", ".git." are ".git").
 // real() resolves symlinks, junctions and 8.3 short names of the part that exists.
+// Kept for the call: a loop in a command asks for the same paths again and again (#638).
 function real(p) {
-  let base = path.resolve(p); const rest = [];
+  const at = path.resolve(p);
+  const known = real.known ??= new Map();
+  if (!known.has(at)) known.set(at, realOf(at));
+  return known.get(at);
+}
+function realOf(p) {
+  let base = p; const rest = [];
   while (!fs.existsSync(base) && path.dirname(base) !== base) { rest.unshift(path.basename(base)); base = path.dirname(base); }
   try { base = fs.realpathSync.native(base); } catch { /* keep the resolved path */ }
   return path.join(base, ...rest);
@@ -982,8 +989,11 @@ function isTeamFile(abs) {
 }
 // #636: the files of it the installer wrote, for every role: one of them, a folder that holds one, or a pattern that names
 // one. Installed in a repository, the team shares agents/ and skills/ with the project's own, which stay the implementer's.
-// `keeps`: a command that changes nothing in a folder it names (mkdir, git restore --staged).
+// `keeps`: true for a command that changes nothing in a folder it names (mkdir), 'index' for one that changes only git's
+// index (git restore --staged, git rm --cached), 'into' for a new file in the folder a pattern matches, so none of its name
+// need be there.
 function isInstalledFile(abs, keeps = false) {
+  if (keeps === 'index') return false;
   const c = canonical(abs); const t = canonical(TEAM_DIR);
   const names = [...TEAM_ROLES, 'patcher'].join('|');
   const of = (rel) => /^(settings(\.local)?\.json|hooks\.json|config\.toml)$/.test(rel) || /^(hooks\/speckit-|speckit-modules\/)/.test(rel)
@@ -991,7 +1001,7 @@ function isInstalledFile(abs, keeps = false) {
   if (c.startsWith(`${t}/`) && of(c.slice(t.length + 1))) return true;
   const glob = /[*?[]/.test(c);
   if (!glob && c !== t && !c.startsWith(`${t}/`)) return false; // not the folders above it: `cp -r lib/. .` and `git restore .` are everyday commands
-  if (!glob && keeps) return false;
+  if (!glob && keeps === true) return false;
   const entries = (rel) => { try { return fs.readdirSync(path.join(TEAM_DIR, rel)).map((n) => (rel ? `${rel}/${n}` : n)); } catch { return []; } };
   const held = ['', 'agents', 'hooks', 'skills', 'speckit-modules'].flatMap(entries).map((rel) => (process.platform === 'win32' ? rel.toLowerCase() : rel)).filter(of).map((rel) => `${t}/${rel}`);
   if (!glob) return held.some((f) => f.startsWith(`${c}/`));
@@ -1000,7 +1010,7 @@ function isInstalledFile(abs, keeps = false) {
   const hits = (parts, f) => new RegExp(`^${parts.join('/')}(/|$)`).test(f);
   // A pattern that goes on below an installed folder names what is in it, if anything there matches.
   const inside = (f) => { try { return fs.readdirSync(f, { recursive: true }).map((n) => canonical(path.join(f, String(n)))); } catch { return []; } };
-  return held.some((f) => hits(like, f) || (like.length > f.split('/').length && hits(like.slice(0, f.split('/').length), f) && inside(f).some((x) => hits(like, x))));
+  return held.some((f) => hits(like, f) || (like.length > f.split('/').length && hits(like.slice(0, f.split('/').length), f) && (keeps === 'into' || inside(f).some((x) => hits(like, x)))));
 }
 
 // #636: the folders another host reads a team from, the user's and this repository's. Function declarations, since the
@@ -4301,7 +4311,7 @@ function braceLeads(c, cur) {
 }
 // pwd, git or PWD given another meaning on the line, so what they print is not known (#638); an alias is one of MOVES.
 const REDEFINES = new Set(['pwd', 'git']);
-// The key beside the names in `assigned` that holds each for-loop, by its variable and words, with those words.
+// The key beside the names in `assigned` that holds each for-loop, by the loops around it, its variable and its words.
 const LOOPS = Symbol('loops');
 const SETS_NAMES = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts', 'let', 'printf']);
 // printf sets only what follows its -v; the rest is text it prints.
@@ -4380,7 +4390,9 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   };
   // Text the shell runs as a command (a substitution, sh -c, eval, a here-string to a shell) is
   // read as commands of its own, with the variables known at that point.
-  const sub = (inner, own = true) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); if (own) edge(-1); };
+  const inLoops = () => [...vars['#loops'] ?? [], ...blocks.flatMap((b) => b.loop ?? [])];
+  // `inSub`: the text of a $( ) or <( ), where bash ends a here-document at `EOF)` too.
+  const sub = (inner, own = true, inSub = false) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, { ...vars, '#sub': inSub ? '1' : undefined, '#loops': inLoops() }, withWrites)); if (own) edge(-1); };
   // Where a subshell starts (1) and ends (-1), as a command of no words: a cd inside it ends with it (#632).
   const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
   // The commands read since `from` ran in a shell of their own: a part of a pipeline, a list in the background (#638).
@@ -4418,7 +4430,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       else if (text[k] === '$' && text[k + 1] === '(') {
         const sum = arithmetic(text, k + 1);
         const [inner, after] = sum ?? balanced(text, k + 1, '(', ')');
-        if (sum) embedded(inner); else sub(inner);
+        if (sum) embedded(inner); else sub(inner, true, true);
         k = after - 1;
       } else if (text[k] === '`') { const e = text.indexOf('`', k + 1); sub(text.slice(k + 1, e < 0 ? undefined : e)); k = e < 0 ? text.length : e; }
     }
@@ -4435,14 +4447,15 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     const loop = unreserved(done);
     if (loop[0] === 'for' && loop[2] === 'in') {
       const words = loop.slice(3); for (const v of words) record(loop[1], v);
-      // One loop is its name and words: a reading may ask for one of them, and its body then has that.
-      const key = loop.slice(1).join('\0');
-      if (assigned) (assigned[LOOPS] ??= new Map()).set(key, new Set(words));
-      if (pin?.loops?.has(key)) vars[loop[1]] = pin.loops.get(key);
+      // One loop is its name and words, and the loops around it: a reading may ask for one word, and its body then has that.
+      const around = inLoops(); const key = [...around, ...loop.slice(1)].join('\0');
+      if (assigned) (assigned[LOOPS] ??= new Map()).set(key, { words: new Set(words), around });
+      if (blocks.length) blocks.at(-1).loop = key;
+      if (pin?.loops) vars[loop[1]] = pin.loops.get(key) ?? pin.other ?? vars[loop[1]];
     }
     if (done.some((w) => MOVES.has(w)) || (loop[0] === 'function' && REDEFINES.has(loop[1])) || (loop.some((w) => SETS_NAMES.has(w)) && setsPwd(unprefixed(loop)))) vars['#moved'] = '1';
     if (withWrites && done.some((w) => program(w) === 'git')) done.vars = { ...vars };
-    if (done.length || done.writes) { cmds.push(done); for (const h of heredocs) h.cmd ??= done; if (unread) unread.cmd ??= done; }
+    if (done.length || done.writes) { cmds.push(done); for (const h of heredocs) h.cmd ??= done; }
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[a-z]*c[a-z]*$/i.test(done[k + 1] ?? ''));
     if (shellAt >= 0 && done[shellAt + 2] !== undefined) { sub(done[shellAt + 2]); done.script = cmds.at(-1); }
     const evalAt = done.indexOf('eval');
@@ -4469,7 +4482,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if (sum) { embedded(sum[0]); add('0'); return sum[1]; }
       const [inner, after, closed] = balanced(src, i + 1, '(', ')');
       if (withWrites && !closed) throw new Error('a $( with no )');
-      sub(inner); add(printed(inner)); return after;
+      sub(inner, true, true); add(printed(inner)); return after;
     }
     if (c === '{') {
       const [inner, after, closed] = balanced(src, i + 1, '{', '}', quoted);
@@ -4500,19 +4513,27 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // and `...` still run unless the delimiter was quoted.
   const isShell = (cmd) => SHELLS.has(program(unprefixed(cmd)[0] ?? ''));
   const shellOnLine = () => cmds.slice(lineStart).some(isShell);
-  // Whether a shell reads the here-string that could not be read: its own command, or one further down its pipeline.
-  const unreadByShell = () => {
-    const rest = cmds.slice(Math.max(cmds.indexOf(unread.cmd), 0));
-    const last = rest.findIndex((cmd) => cmd.joined && !/^\|&?$/.test(cmd.joined));
-    return rest.slice(0, last < 0 ? undefined : last + 1).some(isShell);
+  // A here-string that could not be read matters where a shell on the line takes its commands from its input.
+  const readsInput = (cmd) => {
+    let [prog, ...a] = unprefixed(cmd);
+    if (program(prog ?? '') === 'busybox') [prog, ...a] = a;
+    if (!SHELLS.has(program(prog ?? ''))) return false;
+    for (let k = 0; k < a.length; k++) {
+      if (/^-[a-z]*c/i.test(a[k])) return false;
+      if (/^-[a-z]*s/.test(a[k])) return true;
+      if (/^[-+][a-z]*[oO]$|^--(rcfile|init-file)$/.test(a[k])) k++;
+      else if (!/^[-+]/.test(a[k])) return a[k].includes(DYN) || /^\/(dev|proc)\//.test(a[k]);
+    }
+    return true;
   };
+  const unreadByShell = () => cmds.slice(lineStart).some(readsInput);
   const hereBodies = (from) => {
     let j = from;
     const toShell = shellOnLine();
-    if (unread && unreadByShell()) throw unread.error;
+    if (unread && unreadByShell()) throw unread;
     if (!/^\|/.test(joined)) unread = null; // after a | the shell that reads it may be on the next line
     for (const h of heredocs) {
-      const { end: bodyEnd, next } = hereEnd(src, j, h);
+      const { end: bodyEnd, next } = hereEnd(src, j, h, Boolean(vars['#sub']));
       const body = src.slice(j, bodyEnd); const n = cmds.length;
       j = next;
       const own = toShell && h.cmd && SHELLS.has(program(unprefixed(h.cmd)[0] ?? ''));
@@ -4573,7 +4594,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if ((c === '<' || c === '>') && src[i + 1] === '(') {
         const [inner, after, closed] = balanced(src, i + 1, '(', ')');
         if (withWrites && !closed) throw new Error('a <( with no )');
-        sub(inner); i = after; continue;
+        sub(inner, true, true); i = after; continue;
       }
       if (word !== null && !quoted && /^\d+$/.test(word)) word = null; else push();
       let k = i; while (k < src.length && /[<>&|]/.test(src[k])) k++;
@@ -4597,7 +4618,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if (op === '<<<') {
         const n = cmds.length;
         // Text to any program but a shell: there it need not read as commands. The line's end says which it is.
-        try { sub(expanded(src.slice(from, k))); } catch (e) { unread = { error: e, cmd: null }; cmds.length = n; }
+        try { sub(expanded(src.slice(from, k))); } catch (e) { unread = e; cmds.length = n; }
       }
       if (withWrites && op.includes('>')) curWrites.push(expanded(src.slice(from, k)));
       if (withWrites && op === '<<') {
@@ -4648,7 +4669,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     add(c); i++;
   }
   if (withWrites) join(''); else end();
-  if (unread && unreadByShell()) throw unread.error;
+  if (unread && unreadByShell()) throw unread;
   // Patterns to the end of the text: a case never closed, or a quoted word taken for one. What came after `in` is unread.
   if (cases.length) throw new Error('a case with no esac');
   return cmds;
@@ -5151,25 +5172,29 @@ function bashWrites(command) {
   const found = writesOf([...shellCommands(command, null, assigned, 0, {}, true)], command, assigned);
   // That reading has each loop's last word. Read again for every other one, from the outer loop in, since an inner loop's
   // words may name the outer's variable (#638).
-  const loops = [...assigned[LOOPS] ?? []].filter(([, words]) => words.size > 1);
-  if (!loops.length) return found;
+  if (![...assigned[LOOPS] ?? []].some(([, loop]) => loop.words.size > 1)) return found;
   const read = (chosen, into = null) => shellCommands(command, { loops: chosen }, into, 0, {}, true);
   const readings = []; const MOST = 512;
-  const walk = (chosen) => {
+  const judged = ({ targets, unknown, tree }) => JSON.stringify([targets, unknown, tree]); // not where a find starts, which writes nothing
+  // Loops one after another are read one after another, with the others at their last word; only nested ones combine.
+  const walk = (chosen, inside) => {
     if (readings.length > MOST) return;
-    const names = {}; const cmds = read(chosen, names);
-    const next = [...names[LOOPS] ?? []].find(([key, words]) => words.size > 1 && !chosen.has(key));
-    if (!next) readings.push(cmds); else for (const w of next[1]) walk(new Map([...chosen, [next[0], w]]));
+    const names = {}; const cmds = read(chosen, names); const all = names[LOOPS] ?? new Map();
+    const several = (key) => all.get(key)?.words.size > 1;
+    const next = [...all].filter(([key, loop]) => several(key) && loop.around.findLast(several) === inside);
+    if (!next.length) readings.push(cmds);
+    for (const [key, loop] of next) for (const w of loop.words) walk(new Map([...chosen, [key, w]]), key);
   };
   walk(new Map());
   // More than are worth trying: fine where no write depends on a loop, which a word only the run can tell shows.
   if (readings.length > MOST) {
-    const any = writesOf([...read(new Map(loops.map(([key]) => [key, DYN])))], command, assigned);
-    if (JSON.stringify(any) !== JSON.stringify(found)) throw new Error(`a loop over more than ${MOST} words or combinations of them, whose writes depend on which`);
+    const cmds = shellCommands(command, { loops: new Map(), other: DYN }, null, 0, {}, true);
+    if (cmds.some((cmd) => (unprefixed(cmd)[0] ?? '').includes(DYN)) || judged(writesOf([...cmds], command, assigned)) !== judged(found)) throw new Error(`a loop over more than ${MOST} words or combinations of them, whose writes depend on which`);
   }
+  const seen = new Set(Object.keys(found).flatMap((k) => found[k].map((x) => k + JSON.stringify(x))));
   for (const cmds of readings) {
     const more = writesOf([...cmds], command, assigned);
-    for (const k of Object.keys(found)) if (Array.isArray(found[k])) found[k].push(...more[k].filter((x) => !found[k].some((y) => JSON.stringify(y) === JSON.stringify(x))));
+    for (const k of Object.keys(found)) for (const x of more[k]) { const id = k + JSON.stringify(x); if (!seen.has(id)) { seen.add(id); found[k].push(x); } }
   }
   return found;
 }
@@ -5237,7 +5262,7 @@ function writesOf(cmds, command, assigned) {
       if (dest === undefined) continue;
       if (prog === 'mv') sources.forEach((w) => at(w));
       if (prog === 'ln' && !sources.length && into === null) at(path.basename(dest));
-      else if (into !== null || sources.length > 1 || dest.endsWith('/') || isDir(dest)) sources.forEach((s) => at(path.join(dest, path.basename(s))));
+      else if (into !== null || sources.length > 1 || dest.endsWith('/') || isDir(dest)) sources.forEach((s) => at(path.join(dest, path.basename(s)), dir, 'into'));
       else at(dest);
     } else if (prog === 'sed' || prog === 'perl') inPlaceFiles(prog, a).forEach((w) => at(w));
     else if (prog === 'dd') a.filter((w) => w.startsWith('of=')).forEach((w) => at(w.slice(3)));
@@ -5319,11 +5344,12 @@ function writesOf(cmds, command, assigned) {
         if (made !== undefined) at(path.posix.join(made, '*'), base);
       }
       if (sub.includes(DYN)) found.unknown.push(`git ${shown(sub)}`);
-      else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base));
+      else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base, sub === 'rm' && optionWords(ga).some((o) => longIs(o, '--cached', 5)) && 'index'));
       else if (sub === 'restore') {
         if (ga.some((w) => longIs(w, '--pathspec-from-file', 13))) found.unknown.push('git restore --pathspec-from-file');
-        const index = ga.some((w) => /^-[mpqS]*S[mpqS]*$/.test(w) || longIs(w, '--staged', 5)) && !ga.some((w) => /^-[mpqSW]*W/.test(w) || longIs(w, '--worktree', 3));
-        positionals(ga, ['-s', '--source']).forEach((w) => at(w, base, index));
+        const opts = optionWords(ga, { valued: ['-s', '--source'] });
+        const index = opts.some((w) => /^-[mpqS]*S[mpqS]*$/.test(w) || longIs(w, '--staged', 5)) && !opts.some((w) => /^-[mpqSW]*W/.test(w) || longIs(w, '--worktree', 3));
+        positionals(ga, ['-s', '--source']).forEach((w) => at(w, base, index && 'index'));
       } else if (sub === 'checkout' && !ga.some((w) => /^(-b|-B|--orphan|--detach)$/.test(w))) {
         const sep = ga.indexOf('--');
         const pos = sep >= 0 ? ga.slice(sep + 1) : positionals(ga);
@@ -5746,9 +5772,12 @@ if (scopeBash) {
     const rel = repoRel(abs);
     return rel !== null && !inGitDir(abs) && !isInstalledFile(abs) && git(root, 'check-ignore', '-q', '--', rel) !== null;
   };
-  for (const t of found.targets) {
-    const why = laneProblem(actor, ruleArgs, t.abs, t.shown, true, t.keeps);
-    if (why && !ignored(t.abs)) deny(`${why} (The Bash command writes it; the hook read the command and did not run it.)`);
+  const outside = found.targets.flatMap((t) => { const why = laneProblem(actor, ruleArgs, t.abs, t.shown, true, t.keeps); return why ? [{ ...t, why }] : []; });
+  // Asked of git a hundred at a time, since a loop may name hundreds; one it did not list by the name given is asked alone.
+  const rels = outside.map((t) => repoRel(t.abs)).filter((rel) => rel !== null); const listed = new Set();
+  if (rels.length > 1) for (let k = 0; k < rels.length; k += 100) for (const l of (git(root, 'check-ignore', '--', ...rels.slice(k, k + 100)) ?? '').split('\n')) listed.add(l.trim());
+  for (const { abs, why } of outside) {
+    if (!(listed.has(repoRel(abs)) && !inGitDir(abs) && !isInstalledFile(abs)) && !ignored(abs)) deny(`${why} (The Bash command writes it; the hook read the command and did not run it.)`);
   }
   if (ruleArgs[0] === 'none' && found.unknown.length) {
     deny(`${actor} is a read-only role and writes no files: this command writes to ${found.unknown[0]}, which only the run can tell. `

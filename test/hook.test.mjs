@@ -920,20 +920,36 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   assert.match(why(`for i in ${many}; do rm src/$i; done`), /src\/w69 is production code/);
   named(`for f in ${many.replaceAll('w', 'test/w')} ${T} test/z.test.js; do rm $f; done`.replace(/test\/w\d+/g, '$&.test.js'));
   passes(`f=${T}; for f in test/a.test.js test/b.test.js; do rm $f; done`);
+  // Loops one after another are read one after another; only nested ones combine, and one of the same words elsewhere is another.
+  const words = (at, n) => Array.from({ length: n }, (_, k) => `${at}${k}.test.js`).join(' ');
+  for (const n of [25, 9]) passes(Array.from({ length: n === 25 ? 2 : 4 }, (_, k) => `for f in ${words(`test/${k}x`, n)}; do sed -i s/a/b/ $f; done`).join('\n'));
+  named(`${[0, 1, 2].map((k) => `for f in ${words(`test/${k}x`, 9)}; do sed -i s/a/b/ $f; done`).join('; ')}; for f in ${T} ${words('test/z', 9)}; do rm $f; done`);
+  for (const command of [`for d in src/main test; do for f in App.java b.test.js; do rm $d/$f; done; done; for f in App.java b.test.js; do echo $f; done`,
+    `for d in src/main test; do x=$(for f in App.java b.test.js; do rm $d/$f; done); done`, `for d in src/main test; do for i in 1; do for f in App.java b.test.js; do rm $d/$f; done; done; done`,
+    `for d in src/main test; do for i in 1 2; do ls; done; for f in App.java b.test.js; do rm $d/$f; done; done`]) named(command);
   // Past 512 combinations a loop that writes nothing it names passes, and one that does is refused rather than half read.
   const lots = Array.from({ length: 300 }, (_, k) => `test/w${k}`).join(' ');
-  for (const command of [`for d in ${lots}; do for f in a b; do echo $d/$f; done; done`, `for d in ${lots}; do for f in $d/a $d/b; do cat $f >> test/out.test.js; done; done`]) passes(command);
-  for (const command of [`for d in ${lots} src/main test; do for f in $d/App.java $d/b.test.js; do rm $f; done; done`, `for d in ${lots} src/main test; do for f in App.java b.test.js; do rm $d/$f; done; done`]) {
+  for (const command of [`for d in ${lots}; do for f in a b; do echo $d/$f; done; done`, `for d in ${lots}; do for f in $d/a $d/b; do cat $f >> test/out.test.js; done; done`, `for d in ${lots}; do for p in a b; do find $d -name "$p"; done; done`]) passes(command);
+  // A file git ignores is in no lane, in a loop as well.
+  fs.writeFileSync(path.join(dir, '.gitignore'), '*.o\n*.log\n');
+  passes(`for f in ${many}; do rm -f src/$f.o src/$f.log; done`);
+  assert.match(why('for f in a b c; do rm -f src/$f.o src/$f.c; done'), /src\/[abc]\.c is production code/);
+  fs.rmSync(path.join(dir, '.gitignore'));
+  for (const command of [`for d in ${lots} src/main test; do for f in $d/App.java $d/b.test.js; do rm $f; done; done`, `for d in ${lots} src/main test; do for f in App.java b.test.js; do rm $d/$f; done; done`,
+    `for d in ${lots} src/main test; do for f in $d/App.java test/x.test.js; do rm $f; done; done`, `for d in ${lots}; do for p in rm ls; do $p ${T}; done; done`]) {
     assert.match(why(command), /too involved to read \(a loop over more than 512/);
   }
   // Bash ends a here-document in $( ) at a line that goes on with the ) too.
   for (const command of ["git commit -m \"$(cat <<'EOF'\nfeat: it's x\nEOF)\"", 'echo "$(cat <<-EOF\n\thi\n\tEOF)"', 'x=$(cat <<EOF\nhi\nEOF )']) { passes(command); named(`${command}; rm ${T}`); }
+  // The text of a $( ) is read the same way: what follows the ) on that line runs.
+  for (const command of [`x=$( (cat <<EOF\nhi\nEOF) ; rm ${T} )`, `cat <( (cat <<EOF\nhi\nEOF) ; rm ${T} )`]) named(command);
   // What each of these leaves behind: the list after a here-document, a << in (( )), a word after a redirection, CRLF.
   passes('cd test/gone && bash <<EOF &&\nls\nEOF\n\nrm a.java');
   for (const command of [`x=$(ls; ((a<<2))\n); rm ${T}`, `x=$(< case cat in y); rm ${T}`, `cat <<EOF\r\nit's\r\nEOF\r\nrm ${T}`]) named(command);
   // A here-string that is no command matters only to a shell that reads it.
-  for (const command of ["node <<< 'console.log(\"$(\")' && bash -c 'ls'", "bash -c 'ls'; cat <<< 'it $('", "cat <<< 'it $(' | wc -l; bash test/a.sh"]) passes(command);
-  for (const command of ["ls && bash <<< 'rm x; echo $('", "bash <<< 'echo $('\nls", "cat <<< 'rm x; echo $(' | tee a.test.js | bash", "env -C test bash <<< 'echo $('"]) assert.match(why(command), /too involved to read/, command);
+  for (const command of ["node <<< 'console.log(\"$(\")' && bash -c 'ls'", "bash -c 'ls'; cat <<< 'it $('", "cat <<< 'it $(' | wc -l; bash test/a.sh", "cat <<< 'it $(' | bash -e test/a.sh"]) passes(command);
+  for (const command of ["ls && bash <<< 'rm x; echo $('", "bash <<< 'echo $('\nls", "cat <<< 'rm x; echo $(' | tee a.test.js | bash", "env -C test bash <<< 'echo $('", "bash <<< 'echo $('; cat <<< 'it $('", "cat <<< 'echo $(' | { ls; bash; }", "cat <<< 'echo $(' | (cd test; bash)",
+    "{ cat <<< 'echo $('; } | bash -s x", "cat <<< 'echo $(' | bash -x -o pipefail", "cat <<< 'echo $(' | busybox sh", "cat <<< 'echo $(' | bash -c 'ls; sh'"]) assert.match(why(command), /too involved to read/, command);
   // Two loops over one name, and a name given again in the body: each command has the word it runs with.
   passes(`for f in ${T} src/main/B.java; do cat $f; done; for f in test/a.test.js test/b.test.js; do rm $f; done`);
   passes(`for f in ${T} src/main/B.java; do f=test/a.test.js; rm $f; done`);

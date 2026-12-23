@@ -474,8 +474,8 @@ test('#636: no role writes the files of a team installed in the repository, by a
     assert.match(sh(`rm ${d}/hooks/speckit-team.mjs`), /belongs to the installed agent team/, `${d} ignored by git`);
     fs.rmSync(path.join(r.dir, '.gitignore'));
     for (const c of [`rm -rf ${d}/commands`, `rm -rf ${d}/skills/mine`, 'rm -rf build', 'rm *.log', 'rm */notes.log', 'rm -r */hooks', `rm ${d}/*/notes.md`, 'mkdir -p .', 'cp -r lib/. .', 'git restore .', `mkdir -p ${d}/skills/mine`, `mkdir -p ${d}/skills ${d}/agents ${d}/commands`, `mkdir -p ${d}/skills && cp -r docs/s ${d}/skills/s`,
-      `rm ${d}/skills/*/notes.md`, `git restore --staged ${d}/skills`]) assert.equal(sh(c), '', c);
-    for (const c of [`mkdir -p ${d}/skills/speckit-team/x`, `rm -rf ${d}/skills/`, `git restore ${d}/skills`, `git restore --staged --worktree ${d}/skills`, `git restore -SW ${d}/skills`]) assert.match(sh(c), /belongs to the installed agent team/, c);
+      `rm ${d}/skills/*/notes.md`, `git restore --staged ${d}/skills`, `git restore --staged ${d}/skills/speckit-team/SKILL.md`, `git rm -r --cached ${d}/skills`]) assert.equal(sh(c), '', c);
+    for (const c of [`mkdir -p ${d}/skills/speckit-team/x`, `rm -rf ${d}/skills/`, `git restore ${d}/skills`, `git restore --staged --worktree ${d}/skills`, `git restore -SW ${d}/skills`, `git rm -r ${d}/skills`, `git restore -s --staged ${d}/skills`, `cp docs/x.md ${d}/skills/speckit-tea?/`, `ln -s ../x ${d}/hook?`]) assert.match(sh(c), /belongs to the installed agent team/, c);
     if (d === '.codex') assert.match(sh(`echo x > ${d}/config.toml`), /belongs to the installed agent team/);
     for (const f of ['skills/mine/SKILL.md', 'agents/mine.md', 'agents/mine-hooks.json', 'commands/x.md']) assert.equal(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), '', `${d}/${f}`);
   }
