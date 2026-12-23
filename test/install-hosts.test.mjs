@@ -80,6 +80,39 @@ test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, 
   assert.match(next, /\$speckit-team/);
 });
 
+// #634: the user names the host's own models, one for every role and one more for the two that judge and plan. A plain
+// install still writes none (FR-005, the case above), and none is checked against the host's list.
+test('#634: --models names the host\'s own models on the installed agents, a plain rerun keeps them, and default takes them out', () => {
+  for (const [host, ext, line, a, b] of [['codex', 'toml', (m) => `model = "${m}"`, 'gpt-x.1', 'org/gpt-y:high'], ['antigravity', 'md', (m) => `model: ${m}`, 'flash', 'pro']]) {
+    const dir = path.join(tmp(), 'home');
+    const run = (...more) => { const r = install(['--host', host, `--${host}-dir`, dir, ...more]); assert.equal(r.status, 0, r.out); return r.out; };
+    const models = () => Object.fromEntries(AGENTS.map((r) => [r, read(dir, `agents/${r}.${ext}`).split(/\r?\n/).filter((l) => /^model\b/.test(l)).join()]));
+    const strong = ['architect', 'spec-auditor'];
+    const want = (first, second) => Object.fromEntries(AGENTS.map((r) => [r, line(strong.includes(r) ? second : first)]));
+    const none = Object.fromEntries(AGENTS.map((r) => [r, '']));
+    run(); const plain = tree(dir); assert.deepEqual(models(), none, host);
+    run('--models', `${a},${b}`); assert.deepEqual(models(), want(a, b), host);
+    // The line stands in the file's head, where the host reads it, not in the agent's text.
+    const text = read(dir, `agents/architect.${ext}`); assert.ok(text.indexOf(line(b)) < text.indexOf(ext === 'md' ? '\n---\n' : 'developer_instructions'), host);
+    const kept = tree(dir); run(); assert.deepEqual(tree(dir), kept, `${host}: a plain rerun changes nothing`);
+    run('--models', a); assert.deepEqual(models(), want(a, a), `${host}: one name goes on every role`);
+    run('--models', 'default'); assert.deepEqual(tree(dir), plain, `${host}: default is the plain install`);
+    run('--models', a); run('--uninstall'); assert.deepEqual(tree(dir), {}, host);
+  }
+});
+
+test('#634: a --models value that is no model name on the host, or a tier of Claude Code\'s, is refused before anything is written', () => {
+  for (const [host, values, said] of [['codex', [undefined, '--dry-run', 'fast', 'sonnet', 'x,opus', 'a,b,c', 'a b', 'x"', ',', 'a,'], /--models on codex takes/],
+    ['antigravity', [undefined, 'fast', 'gpt-x', 'flash,opus', 'flash,pro,pro'], /--models on antigravity takes .*inherit, flash or pro/]]) {
+    for (const value of values) {
+      const dir = path.join(tmp(), 'home');
+      const r = install(['--host', host, `--${host}-dir`, dir, '--models', ...(value === undefined ? [] : [value])]);
+      assert.equal(r.status, 1, `${host} ${value}: ${r.out}`); assert.match(r.out, said, `${host} ${value}`);
+      assert.ok(!fs.existsSync(dir), `${host} ${value}: nothing written`);
+    }
+  }
+});
+
 test('011 T009 FR-007: the roles manifest is each agent\'s frontmatter and Claude Code\'s settings gates, of the hook\'s build', () => {
   const dir = path.join(tmp(), 'codex-home');
   assert.equal(codex(dir).status, 0);

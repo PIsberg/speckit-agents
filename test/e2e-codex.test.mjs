@@ -25,7 +25,7 @@ const noCodex = hasCodex || process.env.SPECKIT_REQUIRE_CODEX === '1' ? false : 
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, stdio: 'ignore' });
 // A Spec Kit repo with an active feature, and the team installed for Codex in a home of its own.
-function setup() {
+function setup({ models = null } = {}) {
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sk-e2ec-')));
   const repo = path.join(tmp, 'repo');
   const home = path.join(tmp, 'codex-home');
@@ -42,7 +42,7 @@ function setup() {
   write('src/app.js', 'export const app = 1;\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'init');
-  execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'codex', '--codex-dir', home], { stdio: 'ignore' });
+  execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'codex', '--codex-dir', home, ...(models ? ['--models', models] : [])], { stdio: 'ignore' });
   if (process.env.SPECKIT_E2E_NO_HOOK === '1') fs.writeFileSync(path.join(home, 'hooks', 'speckit-team.mjs'), 'process.exit(0);\n');
   return { repo, home, hook: path.join(home, 'hooks', 'speckit-team.mjs'), write };
 }
@@ -254,6 +254,19 @@ test('011 T022 FR-026: on Codex, what the start hook hands a role is in the role
   const r = await session(s, { [MAIN]: [launch('implementer', 'e2e impl'), waitFor(), say('Main done.')], 'e2e impl': [say('Nothing to do.\nRESULT: GREEN')] });
   assert.ok(r.requests['e2e impl'][0], story(r));
   assert.match(shown(r.requests['e2e impl'][0]), /Repository commands \(speckit-team[^\n]*\n- npm test: node --test e2e-codex-marker/, story(r));
+});
+
+// #634: the model line --models writes on an agent is the one its requests ask for; the main session keeps its own, and
+// with no --models a role runs on the session's.
+test('#634: on Codex, a role installed with --models sends its requests on the model named for it', { skip: noCodex, timeout: 330_000 }, async () => {
+  const script = () => ({ [MAIN]: [launch('implementer', 'e2e impl'), waitFor(), launch('architect', 'e2e arch'), waitFor(), say('Main done.')], 'e2e impl': [say('Nothing to do.\nRESULT: GREEN')], 'e2e arch': [say('Nothing to plan.')] });
+  const models = (r) => Object.fromEntries(Object.entries(r.requests).map(([k, v]) => [k, [...new Set(v.map((q) => q.model))].join()]));
+  for (const [named, impl, arch] of [['gpt-role,gpt-plan', 'gpt-role', 'gpt-plan'], [null, 'e2e-model', 'e2e-model']]) {
+    const s = setup({ models: named });
+    recordPass(s);
+    const r = await session(s, script());
+    assert.deepEqual(models(r), { [MAIN]: 'e2e-model', 'e2e impl': impl, 'e2e arch': arch }, story(r));
+  }
 });
 
 // #626: Codex cuts the middle out of a hook's context of more than about 10,000 characters ("…N tokens truncated…", 9,017

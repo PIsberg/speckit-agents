@@ -186,7 +186,7 @@ A user installs for one host, then a second, then removes one. Each uninstall re
 - **FR-002**: For each host the installer MUST write the nine agents, the three skills and the hook scripts into that host's own locations, in that host's own formats, generated from the same `agents/` and `skills/` sources, so a role's prompt has one source.
 - **FR-003**: The installer MUST keep the constitution's install rules on every host: idempotent, never overwriting a file it did not write without `--force`, validating before writing, and an uninstall that removes every addition and nothing else.
 - **FR-004**: The installer MUST merge its hook entries into a host's existing hook configuration and MUST leave the user's own entries unchanged.
-- **FR-005**: Installed roles on the new hosts MUST carry no model name, so each role runs on the model the user's host is set to.
+- **FR-005**: Installed roles on the new hosts MUST carry no model name, so each role runs on the model the user's host is set to, unless the user names the host's own models with `--models` (#634, 2026-12-23); the installer MUST ship no model name of another host.
 
 **Holding the rules**
 
@@ -225,7 +225,7 @@ A user installs for one host, then a second, then removes one. Each uninstall re
 ### Scope
 
 - **In**: Codex and Antigravity; the pipeline with subagents (`/speckit-team`, including `--security`, `--load-test`, `--project`, `--team <roles>` and the `build` and `lite` presets), `--team noagents`, `/speckit-patch` and `/speckit-triage`.
-- **Out, each with a follow-up issue**: `--team skill-agents` and `--team hybrid` on the new hosts, since both rely on hooks declared in a skill, which neither host was shown to have; `install.mjs --models`, since roles on the new hosts carry no model name (FR-005) and its `fast` tier needs a rewritten launch, which Codex ignores; `--side-by-side`, since a launch isolated in a worktree is measured on neither host; the board mod, a Claude Code plugin the owner has already marked for retirement; Gemini CLI; project-level installs, until a user-level install works.
+- **Out, each with a follow-up issue**: `--team skill-agents` and `--team hybrid` on the new hosts, since both rely on hooks declared in a skill, which neither host was shown to have; `install.mjs --models`, since roles on the new hosts carry no model name (FR-005) and its `fast` tier needs a rewritten launch, which Codex ignores (built since for the user's own model names, without `fast`: #634); `--side-by-side`, since a launch isolated in a worktree is measured on neither host; the board mod, a Claude Code plugin the owner has already marked for retirement; Gemini CLI; project-level installs, until a user-level install works.
 - **Delivery**: a chain of pull requests: the constitution amendment and the shared translation with Claude Code unchanged; then Codex; then Antigravity. Each merges on its own and leaves the previous hosts working.
 
 ### Key Entities

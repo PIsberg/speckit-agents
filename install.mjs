@@ -9,7 +9,10 @@
 //   node install.mjs --host codex    install for Codex CLI instead (experimental, feature 011): nine agents as
 //                                    agents/<role>.toml, the three skills, the hook scripts and its entries in
 //                                    hooks.json, into $CODEX_HOME or ~/.codex. Takes --uninstall, --dry-run and
-//                                    --force; the board, fork and model options are Claude Code's and are refused
+//                                    --force; the board and fork options are Claude Code's and are refused.
+//                                    --models NAME puts that model of the host's own on every agent, NAME,NAME2 the
+//                                    second one on architect and spec-auditor, and default none, so that they run
+//                                    on the session's; later reruns keep it (#634)
 //   node install.mjs --host codex --codex-dir D   target D instead
 //   node install.mjs --host antigravity
 //                                    install for Antigravity CLI instead (experimental, feature 011): nine agents as
@@ -128,10 +131,6 @@ if (dirArg >= 0 && (!argv[dirArg + 1] || argv[dirArg + 1].startsWith('--'))) {
 // #429: the model tier. The hook reads it from the manifest (`fast`), so its names are a contract with the hook.
 const MODEL_TIERS = ['default', 'sonnet', 'opus', 'fast'];
 const modelsAt = argv.indexOf('--models');
-if (modelsAt >= 0 && !MODEL_TIERS.includes(argv[modelsAt + 1])) {
-  console.error(`ERROR: --models takes one of ${MODEL_TIERS.join(', ')}.`);
-  process.exit(1);
-}
 // 011: the assistant to install for. Claude Code unless --host names another; each host has its own folder option.
 const HOSTS = ['claude', 'codex', 'antigravity'];
 const hostAt = argv.indexOf('--host');
@@ -140,6 +139,22 @@ if (hostAt >= 0 && !HOSTS.includes(argv[hostAt + 1])) {
   process.exit(1);
 }
 const host = hostAt >= 0 ? argv[hostAt + 1] : 'claude';
+if (modelsAt >= 0 && host === 'claude' && !MODEL_TIERS.includes(argv[modelsAt + 1])) {
+  console.error(`ERROR: --models takes one of ${MODEL_TIERS.join(', ')}.`);
+  process.exit(1);
+}
+// #634: another host's models are named by the user, not mapped from the tiers here, which would go stale with its
+// list: one for every role, or two, the second for the roles that run on opus in Claude Code. Antigravity's agent file
+// takes three names (research.md R14); Codex takes any its provider has, so a wrong one is found at the role's launch.
+const HOST_MODEL = { codex: /^[A-Za-z0-9][\w.:/-]*$/, antigravity: /^(inherit|flash|pro)$/ };
+const STRONG_ROLES = ['architect', 'spec-auditor'];
+const hostModels = (value) => (value === 'default' ? [] : value.split(','));
+const goodHostModels = (value) => typeof value === 'string' && hostModels(value).length <= 2
+  && hostModels(value).every((m) => HOST_MODEL[host].test(m) && !MODEL_TIERS.includes(m));
+if (modelsAt >= 0 && host !== 'claude' && !goodHostModels(argv[modelsAt + 1])) {
+  console.error(`ERROR: --models on ${host} takes default, or ${host === 'codex' ? 'the name of a Codex model' : 'one of inherit, flash or pro'} for every role, and after a comma a second one for ${STRONG_ROLES.join(' and ')}. ${MODEL_TIERS.slice(1).join(', ')} are Claude Code's. Nothing was written.`);
+  process.exit(1);
+}
 const hostDirAt = Object.fromEntries(HOSTS.slice(1).map((h) => [h, argv.indexOf(`--${h}-dir`)]));
 for (const [h, i] of Object.entries(hostDirAt)) {
   const problem = i < 0 ? null : !argv[i + 1] || argv[i + 1].startsWith('--') ? 'needs a directory' : host !== h ? `goes with --host ${h}` : null;
@@ -157,7 +172,7 @@ if (unknown !== undefined) {
 }
 // The options that are Claude Code's own: on another host each would be accepted and do nothing.
 const CLAUDE_ONLY = { '--board': 'the board mod is a Claude Code plugin', '--no-board': 'the board mod is a Claude Code plugin', '--fork': 'fork subagents are a Claude Code setting',
-  '--no-fork': 'fork subagents are a Claude Code setting', '--models': 'an agent on another host carries no model: it runs on the one that host is set to', '--claude-dir': 'it names a Claude Code folder' };
+  '--no-fork': 'fork subagents are a Claude Code setting', '--claude-dir': 'it names a Claude Code folder' };
 const misplaced = host === 'claude' ? undefined : Object.keys(CLAUDE_ONLY).find((f) => argv.includes(f));
 if (misplaced) {
   console.error(`ERROR: ${misplaced} does not go with --host ${host}: ${CLAUDE_ONLY[misplaced]}. Nothing was written.`);
@@ -834,11 +849,11 @@ function agyTools(role, head) {
   if (unknown || !tools.length) throw new Error(`agents/${role}.md: ${unknown ? `the tool ${unknown} has no Antigravity name here` : 'no tools line'}`);
   return [...new Set(tools.map((t) => names[t]))];
 }
-function agyAgent(role, text, hookFile) {
+function agyAgent(role, text, hookFile, model) {
   const { head, description, body } = agentParts(role, text);
   if (/: | #|^['"&*[{>|%@`]/.test(description)) throw new Error(`agents/${role}.md: its description needs quotes in YAML`);
   return ['---', `# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name: ${role}`, `description: ${description}`,
-    'tools:', ...agyTools(role, head).map((t) => `  - ${t}`), 'mainAgent: false', 'hooks:', `  - ./${role}-hooks.json`, '---',
+    ...(model ? [`model: ${model}`] : []), 'tools:', ...agyTools(role, head).map((t) => `  - ${t}`), 'mainAgent: false', 'hooks:', `  - ./${role}-hooks.json`, '---',
     renderFor(host, body, hookFile, hostAgentNote()), ''].join('\n');
 }
 // A skill for Antigravity, by file name. A typed skill is inlined and cut after 24,000 bytes (R29), and one read_file gives
@@ -863,13 +878,14 @@ ${note}`,
   };
 }
 // An agent as Codex reads one: agents/<role>.toml with a name, a description and the body as developer instructions,
-// in a literal string, which TOML copies as written. No model: the role runs on the one Codex is set to (FR-005).
-function tomlAgent(role, text, hookFile) {
+// in a literal string, which TOML copies as written. No model unless --models names one (#634): the role runs on the one
+// Codex is set to (FR-005).
+function tomlAgent(role, text, hookFile, model) {
   const { description, body: source } = agentParts(role, text);
   const body = renderFor(host, source, hookFile, hostAgentNote());
   if (body.includes("'''")) throw new Error(`agents/${role}.md holds ''', which a TOML literal string cannot carry`);
   return [`# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name = ${JSON.stringify(role)}`,
-    `description = ${JSON.stringify(description)}`, `developer_instructions = '''`, body, "'''", ''].join('\n');
+    `description = ${JSON.stringify(description)}`, ...(model ? [`model = ${JSON.stringify(model)}`] : []), `developer_instructions = '''`, body, "'''", ''].join('\n');
 }
 function installHost() {
   const agy = host === 'antigravity';
@@ -1025,6 +1041,9 @@ function installHost() {
     console.error(`ERROR: Node ${process.versions.node} found; the hooks need Node 26 or newer.`);
     process.exit(1);
   }
+  // A plain rerun keeps the models an earlier one named; a record that holds none, or something else, names none.
+  const models = modelsAt >= 0 ? argv[modelsAt + 1] : goodHostModels(record?.models) ? record.models : 'default';
+  const modelOf = (role) => { const [first, second = first] = hostModels(models); return STRONG_ROLES.includes(role) ? second : first; };
   // Rendered before anything is written, so a source that cannot be rendered writes nothing.
   const rendered = new Map();
   try {
@@ -1037,7 +1056,7 @@ function installHost() {
         for (const [name, body] of Object.entries(agySkill(skill, text, hookFile, full.split(path.sep).join('/')))) rendered.set(name === 'FULL.md' ? full : dst, body);
         continue;
       }
-      rendered.set(dst, role ? (agy ? agyAgent : tomlAgent)(role, text, hookFile) : (skill ? renderFor(host, text, hookFile, hostSkillNote(hookFile)) : text.replaceAll('{{HOOK}}', hookFile)).replace(MARKER, STAMPED));
+      rendered.set(dst, role ? (agy ? agyAgent : tomlAgent)(role, text, hookFile, modelOf(role)) : (skill ? renderFor(host, text, hookFile, hostSkillNote(hookFile)) : text.replaceAll('{{HOOK}}', hookFile)).replace(MARKER, STAMPED));
       if (agy && role) rendered.set(roleHooksFile(role), roleHooks(role));
     }
     rendered.set(rolesFile, `${JSON.stringify(rolesManifest(agentTexts), null, 1)}\n`);
@@ -1086,7 +1105,7 @@ function installHost() {
   const files = agy ? { files: Object.fromEntries([...rendered].filter(([dst]) => path.dirname(dst) === at('agents'))
     .map(([dst, text]) => [relOf(dst), createHash('sha256').update(text).digest('hex')])) } : {};
   write(recordFile, `${JSON.stringify({ managedBy: MARKER, build: BUILD, version: VERSION, host, createdDirs,
-    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: agy ? alwaysOn : ENTRIES.map(group), ...files, checkedOn }, null, 2)}\n`);
+    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: agy ? alwaysOn : ENTRIES.map(group), ...files, ...(models === 'default' ? {} : { models }), checkedOn }, null, 2)}\n`);
 
   if (!dryRun) {
     // Run the installed hook as the host will. Outside a Spec Kit repo it must exit 0 with nothing to say, which
