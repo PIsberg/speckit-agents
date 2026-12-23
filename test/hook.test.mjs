@@ -862,7 +862,7 @@ test('scope on Bash (#632): a write is read after then, do and !, in (( )) and $
 const T638 = 'src/main/App.java';
 const lane638 = (dir) => {
   const why = (command) => whyDenied(bash(dir, ['scope', 'tests'], command, { agent_type: 'test-writer' })) || 'allowed';
-  return { why, named: (command) => assert.match(why(command), /src\/main\/App\.java is production code/, command),
+  return { why, named: (command) => assert.match(why(command), /(^|\s)src\/main\/App\.java is production code/, command),
     passes: (command) => assert.equal(why(command), 'allowed', command) };
 };
 test('scope on Bash (#638): a process id before a quote, a case in a subshell, and blanks bash does not split on', () => {
@@ -882,6 +882,24 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   for (const command of [`${CASE}\nrm ${T}`, `case x in a) ls;; esac\nrm ${T}`, `(cd test; case x in a) ls;; esac); rm ${T}`, `${CASE}\ncurl -o ${T} http://x`, `${CASE}\nX=${T}\ncat a > $X`]) named(command);
   passes(`${CASE}\ncd test\nrm App.java`);
   assert.ok(denied(bash(dir, ['scope', 'none'], `${CASE}\ngit reset --hard`, { agent_type: 'spec-auditor' })));
+  // A pattern in brackets or quotes is a pattern, esac too.
+  for (const command of [`(cd test; case x in (esac) ls;; x) ls;; esac; rm App.java); rm ${T}`, `(cd test; case x in 'esac') ls;; x) ls;; esac); rm ${T}`, `(cd test; case x in "es"ac|x) ls;; esac); rm ${T}`]) named(command);
+  // A { opens a group after time, coproc NAME and function NAME; a } closes one right after fi, done, esac or ]].
+  for (const command of [`time { rm ${T}; }`, `time -p { rm ${T}; }`, `coproc N { rm ${T}; }`, `coproc { rm ${T}; }`, `! time { rm ${T}; }`, `if true; then function f { rm ${T}; }; f; fi`,
+    `{ cd test; if true; then ls; fi } | cat; rm ${T}`, `{ cd test; for f in a; do ls; done } | cat; rm ${T}`, `{ cd test; case x in x) ls;; esac } | cat; rm ${T}`, `{ cd test; [[ -n a ]] } | cat; rm ${T}`,
+    `{ cd test; if a; then if b; then ls; fi fi } | cat; rm ${T}`, `(cd test; case x in x) case y in y) ls;; esac esac); rm ${T}`]) named(command);
+  assert.match(why('nice { ls'), /too involved to read/);
+  for (const command of [`time if rm ${T}; then ls; fi`, `time -p for f in ${T}; do rm $f; done`, `time ! rm ${T}`, `{ cd test; time if ls; then ls; fi; } | cat; rm ${T}`]) named(command);
+  // A case in $( ): the ) of a pattern ends no substitution.
+  for (const command of ['os=$(case "$(uname)" in Darwin) echo mac;; *) echo nix;; esac); echo $os', 'echo "$(case x in x) echo hi;; esac)"', 'x=$(if true; then case in in (in) ls;; esac; fi); ls', 'x=$(case a in\n  a) (ls) ;;\n  b) ls # it)s\n  ;;\nesac\n); ls',
+    'x=$(cat a | case b in b) case c in c) ls;; esac;; esac); ls', 'diff <(case x in x) ls;; esac) a', 'a=(case x in y); ls', 'x=$(echo case x in); ls', "x=$(echo 'case' in); ls"]) passes(command);
+  for (const command of [`x=$(case x in x) ls;; esac); rm ${T}`, `x=$(case x in x) rm ${T};; esac)`, `x=$(case x in a) ls;; (b|c) ls; rm ${T};; esac)`, `a=(case x in y); rm ${T}`, `x=$(echo case x in); rm ${T}`, `echo "$(case x in x) echo hi;; esac)"; rm ${T}`,
+    `x=$(case a in # it)s\n  a) ls;; # b)\n  esac); rm ${T}`, `x=$(case a in \\\n  a) ls;; \\\nesac); rm ${T}`]) named(command);
+  passes('x=$(case a in # it)s\n  a) ls;; # b)\n  esac\n); ls');
+  // A here-document is read as commands by a shell behind env or nice too.
+  for (const command of [`env bash <<EOF\nrm ${T}\nEOF`, `env -C test bash <<EOF\nrm ../${T}\nEOF`, `env -C test bash <<EOF\nls\nEOF\nrm ${T}`]) named(command);
+  passes('env -C test bash <<EOF\nrm App.java\nEOF');
+  for (const command of [`env -C test bash <<EOF\nls\nEOF\n: & rm ${T}`, `env -C test bash <<EOF\nls\nEOF\nls | cat; rm ${T}`, `rm $(case a in a) ls;; # b\n  esac) ${T}`, `rm $(case a in (a|b) ls;; esac) ${T}`]) named(command);
   // Bash splits words on a space, a tab and a line's end only.
   for (const blank of ['\f', '\v', '\xa0']) named(`echo x${blank}# y; rm ${T}`);
   // A quoted substitution before a live one hides nothing, and is none itself.
@@ -904,7 +922,8 @@ test('scope on Bash (#638): the folder a cd, env -C or sudo -D leaves the next c
   for (const command of ['cd test && ls | cat; rm App.java', 'cd test && ls | cat && rm App.java', 'ls & cd test; rm App.java', 'cd test; ls & rm App.java', 'if cd test; then ls | cat; fi; rm App.java',
     'cd test &&\n rm App.java', 'cd test || exit 1\nrm App.java', '{ cd test; ls | cat; }; rm App.java', 'cd test; npm test 2>&1 | tee out.log; rm App.java']) passes(command);
   // A cd to a folder that is not there leaves the shell where it was, unless something before it may have made it.
-  for (const command of [`cd gone; rm ${T}`, `cd gone\nrm ${T}`, `cd gone || true; rm ${T}`, `cd gone && ls; rm ${T}`, `echo a; cd gone; rm ${T}`]) named(command);
+  for (const command of [`cd gone; rm ${T}`, `cd gone\nrm ${T}`, `cd gone || true; rm ${T}`, `cd gone && ls; rm ${T}`, `echo a; cd gone; rm ${T}`,
+    `bash -c 'cd gone; rm ${T}'`, `export G=1; cd gone; rm ${T}`, `touch test/a; cd gone; rm ${T}`]) named(command);
   for (const command of [`mkdir test/new; cd test/new; rm ${T}`, `git clone x test/new; cd test/new; rm ${T}`, `cd "$GONE"; rm ${T}`, `CDPATH=/x; cd gone; rm ${T}`]) {
     assert.doesNotMatch(why(command), /(^|\s)src\/main\/App\.java is production code/, command);
   }
@@ -948,9 +967,11 @@ test('scope on Bash (#638): git files a variable moves, and pwd, git or PWD rede
   // Redefined, they print what only the run can tell.
   const T = T638;
   for (const command of [`pwd() { echo /tmp; }; rm "$(pwd)/${T}"`, `function git { echo /tmp; }; rm "$(git rev-parse --show-toplevel)/${T}"`, `echo /tmp | { read PWD; rm "$PWD/${T}"; }`, `read -r PWD < f; rm "$PWD/${T}"`,
-    `printf -v PWD x; rm "$PWD/${T}"`]) passes(command);
+    `printf -v PWD x; rm "$PWD/${T}"`, `command read -r PWD < f; rm "$PWD/${T}"`, `builtin printf -v PWD x; rm "$PWD/${T}"`, `command unset PWD; rm "$PWD/${T}"`]) passes(command);
   // Text that only speaks of it redefines nothing.
-  for (const command of [`grep -rn 'function git' src; rm "$(git rev-parse --show-toplevel)/${T}"`, `echo 'pwd() is a function'; rm "$PWD/${T}"`, `grep 'read PWD' a; rm "$PWD/${T}"`]) named(command);
+  for (const command of [`grep -rn 'function git' src; rm "$(git rev-parse --show-toplevel)/${T}"`, `echo 'pwd() is a function'; rm "$PWD/${T}"`, `grep 'read PWD' a; rm "$PWD/${T}"`,
+    `printf 'PWD: %s\\n' "$PWD"; rm "$PWD/${T}"`, `printf '%s' PWD; rm "$(pwd)/${T}"`, `printf -v X PWD; rm "$PWD/${T}"`]) named(command);
+  passes(`printf -vPWD x; rm "$PWD/${T}"`);
   for (const command of [`pwd () { echo /tmp; }\nrm "$(pwd)/${T}"`, `while read -r PWD; do rm "$PWD/${T}"; done < f`, `unset PWD; rm "$PWD/${T}"`]) passes(command);
   for (const command of [`git status; rm "$(pwd)/${T}"`, `read x < f; rm "$PWD/${T}"`, `(cat a); rm "$PWD/${T}"`]) named(command);
 });
