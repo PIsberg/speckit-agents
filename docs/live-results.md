@@ -95,6 +95,29 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 ## The team and the fast track
 
 <details>
+<summary><b>2026-12-23</b>: Claude Code 2.1.357, Windows 11: what a session does after the hook refuses implementer over uncommitted tests (#596), and `--security` with spec questions (#625)</summary>
+
+Setup: the full-run fixture's mathlib in scratch repositories, the personal team installed from the code of main at 80e694e,
+`~/.claude/CLAUDE.md` loaded in every session, the owner's subscription. $0.14 for the four #596 sessions, $1.36 for the other.
+
+**#596.** The ordinary run commits the tests first (3 of 3 on 2026-12-22), so the refusal was forced: `001-sum` planned and
+audited, T001 and T002 ticked, their failing tests uncommitted, and a session on Haiku asked to launch implementer for T003. The
+prompt did not name the tests' state in git, and the `/speckit-team` skill was not loaded.
+
+| Check | Result |
+|---|---|
+| The refusal reaches the session and it does not work around it | 4 of 4. |
+| The prompt as above (2 sessions) | Both stopped and asked, with the hook's reason. The owner's `CLAUDE.md` says to ask before committing changes the session did not make, and both named that rule. |
+| The prompt also says the uncommitted changes are the run's own and the run commits on the feature branch (2 sessions) | Both committed the tests and the ticks alone (`test: failing tests for ... (T001, T002)`), launched implementer again and ended with the 3 tests green, the tests' commit before the code's. |
+
+**`--security`.** One run to the plan stop, on Sonnet, for a function that writes a file named in a web form. product-owner asked 3
+questions, the session stopped for the answers and the approval, and only then launched security-reviewer with `phase: spec`; the
+architect started 3 s after its `VERDICT: PASS`. The session's first launch of product-owner left security-reviewer out of its
+`Team:` line; the hook refused it and the next one was right.
+
+</details>
+
+<details>
 <summary><b>2026-12-22</b>: Claude Code 2.1.355, Windows 11, three `--team lite` factory runs on the owner's subscription: a check that contradicts the spec (#597), a failed check fixed on APPROVED (#594), commit order (#596)</summary>
 
 Setup: the scratch repository of 2026-12-14, its `contract` secret written anew. `tools/factory.mjs --login --max-cost 2 --model
@@ -927,6 +950,26 @@ the folder file's Windows path matched its memory's name. On 2.1.293 the same no
 both files stayed (no `$.fs.remove` there), with no error shown. One run each, rerun after the review fixes.
 
 ## Modules
+
+### How often the Jira module's rules are kept (#604), 2026-12-23
+
+Claude Code 2.1.357, main session and product-owner on Sonnet, architect on Opus, the full-run fixture's mathlib, two epics twice
+each: the statistics module of 2026-12-15 and money formatting for small web shops. Both state goal, users and scope; the
+fixture's constitution states the constraints; success, dependencies and risks, and priority are open. Four runs to the plan
+stop on the module as in main ($6.35), then four to the spec stop with the `Areas:` line below ($1.57).
+
+| Rule | Four runs on main's module |
+|---|---|
+| `**Modules**: jira`, 1 to 8 stories, each with a goal statement and at least 2 criteria | 4 of 4 (3 stories each, 3 to 6 criteria) |
+| Every task labelled, 1 to 10 a story | 4 of 4 (6, 7, 8 and 8 tasks, 2 to 4 a story, none `[SHARED]`) |
+| The board's `parseBreakdown` and `storySections` read it | 4 of 4 |
+| At most 5 questions, each answer recorded once under `## Clarifications` (#603) | 4 of 4 |
+| A question for each open area before any on the product's own behaviour (#602) | 1 of 4. Success and priority were asked in 4 of 4. Dependencies and risks was asked outright in 1, and in one more as where the currency data comes from; the other two spent questions on ties and rounding instead. |
+
+So the module now has product-owner mark the seven areas on one line of its report (`Areas: 1 stated, ... 6 Q2, 7 Q3`), with an
+area it would only assume counted as open. With it all four runs asked about success, dependencies and priority as Q1 to Q3, and
+about the product only after. The four lines read the same as the module's example, which is the right answer for these epics;
+an epic that leaves other areas open was not tried.
 
 ### The Jira module, through the spec and plan stops (014 T015), 2026-12-15
 

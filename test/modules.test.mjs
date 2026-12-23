@@ -85,6 +85,17 @@ test('#602 014 US2 scenario 1: the open checklist areas are asked before any oth
   assert.match(c, /product's own (behaviour|questions)/i, 'the product\'s own questions take what is left of the 5');
 });
 
+// #604: with the rule alone, 2 of 4 runs on 2026-12-23 asked about the product while dependencies and risks was open. The
+// role marks each area in its report, so an open one without a question is seen.
+test('#604: product-owner marks every checklist area as stated or asked in its report, before any other question', () => {
+  const c = section('Clarifying the epic').replace(/\s+/g, ' ');
+  const line = /`Areas: ([^`]+)`/.exec(c)?.[1] ?? '';
+  assert.deepEqual(line.split(', ').map((x) => Number(x.split(' ')[0])), [1, 2, 3, 4, 5, 6, 7], line);
+  assert.ok(line.split(', ').every((x) => /^\d (stated|Q\d)$/.test(x)) && /Q\d/.test(line), line);
+  assert.match(c, /report/i);
+  assert.match(c, /would (only )?assume[^.]*"none"[^.]*open/i, 'an assumed "none" is an open area');
+});
+
 // #603: the line "When an answer comes back, write it under `## Clarifications`" may have led product-owner to write its
 // recommendations there before the stop, which then recorded them again.
 test('#603: the module leaves the record of the answers to the spec stop', () => {

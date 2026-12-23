@@ -53,6 +53,11 @@ stop asks every question: under the spec's `## Open Questions`, each with 2 to 4
 first, and write the spec as if the user took each recommendation. An area the request already states gets no
 question.
 
+Mark the seven areas by number on one line of your report, before you write the first question:
+`Areas: 1 stated, 2 stated, 3 stated, 4 Q1, 5 stated, 6 Q2, 7 Q3`. An area is stated only when the request, the
+constitution or an answer of the user's says it. One you would only assume, "none" and "no deadline" included, is open
+and gets its question.
+
 The checklist, with an example question for each area:
 
 1. Goal and business value: what changes for the business or the user when this epic is done, and why now?
