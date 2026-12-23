@@ -5433,13 +5433,13 @@ function writesOf(cmds, command, assigned, seen = null) {
   const makesNone = (c) => { const w = unprefixed(c); const p = program(w[0] ?? ''); return !w.length || CLOSES.has(w[0]) || w[0] === 'for' || (c.script && SHELLS.has(p)) || ['export', 'touch', 'exit', 'return', 'break', 'continue'].includes(p) || (p !== 'mkdir' && FOLDER_COMPANIONS.has(p)); };
   const missing = (d, before) => !/^[/~-]|[*?[\\]/.test(d) && !d.includes(DYN) && !path.isAbsolute(d) && dir !== null && fs.existsSync(dir) && !fs.existsSync(path.resolve(dir, d))
     && !process.env.CDPATH && !Object.hasOwn(assigned, 'CDPATH') && before.every(makesNone);
-  // The line looks for the folder, and a part left out may make it: where that part does not run, it was there.
-  const made = (d, before) => { const is = (w) => w.replace(/\/+$/, '') === d.replace(/\/+$/, ''); return seen?.left.some((c) => !makesNone(c)) && [...before, ...seen.left].some((c) => { const [p, ...a] = unprefixed(c); return /^(\[|\[\[|test|cd|pushd|ls)$/.test(program(p ?? '')) && a.some(is); }); };
+  // The line tests for the folder, and a part left out may make it: where that part does not run, it was there.
+  const made = (d, before) => { const is = (w) => w.replace(/\/+$/, '') === d.replace(/\/+$/, ''); return seen?.left.some((c) => !makesNone(c)) && before.some((c) => { const [p, ...a] = unprefixed(c); return /^(\[|\[\[|test)$/.test(program(p ?? '')) && a.some(is); }); };
   const outer = []; const wrapped = []; let stays = null; const began = new Map();
   let last = null;
   // Whether a word left open may be an option, or the name of what a runner runs, which the reading would then not show.
-  const options = seen && Object.values(assigned).some((values) => [...values].some((v) => /(^|\s)-/.test(v)));
-  const hides = (cmd) => { const p = program(unprefixed(cmd)[0] ?? ''); return cmd.some((w) => w.includes(OPEN)) && !ARGS_UNREAD.has(p) && (options || !(WRITES_NOTHING.has(p) || EVERY_ARG.has(p) || TO_DEST.has(p) || ['sed', 'perl', 'git', 'find', 'for'].includes(p))); };
+  const options = seen && (/\$\{[^}]*[-+=]["'\\\s]*-/.test(command) || Object.values(assigned).some((values) => [...values].some((v) => /(^|\s)-/.test(v))));
+  const hides = (cmd) => { const p = program(unprefixed(cmd)[0] ?? ''); const open = cmd.filter((w) => w.includes(OPEN)); return open.length > 0 && !ARGS_UNREAD.has(p) && (options || open.some((w) => w[0] === '-') || !(WRITES_NOTHING.has(p) || EVERY_ARG.has(p) || TO_DEST.has(p) || ['sed', 'perl', 'git', 'find', 'for'].includes(p))); };
   const settle = () => {
     if (seen && last?.cmd.site !== undefined) {
       const was = seen.bySite.get(last.cmd.site); const own = Object.fromEntries(Object.keys(found).map((k) => [k, [...was?.[k] ?? [], ...found[k].slice(last.marks[k])]]));
