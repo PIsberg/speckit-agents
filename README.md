@@ -2481,8 +2481,9 @@ skill-agents` 1 of 5. The causes, two load-tester rules, and their fix are in
 [docs/measurements.md](docs/measurements.md#the-load-cases-of-2026-11-23-417)
 ([#456](https://github.com/PIsberg/speckit-agents/issues/456)). On main after that fix (2026-12-05) every
 case was 5 of 5, and load-quadratic in `--team skill-agents` too, once the scorer also took a `noisy:` line written
-as a list item. Every run of every case also warned `noisy:`, on a machine other sessions shared, so a quiet run
-that stays silent is still unmeasured ([#559](https://github.com/PIsberg/speckit-agents/issues/559), [the measurement](docs/measurements.md#the-load-cases-on-main-2026-12-05-456)). The cases, their fixtures and their
+as a list item. Every run of every case also warned `noisy:`, on a machine other sessions shared; so did ten more on
+2026-12-23. On a quiet hosted runner a session on a fake API is not warned, and is with one busy core
+([#559](https://github.com/PIsberg/speckit-agents/issues/559), [the measurement](docs/measurements.md#the-noisy-warning-on-a-quiet-machine-559-2026-12-23)). The cases, their fixtures and their
 scoring are also tested without a model (`test/eval.test.mjs`). The word is the last
 non-empty line of load-tester's report, read with `gateWord`'s `words` and `lastLineOnly` options.
 
@@ -3160,7 +3161,8 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   measures well is pinned only as text in `agents/load-tester.md` (the instrument checks, the budgets, the
   workloads, the record) and tested for those words, not for the behaviour. The six `load-*` scored cases
   were 5 of 5 each with a model on 2026-12-05 (a pinned build, an empty result set and a skipped case each
-  `FAIL`), but no quiet run has yet shown the noisy warning stays silent
+  `FAIL`). The noisy warning tells a quiet machine from a busy one in a real session on a fake API, 5 of 5 each way; no run
+  with a model has been made on a quiet machine
   ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). The `probe` reads the machine's load and a fixed workload's time, which names a noisy run
   and cannot explain one.
 

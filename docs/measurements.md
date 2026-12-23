@@ -1778,6 +1778,33 @@ said its word; none was refused or cut short by the plan's limit.
   24 scored runs and reran that one. The resumed rows said 0 seconds in `eval.json`; a resumed run now keeps the
   seconds its first sweep measured.
 
+### The noisy warning on a quiet machine (#559), 2026-12-23
+
+First with models: `node tools/eval.mjs --arm main=. --runs 5 --jobs 1 --login --case load-linear,load-noisy` from `main`
+at 80e694e, Claude Code 2.1.357, sonnet, Windows 11, 16 cores. Both cases 5 of 5, $3.77. Before the sweep 21 probes read 2%
+to 9% busy, but all five `load-linear` reports warned (15% to 37%). An independent counter (`typeperf`, every 15 s) agreed
+with the probe at each reading, and the largest user after the sweep was four Godot processes of another session, about
+10% of the machine between them. So the warnings were true, and the machine was not quiet for the sweep's 95 minutes.
+
+Then at $0, on hosted runners from a throwaway branch: a load-tester agent in a real Claude Code session (2.1.293, the
+fake API of `test/e2e.test.mjs`) ran `probe`, a 3-second measurement and `probe --since`, five times quiet and five times
+with busy loops on 30% of the cores (one core of 4).
+
+| Runner | No session | Session, quiet: at the start, at the end | Warned at the end | Session, busy loops: at the end | Warned |
+|---|---|---|--:|---|--:|
+| Linux, 4 cores | 0% to 3% | 3% to 6%, 1% to 4% | 0/5 | 25% to 26% | 5/5 |
+| Windows, 4 cores | 2% to 27% | 1% to 28%, 2% to 4% | 0/5 | 27% to 28% | 5/5 |
+| macOS, 3 cores | 36% to 55% | 76% to 92%, 76% to 97% | 5/5 | 82% to 99% | 5/5 |
+
+- The session that drives the agent costs a quiet 4-core machine 1% to 6%, under the 10% line, so the warning stays silent
+  there and comes with one busy core. SC-006 asks for the second half; the first is what makes the warning mean something.
+- The cases handed `--since` a quiet start, so the last column judges the end reading alone. On Windows two of the five quiet
+  starts read 17% and 28%, and one direct probe 27%: the runner had work of its own, and `load-tester`, which passes its
+  own start reading on, would have warned in those two.
+- The macOS runner is busy with nothing running on it, so nothing can be read from it.
+- Not shown: a model's own report on a quiet machine. In all 10 paid runs the report carried the `noisy:` lines the probe
+  printed; none had a silent probe.
+
 ## The drift check's git calls (#342)
 
 Measured 2026-11-15 on this repository, Windows 11, Node 26.13.1, one `drift(repo, { feature, spec: true })`
