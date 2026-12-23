@@ -1423,7 +1423,8 @@ file it writes as it would judge a `Write` of that file, before anything runs:
   `time`, `timeout` (its duration), `stdbuf`, `taskset` (its mask or list) and `chrt` (its priority). An
   option of theirs that takes a value takes it in any form the program accepts (`timeout -s KILL 5`,
   `sudo --user me`, `env --unset=A`); until 2026-12-08 such a value was taken for the program, and the
-  write after it passed. The folder `env -C` or `sudo -D` changes to is not followed.
+  write after it passed. The folder `env -C` or `sudo -D` names is the one its own command runs in
+  ([#638](https://github.com/PIsberg/speckit-agents/issues/638)).
 
 A here-document's body is text, unless a shell on its line reads it, and a `#` comment is skipped.
 A file git ignores (a test log, a coverage report) passes, because the lane check leaves it out too;
@@ -1435,8 +1436,12 @@ Since [#632](https://github.com/PIsberg/speckit-agents/issues/632) the command a
 `--git-dir` and `--git-path x`, `$(pwd)` and `$PWD` are read as the paths they print, until a `cd` or a `GIT_` variable
 earlier in the command may have changed them. `git config` with a value to set counts as a write to `.git/config` for every
 role, since it can name the programs git runs (`core.hooksPath`); `--global` and another repository are outside the lane,
-and `git config -f <file>` is judged by the file it names. Git's own files moved by a variable on the line
-(`HOME=... git config --global`, `GIT_CONFIG_GLOBAL`, `GIT_DIR`) are not followed.
+and `git config -f <file>` is judged by the file it names. Since [#638](https://github.com/PIsberg/speckit-agents/issues/638)
+so is git's own file when a variable on the line moves it (`HOME=src git config --global`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_DIR`).
+A `cd` counts only for the commands it reaches: not from one part of a pipeline (`cd test | rm a`) or a list in the background
+(`cd test && npm test & rm a`), and not when the folder is missing (`cd gone; rm a` names `a`), unless a command before it may have made it.
+The `)` of a `case` pattern closes no subshell. An unquoted `~` is the home folder. After `pwd`, `git` or `PWD` is given another meaning on the
+line (`pwd() { ...; }`, `read PWD`), what they print is a value only the run can tell. Still misread: a `case` inside `$(...)`, whose first `)` ends it for the hook.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),
 and every `-exec` of a `find`, not only the first (#352).
 Some commands write files only the run can tell (#378): every `curl` and every `wget` (their options, `-K`
