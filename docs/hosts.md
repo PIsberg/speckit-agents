@@ -6,7 +6,7 @@ Which assistants the team installs for, what holds on each, and what was measure
 |---|---|---|---|
 | Claude Code | the reference: every rule is designed here first | `node install.mjs` | `npm test`, the end-to-end tests with the real CLI, live results |
 | Codex CLI | experimental (feature 011) | `node install.mjs --host codex` | `test/e2e-codex.test.mjs`: the real CLI against a fake API in CI, at the version `package.json` `config.codex` names. No run with a real model is recorded yet |
-| Antigravity CLI | experimental (feature 011); the release `package.json` `config.antigravity` names is the oldest supported | `node install.mjs --host antigravity` | the payloads that release sent a hook, replayed in `test/hosts.test.mjs`, and the installed files in `test/install-hosts.test.mjs`. No run of the team inside Antigravity is recorded yet, with a real model or without |
+| Antigravity CLI | experimental (feature 011); the release `package.json` `config.antigravity` names is the oldest supported | `node install.mjs --host antigravity` | the payloads that release sent a hook, replayed in `test/hosts.test.mjs`, and the installed files in `test/install-hosts.test.mjs`. One whole run of the team with a real model, 2026-12-23 ([live results](live-results.md#the-whole-team-on-antigravity-side-by-side-011-t036-635-2026-12-23)) |
 
 The plan, its decisions and what each host was measured to do are in
 [specs/011-codex-agy-hosts/](../specs/011-codex-agy-hosts/plan.md).
@@ -49,8 +49,9 @@ the version the team was last checked on.
   `gh` and the other history commands are still refused, and a moved remote ref still stops the run.
 - **A model that follows the implement skill by itself is not gated.** A typed `$speckit-implement` is.
 - **Not available:** `--team skill-agents` and `--team hybrid` (their rules live in a skill's hooks, which Codex
-  does not have; the hook stops a request typed with either, before the model is asked), `--side-by-side`, and `install.mjs --models` (a Codex agent carries no model and runs on the
-  one Codex is set to).
+  does not have; the hook stops a request typed with either, before the model is asked), and `--side-by-side`: a launch
+  there takes no folder, and a shell call from another one is refused
+  ([#635](https://github.com/PIsberg/speckit-agents/issues/635)).
 - **One hook process per tool call in every Codex session.** Codex has one `hooks.json` for all sessions and no
   hooks of an agent's own, so the entries match every tool; outside a Spec Kit repository the process exits with
   nothing to say (46 ms on Windows for the hook's shortest path).
@@ -78,7 +79,7 @@ and says nothing, so:
 - `check`, the first step, exits 1 when an agent, its hooks file or the `speckit-agents` group is missing or not as
   installed, or when `agy` is older than the release the hooks were checked on.
 - `check launch`, run straight after each launch, exits 1 unless that role's own hooks left a record since the launch.
-  It waits up to 20 seconds for it. A role that started without its hooks is running by then: the skill stops the
+  Two launched in one turn need a record each. It waits up to 20 seconds for it. A role that started without its hooks is running by then: the skill stops the
   run and takes none of its work. Two sessions that launch in one repository within 10 minutes cannot be told
   apart, so `check launch` refuses both.
 
@@ -88,11 +89,63 @@ and says nothing, so:
   permission rules there is not measured. `git push`, `gh` and the other history commands are still refused.
 - **A model that follows the implement skill by itself is not gated.** A typed `/speckit-implement` is.
 - **Not available:** `--team skill-agents` and `--team hybrid` (a skill there has no hooks of its own; the hook stops a
-  request typed with either), `--side-by-side` and `install.mjs --models`.
+  request typed with either). `--side-by-side` is: each implementer gets a git worktree through the launch's
+  `Workspace: "branch"`, and the test-writers go one after another, since `write_file` replaces a whole file ([#635](https://github.com/PIsberg/speckit-agents/issues/635)).
 - **A file tool other than `write_file` was never recorded.** One is judged by the paths its arguments name, and refused
   for a role when it has an argument the hook does not know.
 - **Every model call of every session starts one hook process**, since `PreInvocation` has no matcher; outside a Spec Kit
   repository it ends at once.
+
+## One repository's own install
+
+The folder options take a repository's own folder, so the team is there for that repository alone ([#636](https://github.com/PIsberg/speckit-agents/issues/636)):
+
+```sh
+node install.mjs --host codex --codex-dir <repo>/.codex
+node install.mjs --host antigravity --antigravity-dir <repo>/.agents
+```
+
+- **Codex loads such a team only in a project it trusts**: accept its question when `codex` starts there (the question itself
+  was not measured; `trust_level = "trusted"` for the project in `config.toml` was). In one it does not trust, the hooks do not
+  run and the roles are unknown, but the typed skill is still there; its first step, `check`, then stops the run and says so. The hooks need their own trust as well, as after any install. In a project that is trusted while the
+  hooks are not, a role starts and nothing holds it until `check` is run.
+- **An install in `<repo>/.agents` shuts Codex out of that repository.** Codex reads the skills there too. With a team of its own as
+  well it gives the model neither copy: the hook stops the typed command, `check` exits 1, and the installer that writes the second
+  one says so. Without one it runs Antigravity's copy of the skill with no guardrail, and nothing stops that, since Codex then has
+  no hook of the team; only the install into `.agents` warns of it. Where both assistants are used, install Antigravity's team for the user.
+- **Keep one install.** With the team in the user's folder and in the repository's, Codex puts neither copy of a typed
+  `$speckit-team` in the request. The hook stops the command at the prompt, wherever in it the name stands, and `check` exits 1, each naming both
+  folders and the command that removes one. On Antigravity which copy wins is not measured: `check` stops the run when the two
+  are of different builds and prints a `note:` when they are the same. The installer says so too when it writes the second.
+- **The hook command holds the folder's absolute path**, so an install committed to git works only in a clone at the same path.
+  Each of you runs the installer instead.
+- **No role may write the installed files**, by a tool or in a shell command the hook can read: the hook's folder, the files that
+  register it, and every agent and skill the installer wrote. Your own agents and skills beside them stay the implementer's to change,
+  and `mkdir -p .agents/skills` or `git restore --staged` on such a folder passes.
+- Files under `.codex/` and `.agents/` count as an assistant's setup, like `.claude/`: left uncommitted they do not refuse
+  `APPROVED`, and a commit of them is no production code to the Test-First check.
+
+## Models on Codex and Antigravity
+
+An installed role names no model and runs on the session's. `--models` ([#634](https://github.com/PIsberg/speckit-agents/issues/634))
+names one, in the host's own words, since the tiers of the Claude Code install (`sonnet`, `opus`, `fast`) mean nothing there:
+
+```sh
+node install.mjs --host codex --models <model>              # every role on <model>
+node install.mjs --host codex --models <model>,<stronger>   # architect and spec-auditor on the second
+node install.mjs --host antigravity --models flash,pro
+node install.mjs --host codex --models default              # back to the session's model
+```
+
+Later reruns keep the choice. The two roles with the second model are the ones that run on opus in Claude Code. There is no
+`fast`: it rewrites a launch, which Codex ignores and which is not measured on Antigravity.
+
+- **Codex** takes any name its provider has. The installer cannot know that list, so a wrong name shows only when a role starts.
+- **Antigravity** takes `inherit`, `flash` or `pro`, and any other name is refused. Each stands for a model **and** an effort: in a
+  session on Gemini Hydrogen (Low), `flash` ran on Gemini Hydrogen (High) and `pro` on Gemini Helium (XHigh), 2026-12-23 on 1.6.1.
+  So `flash` is not a cheaper choice than a session already set low.
+
+What a choice saves, or does to a role's work, is not measured on either host.
 
 ## The host edge
 
@@ -177,7 +230,7 @@ reason. `test/hosts.test.mjs` fails when this table, the data, README's rows or 
 
 Antigravity has no fake API, so its facts come from real prompts. Last run 2026-12-20 on Antigravity CLI 1.6.1, Windows 11,
 `gemini-4-hydrogen-low`, 13 prompts that reached the model, 11 with `agy -p` and 2 in the TUI (a third typed command was stopped before any model call), about 2% of a week's Gemini quota. It checks what the host does,
-not the team: a run of the installed team there is still owed (T036 of feature 011). Run it again when `config.antigravity` in `package.json` moves.
+and in step 12 one role of the installed team: a whole run of the team there is still owed (T036 of feature 011). Run it again when `config.antigravity` in `package.json` moves.
 
 In a scratch git repository, put a hook in `.agents/hooks.json` that writes its stdin to a file and answers as the step says,
 and run `agy -p "<prompt>"` there:
@@ -197,6 +250,12 @@ and run `agy -p "<prompt>"` there:
    46,000 bytes and one of 60,000. Copy the file first and put it back after.
 10. Steps 5, 6 and 8 in the TUI, with vhs, in a folder already trusted: the probe copied its `.agents/` into this repository
     and removed it after. Cancel the question step 8 brings up.
+11. Three agents, with `model: pro`, `model: flash` and no `model:`, launched from one session. Each one's record,
+    `~/.gemini/antigravity-cli/conversations/<id>.db`, lists every model once and names the one it ran on once more. Last run
+    2026-12-23, one prompt.
+12. The team installed in a scratch repository's `.agents/`, a feature with a recorded `PASS`, and a prompt that runs `check team`,
+    launches test-writer to write a production file, and runs `check launch`. Last run 2026-12-23 on 1.6.3, one prompt, with
+    `check launch` run by hand after it.
 
 Not covered: macOS and Linux.
 
@@ -217,8 +276,13 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Codex CLI 0.166.0 | A refused stop gives the agent another turn | measured 2026-11-03 and 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T022 FR-011: on Codex, a report without its last word is sent back once, and the lane check reads what the role wrote through the shell |
 | Codex CLI 0.166.0 | A skill under `skills/<name>/SKILL.md` is listed, and a prompt that starts with `$<name>` puts its body in the request | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T022 FR-002: Codex finds the installed skills, and a typed $speckit-team puts the skill with its Codex section in the request |
 | Codex CLI 0.166.0 | A `decision: "block"` answer to a typed prompt stops it before any request to the model | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T026: on Codex, a typed $speckit-team --team hybrid is stopped at the prompt, before any request to the model |
+| Codex CLI 0.166.0 | A `model` line in an agent's file is the model its requests ask for; without one they ask for the session's | measured 2026-12-23, fake API | test/e2e-codex.test.mjs: #634: on Codex, a role installed with --models sends its requests on the model named for it |
 | Codex CLI 0.166.0 | A role's shell (PowerShell on Windows) runs `node "<hook>" --host codex phase analyze`, and its output is in the role's next request | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T022 FR-025: on Codex, a role's shell runs the hook's phase command and gets Spec Kit's skill from .agents/skills |
 | Codex CLI 0.166.0 | The folder a shell call names for itself (`workdir`) arrives as the hook payload's `cwd` | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T038: on Codex, a role's shell command that names another folder to run in is refused before it runs |
+| Codex CLI 0.166.0 | `spawn_agent` takes no folder: a `cwd` or `workdir` given to it is ignored, and the agent's shell starts in the session's folder | measured 2026-12-23, fake API | test/e2e-codex.test.mjs: #635: on Codex, a launch that names a folder starts the role in the session's folder all the same |
+| Codex CLI 0.166.0 | Agents and hooks in a repository's `.codex/` load when `config.toml` marks the project trusted, and neither loads when it is marked untrusted; the skill there loads either way | measured 2026-12-23, fake API | test/e2e-codex.test.mjs: #636: on Codex, a team installed in the repository holds its roles when the project is trusted, and none of it runs when it is not |
+| Codex CLI 0.166.0 | A skill in the repository's `.agents/skills/` is read as well: with one of the same name in `.codex/`, a typed `$<name>` puts neither in the request | measured 2026-12-23, fake API, in a review of this change | test/install-hosts.test.mjs: #636: Codex reads the skills in .agents too, so a team installed there for Antigravity is a second one on Codex |
+| Codex CLI 0.166.0 | With a skill of one name in `CODEX_HOME` and in the repository's `.codex/`, a prompt that starts with `$<name>` puts neither in the request | measured 2026-12-23, fake API | test/e2e-codex.test.mjs: #636: on Codex, with the team in the home folder and in the repository, a typed command is stopped before any request to the model |
 | Spec Kit 1.2.5 | `specify init --integration codex` lays the phase skills in `.agents/skills/<name>/SKILL.md`, the text of Claude Code's but for the `$` prefix and three frontmatter lines | measured 2026-11-29 | test/hook-phase.test.mjs: 011 FR-025: with --host codex, phase reads the skills Spec Kit laid for Codex, then Claude Code's, and names the Codex integration when neither is there |
 | Antigravity CLI 1.6.1 | A hook that exits 1, or answers nothing or `{}`, lets the tool call through, and one before the model call lets the turn go on; only the log file says so. 1.4.12 refused the call (measured 2026-11-03) | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | `decision: "deny"` stops a call and the model gets the reason; `overwrite` changes the command; `allow` does not lift an `ask` rule of the user's own, with `-p` or in the TUI | measured 2026-12-20, real model | live: Antigravity live check |
@@ -227,6 +291,9 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Antigravity CLI 1.6.1 | `decision: "continue"` gives a stopping role another turn, and `injectSteps` at its start is in its conversation before its first model call | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A role's report reaches its parent as the `Message` of `send_message`, and its last text when it goes idle, the second also when a hook denied the first | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A role had no file tool its `tools:` list left out; it named `call_mcp_tool` among its tools, which the list did not hold | measured 2026-12-20, real model | live: Antigravity live check |
+| Antigravity CLI 1.6.1 | A `model:` line in an agent's file is followed: `flash` and `pro` each ran on a model and effort of their own, and no line on the session's | measured 2026-12-23, real model | live: Antigravity live check |
+| Antigravity CLI 1.6.3 | The team installed in a workspace's `.agents/` is in force there: `check` and `check launch` pass, and a role's `write_file` outside its lane is refused with the hook's reason | measured 2026-12-23, real model, one run | live: Antigravity live check |
+| Antigravity CLI 1.6.3 | `invoke_subagent` with `Workspace: "branch"` or `"share"` starts the agent in a linked git worktree under `~/.gemini/antigravity-cli/worktrees/`, on a branch named after its `Role`; two launched in one turn ran at once, the role's hooks refused a write outside its lane in both, and the team's records stayed in the repository's git directory. Neither worktree was removed when the agent ended | measured 2026-12-23, real model, one run | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A quoted absolute hook path works on Windows, with a space in it too | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A typed `/<skill-name>` is inlined and cut after 24,000 bytes, with `-p` and in the TUI | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A `PreInvocation` answer of `terminate` with an `errorMessage` stops a typed command before any model call, with `-p` and in the TUI; the hook runs before every model call, not once a prompt | measured 2026-12-20, real model | live: Antigravity live check |

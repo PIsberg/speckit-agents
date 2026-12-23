@@ -9,14 +9,18 @@
 //   node install.mjs --host codex    install for Codex CLI instead (experimental, feature 011): nine agents as
 //                                    agents/<role>.toml, the three skills, the hook scripts and its entries in
 //                                    hooks.json, into $CODEX_HOME or ~/.codex. Takes --uninstall, --dry-run and
-//                                    --force; the board, fork and model options are Claude Code's and are refused
-//   node install.mjs --host codex --codex-dir D   target D instead
+//                                    --force; the board and fork options are Claude Code's and are refused.
+//                                    --models NAME puts that model of the host's own on every agent, NAME,NAME2 the
+//                                    second one on architect and spec-auditor, and default none, so that they run
+//                                    on the session's; later reruns keep it (#634)
+//   node install.mjs --host codex --codex-dir D   target D instead; <repo>/.codex installs for that repository alone,
+//                                    which Codex loads once it trusts the project (#636)
 //   node install.mjs --host antigravity
 //                                    install for Antigravity CLI instead (experimental, feature 011): nine agents as
 //                                    agents/<role>.md with a hooks file beside each, the three skills, the hook
 //                                    scripts and one group in hooks.json, into ~/.gemini/config. The same options
 //                                    as for codex
-//   node install.mjs --host antigravity --antigravity-dir D   target D instead
+//   node install.mjs --host antigravity --antigravity-dir D   target D instead; <repo>/.agents for that repository alone
 //   node install.mjs --board         also install the speckit-board mod; later reruns keep it
 //   node install.mjs --no-board      remove the speckit-board mod (only if this installer installed it), keep the team
 //   node install.mjs --no-fork       turn Claude Code's fork subagents off for every project, so
@@ -128,10 +132,6 @@ if (dirArg >= 0 && (!argv[dirArg + 1] || argv[dirArg + 1].startsWith('--'))) {
 // #429: the model tier. The hook reads it from the manifest (`fast`), so its names are a contract with the hook.
 const MODEL_TIERS = ['default', 'sonnet', 'opus', 'fast'];
 const modelsAt = argv.indexOf('--models');
-if (modelsAt >= 0 && !MODEL_TIERS.includes(argv[modelsAt + 1])) {
-  console.error(`ERROR: --models takes one of ${MODEL_TIERS.join(', ')}.`);
-  process.exit(1);
-}
 // 011: the assistant to install for. Claude Code unless --host names another; each host has its own folder option.
 const HOSTS = ['claude', 'codex', 'antigravity'];
 const hostAt = argv.indexOf('--host');
@@ -140,6 +140,22 @@ if (hostAt >= 0 && !HOSTS.includes(argv[hostAt + 1])) {
   process.exit(1);
 }
 const host = hostAt >= 0 ? argv[hostAt + 1] : 'claude';
+if (modelsAt >= 0 && host === 'claude' && !MODEL_TIERS.includes(argv[modelsAt + 1])) {
+  console.error(`ERROR: --models takes one of ${MODEL_TIERS.join(', ')}.`);
+  process.exit(1);
+}
+// #634: another host's models are named by the user, not mapped from the tiers here, which would go stale with its
+// list: one for every role, or two, the second for the roles that run on opus in Claude Code. Antigravity's agent file
+// takes three names (research.md R14); Codex takes any its provider has, so a wrong one is found at the role's launch.
+const HOST_MODEL = { codex: /^[A-Za-z0-9@][\w.:/@+-]*$/, antigravity: /^(inherit|flash|pro)$/ };
+const STRONG_ROLES = ['architect', 'spec-auditor'];
+const hostModels = (value) => (value === 'default' ? [] : value.split(','));
+const goodHostModels = (value) => typeof value === 'string' && hostModels(value).length <= 2
+  && hostModels(value).every((m) => HOST_MODEL[host].test(m) && !MODEL_TIERS.includes(m));
+if (modelsAt >= 0 && host !== 'claude' && !goodHostModels(argv[modelsAt + 1])) {
+  console.error(`ERROR: --models on ${host} takes default, or ${host === 'codex' ? 'the name of a Codex model' : 'one of inherit, flash or pro'} for every role, and after a comma a second one for ${STRONG_ROLES.join(' and ')}. ${MODEL_TIERS.slice(1).join(', ')} are Claude Code's. Nothing was written.`);
+  process.exit(1);
+}
 const hostDirAt = Object.fromEntries(HOSTS.slice(1).map((h) => [h, argv.indexOf(`--${h}-dir`)]));
 for (const [h, i] of Object.entries(hostDirAt)) {
   const problem = i < 0 ? null : !argv[i + 1] || argv[i + 1].startsWith('--') ? 'needs a directory' : host !== h ? `goes with --host ${h}` : null;
@@ -157,7 +173,7 @@ if (unknown !== undefined) {
 }
 // The options that are Claude Code's own: on another host each would be accepted and do nothing.
 const CLAUDE_ONLY = { '--board': 'the board mod is a Claude Code plugin', '--no-board': 'the board mod is a Claude Code plugin', '--fork': 'fork subagents are a Claude Code setting',
-  '--no-fork': 'fork subagents are a Claude Code setting', '--models': 'an agent on another host carries no model: it runs on the one that host is set to', '--claude-dir': 'it names a Claude Code folder' };
+  '--no-fork': 'fork subagents are a Claude Code setting', '--claude-dir': 'it names a Claude Code folder' };
 const misplaced = host === 'claude' ? undefined : Object.keys(CLAUDE_ONLY).find((f) => argv.includes(f));
 if (misplaced) {
   console.error(`ERROR: ${misplaced} does not go with --host ${host}: ${CLAUDE_ONLY[misplaced]}. Nothing was written.`);
@@ -713,7 +729,7 @@ for (const [cmd, why] of missing) console.log(`WARNING: \`${cmd}\` not found on 
 // #507: a project install beside a personal one: both settings.json files register the gates, so in that project
 // every settings hook runs twice and SubagentStart's block reaches each agent twice.
 const personalDir = path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
-const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+function samePath(a, b) { return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b; }
 if (!samePath(personalDir, claudeDir)) {
   const personalSettings = path.join(personalDir, 'settings.json');
   let other = null;
@@ -783,7 +799,8 @@ This skill was written for Claude Code. On Antigravity, read it with these diffe
 - \`$ARGUMENTS\` is what the user typed after the command.
 - Launch a role with \`invoke_subagent\`: \`TypeName\` is the role's name (\`product-owner\`, \`architect\` and so on) and \`Prompt\` is the launch prompt the step describes, its \`Team:\`, \`Unbuilt:\`, \`Project:\` and \`Module:\` lines included. Your next call, in the same turn, is \`node "${hookFile}" --host antigravity check launch\`: if it exits 1, the role runs with no guardrail, so stop it, show the output and end the run.
 - After that check, say in one line which role runs and end your turn: its report comes as a message that wakes you. Do not poll it, and do nothing else while it runs. When it goes idle the host sends its last text once more: a report you have already acted on is not a second one.
-- One role at a time, also where a step launches two in one message. \`--side-by-side\`, worktree isolation, \`run_in_background\`, fork subagents and \`SubagentHandback\` are Claude Code's: skip the sentences about them, and if \`--side-by-side\` was typed, say in one line that it is not available on Antigravity and build one slice at a time.
+- One role at a time, also where a step launches two in one message, except for \`--side-by-side\` below. \`run_in_background\`, fork subagents and \`SubagentHandback\` are Claude Code's: skip the sentences about them.
+- With \`--side-by-side\`, launch the test-writers of those slices one after another: they share one folder, \`write_file\` replaces a whole file, and two at once lose each other's ticks in \`tasks.md\`. Launch the implementers in one turn, each with \`Workspace: "branch"\` where the step says \`isolation: "worktree"\`, then \`check launch\` once for all of them, and wait until every one of them has reported before you go on. No result names \`worktreePath\` or \`worktreeBranch\`: \`git worktree list\` shows both, with the agent's \`Role\` in the name, so give each slice's agent a \`Role\` of its own. These worktrees are outside the repository. Remove only those of this round.
 - \`--team skill-agents\` and \`--team hybrid\` are not available on Antigravity: say so in one line and stop.
 - Where a step says AskUserQuestion, ask in plain text: each question with its options as a numbered list, the recommended one first; then end your turn and wait for the answer.
 - The first step's \`check\` also says whether the team's files on Antigravity are the installed ones. If it exits 1, show its output and stop: nothing may be launched. Show its \`weaker:\` and \`newer:\` lines to the user once, before the first launch.
@@ -804,7 +821,7 @@ This skill was written for Claude Code. On Codex, read it with these differences
 function hostAgentNote() {
   return { antigravity: `## On Antigravity
 
-These instructions were written for Claude Code. On Antigravity: Bash is \`run_command\`, run from the repository's folder, each step as one command that needs no input; Read is \`read_file\`; Write and Edit are \`write_file\`, which takes the whole file: read a file in full before you write it back, and leave every line you were not asked to change as it was. Send your report once, whole, with \`send_message\` to the conversation that launched you, and end there: a hook reads it and may refuse it, saying what is missing; correct the report and send it again. Sentences about Claude Code's own limits (its Bash \`timeout\`, its output limit, \`SubagentHandback\`) do not apply. If a \`node\` command these instructions name cannot run in your shell, stop and report that with its output; never go on without it. A gate of the repository whose command cannot run is reported as not run, never as passed.` , codex: `## On Codex
+These instructions were written for Claude Code. On Antigravity: Bash is \`run_command\`, run from the folder you were given to work in (the repository's, or your own worktree of it), each step as one command that needs no input; Read is \`read_file\`; Write and Edit are \`write_file\`, which takes the whole file: read a file in full before you write it back, and leave every line you were not asked to change as it was. Send your report once, whole, with \`send_message\` to the conversation that launched you, and end there: a hook reads it and may refuse it, saying what is missing; correct the report and send it again. Sentences about Claude Code's own limits (its Bash \`timeout\`, its output limit, \`SubagentHandback\`) do not apply. If a \`node\` command these instructions name cannot run in your shell, stop and report that with its output; never go on without it. A gate of the repository whose command cannot run is reported as not run, never as passed.` , codex: `## On Codex
 
 These instructions were written for Claude Code. On Codex: read files through the shell, and where this text says Write or Edit, change files with \`apply_patch\`, one patch that names its files, alone in its call (no \`cd\`, no shell wrapper, nothing after it) and run from the repository's folder; where it says Bash, use the shell tool. Do not type into a running command: run each step as one command that needs no input. If the shell tool returns while a command is still running, wait for it with an empty \`write_stdin\` until it has ended, and only then go on: its output is part of the step. Sentences about Claude Code's own limits (its Bash \`timeout\`, its output limit, \`SubagentHandback\`) do not apply: your report is your last message. If a \`node\` command these instructions name cannot run in your shell, stop and report that with its output; never go on without it.` };
 }
@@ -834,11 +851,11 @@ function agyTools(role, head) {
   if (unknown || !tools.length) throw new Error(`agents/${role}.md: ${unknown ? `the tool ${unknown} has no Antigravity name here` : 'no tools line'}`);
   return [...new Set(tools.map((t) => names[t]))];
 }
-function agyAgent(role, text, hookFile) {
+function agyAgent(role, text, hookFile, model) {
   const { head, description, body } = agentParts(role, text);
   if (/: | #|^['"&*[{>|%@`]/.test(description)) throw new Error(`agents/${role}.md: its description needs quotes in YAML`);
   return ['---', `# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name: ${role}`, `description: ${description}`,
-    'tools:', ...agyTools(role, head).map((t) => `  - ${t}`), 'mainAgent: false', 'hooks:', `  - ./${role}-hooks.json`, '---',
+    ...(model ? [`model: ${model}`] : []), 'tools:', ...agyTools(role, head).map((t) => `  - ${t}`), 'mainAgent: false', 'hooks:', `  - ./${role}-hooks.json`, '---',
     renderFor(host, body, hookFile, hostAgentNote()), ''].join('\n');
 }
 // A skill for Antigravity, by file name. A typed skill is inlined and cut after 24,000 bytes (R29), and one read_file gives
@@ -863,18 +880,22 @@ ${note}`,
   };
 }
 // An agent as Codex reads one: agents/<role>.toml with a name, a description and the body as developer instructions,
-// in a literal string, which TOML copies as written. No model: the role runs on the one Codex is set to (FR-005).
-function tomlAgent(role, text, hookFile) {
+// in a literal string, which TOML copies as written. No model unless --models names one (#634): the role runs on the one
+// Codex is set to (FR-005).
+function tomlAgent(role, text, hookFile, model) {
   const { description, body: source } = agentParts(role, text);
   const body = renderFor(host, source, hookFile, hostAgentNote());
   if (body.includes("'''")) throw new Error(`agents/${role}.md holds ''', which a TOML literal string cannot carry`);
   return [`# ${STAMPED}. Generated from agents/${role}.md: edit that file and reinstall.`, `name = ${JSON.stringify(role)}`,
-    `description = ${JSON.stringify(description)}`, `developer_instructions = '''`, body, "'''", ''].join('\n');
+    `description = ${JSON.stringify(description)}`, ...(model ? [`model = ${JSON.stringify(model)}`] : []), `developer_instructions = '''`, body, "'''", ''].join('\n');
 }
 function installHost() {
   const agy = host === 'antigravity';
-  const dir = path.resolve(hostDirAt[host] >= 0 ? argv[hostDirAt[host] + 1]
-    : agy ? path.join(os.homedir(), '.gemini', 'config') : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
+  const userDir = path.resolve(agy ? path.join(os.homedir(), '.gemini', 'config') : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
+  const dir = hostDirAt[host] >= 0 ? path.resolve(argv[hostDirAt[host] + 1]) : userDir;
+  // #636: a repository's own folder, which the host reads beside the user's.
+  const slash = (p) => p.split(path.sep).join('/');
+  const inRepo = !samePath(dir, userDir) && path.basename(dir) === (agy ? '.agents' : '.codex') && fs.existsSync(path.join(path.dirname(dir), '.git'));
   const at = (...r) => path.join(dir, ...r);
   const relOf = (f) => path.relative(dir, f).split(path.sep).join('/');
   const hookFile = at('hooks', HOOK_FILE).split(path.sep).join('/');
@@ -1025,6 +1046,9 @@ function installHost() {
     console.error(`ERROR: Node ${process.versions.node} found; the hooks need Node 26 or newer.`);
     process.exit(1);
   }
+  // A plain rerun keeps the models an earlier one named; a record that holds none, or something else, names none.
+  const models = modelsAt >= 0 ? argv[modelsAt + 1] : goodHostModels(record?.models) ? record.models : 'default';
+  const modelOf = (role) => { const [first, second = first] = hostModels(models); return STRONG_ROLES.includes(role) ? second : first; };
   // Rendered before anything is written, so a source that cannot be rendered writes nothing.
   const rendered = new Map();
   try {
@@ -1037,7 +1061,7 @@ function installHost() {
         for (const [name, body] of Object.entries(agySkill(skill, text, hookFile, full.split(path.sep).join('/')))) rendered.set(name === 'FULL.md' ? full : dst, body);
         continue;
       }
-      rendered.set(dst, role ? (agy ? agyAgent : tomlAgent)(role, text, hookFile) : (skill ? renderFor(host, text, hookFile, hostSkillNote(hookFile)) : text.replaceAll('{{HOOK}}', hookFile)).replace(MARKER, STAMPED));
+      rendered.set(dst, role ? (agy ? agyAgent : tomlAgent)(role, text, hookFile, modelOf(role)) : (skill ? renderFor(host, text, hookFile, hostSkillNote(hookFile)) : text.replaceAll('{{HOOK}}', hookFile)).replace(MARKER, STAMPED));
       if (agy && role) rendered.set(roleHooksFile(role), roleHooks(role));
     }
     rendered.set(rolesFile, `${JSON.stringify(rolesManifest(agentTexts), null, 1)}\n`);
@@ -1086,7 +1110,7 @@ function installHost() {
   const files = agy ? { files: Object.fromEntries([...rendered].filter(([dst]) => path.dirname(dst) === at('agents'))
     .map(([dst, text]) => [relOf(dst), createHash('sha256').update(text).digest('hex')])) } : {};
   write(recordFile, `${JSON.stringify({ managedBy: MARKER, build: BUILD, version: VERSION, host, createdDirs,
-    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: agy ? alwaysOn : ENTRIES.map(group), ...files, checkedOn }, null, 2)}\n`);
+    createdHooksFile: record?.createdHooksFile ?? hooksText === null, hooksBackup, forceBackups, hookEntries: agy ? alwaysOn : ENTRIES.map(group), ...files, ...(models === 'default' ? {} : { models }), checkedOn }, null, 2)}\n`);
 
   if (!dryRun) {
     // Run the installed hook as the host will. Outside a Spec Kit repo it must exit 0 with nothing to say, which
@@ -1101,6 +1125,16 @@ function installHost() {
     log('verified', 'installed hook runs');
   }
   for (const [cmd, why] of [['git', 'required by every hook'], agy ? ['agy', 'Antigravity CLI itself'] : ['codex', 'Codex CLI itself']].filter(([cmd]) => !have(cmd))) console.log(`WARNING: \`${cmd}\` not found on PATH (${why}).`);
+  if (inRepo && !agy) console.log(`NOTE: this is one repository's install: Codex loads its agents and hooks only once it trusts the project, and asks when codex starts there.`);
+  const holdsTeam = (d) => (read(path.join(d, 'skills', 'speckit-team', 'SKILL.md')) ?? '').includes(MARKER);
+  // Codex reads the skills in a repository's .agents too, which is where Antigravity's install goes.
+  const agents = path.join(path.dirname(dir), '.agents');
+  if (inRepo && agy) console.log(`NOTE: Codex reads the skills in ${slash(dir)} too. In this repository it then has this team's skill without its guardrails, or, with a team of its own installed, gives the model neither copy. Use Codex here only without this install: Antigravity's own folder, ${slash(userDir)}, is not read by it.`);
+  if (inRepo && !agy && holdsTeam(agents)) console.log(`NOTE: ${slash(agents)} also holds the team, for Antigravity, and Codex reads its skills: a typed team command then gets neither copy, and the hook stops it. Take one out: node install.mjs --host antigravity --antigravity-dir "${slash(agents)}" --uninstall.`);
+  if (inRepo && holdsTeam(userDir)) {
+    console.log(`NOTE: ${slash(userDir)} also holds the team, so this repository has two (#636). ${agy ? 'Of two different builds, the first step stops the run.' : 'Codex then gives the model neither copy of a typed team command, and the hook stops it.'} `
+      + `Keep one: node install.mjs --host ${host} --${host}-dir "${slash(dir)}" --uninstall, or the same with "${slash(userDir)}".`);
+  }
   if (agy) {
     console.log(`
 Done. Next:

@@ -25,7 +25,9 @@ const noCodex = hasCodex || process.env.SPECKIT_REQUIRE_CODEX === '1' ? false : 
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, stdio: 'ignore' });
 // A Spec Kit repo with an active feature, and the team installed for Codex in a home of its own.
-function setup() {
+const noHook = (dir) => { if (process.env.SPECKIT_E2E_NO_HOOK === '1') fs.writeFileSync(path.join(dir, 'hooks', 'speckit-team.mjs'), 'process.exit(0);\n'); };
+// `project` installs it in the repository's .codex/ instead, with the home folder left without a team (#636).
+function setup({ models = null, project = false } = {}) {
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sk-e2ec-')));
   const repo = path.join(tmp, 'repo');
   const home = path.join(tmp, 'codex-home');
@@ -42,9 +44,11 @@ function setup() {
   write('src/app.js', 'export const app = 1;\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'init');
-  execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'codex', '--codex-dir', home], { stdio: 'ignore' });
-  if (process.env.SPECKIT_E2E_NO_HOOK === '1') fs.writeFileSync(path.join(home, 'hooks', 'speckit-team.mjs'), 'process.exit(0);\n');
-  return { repo, home, hook: path.join(home, 'hooks', 'speckit-team.mjs'), write };
+  const team = project ? path.join(repo, '.codex') : home;
+  fs.mkdirSync(home, { recursive: true });
+  execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'codex', '--codex-dir', team, ...(models ? ['--models', models] : [])], { stdio: 'ignore' });
+  noHook(team);
+  return { repo, home, hook: path.join(team, 'hooks', 'speckit-team.mjs'), write };
 }
 // Records a PASS for the files as they are now, through the installed hook itself.
 function recordPass({ repo, hook }) {
@@ -61,7 +65,8 @@ const waitFor = () => ({ wait: true });
 const PATCH = (...lines) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
 const patch = (text) => shell(`apply_patch <<'EOF'\n${text}EOF`);
 
-async function session({ repo, home }, script, { trust = true, prompt = MAIN } = {}) {
+// `trust` is the hooks' trust; `projectTrust` what config.toml says of the repository, nothing when null.
+async function session({ repo, home }, script, { trust = true, projectTrust = null, prompt = MAIN } = {}) {
   const senders = Object.keys(script);
   const requests = Object.fromEntries(senders.map((k) => [k, []]));
   let n = 0;
@@ -119,7 +124,8 @@ async function session({ repo, home }, script, { trust = true, prompt = MAIN } =
   // The installer never writes config.toml; this one points Codex at the fake API and has hooks and agents on, and
   // plugins off, so codex fetches nothing from github.com (#571; skills still load, held by FR-002).
   fs.writeFileSync(path.join(home, 'config.toml'), ['model = "e2e-model"', 'model_provider = "fake"', '[model_providers.fake]', 'name = "fake"',
-    `base_url = "http://127.0.0.1:${server.address().port}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false', '[features]', 'hooks = true', 'multi_agent = true', 'plugins = false', ''].join('\n'));
+    `base_url = "http://127.0.0.1:${server.address().port}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false', '[features]', 'hooks = true', 'multi_agent = true', 'plugins = false',
+    ...(projectTrust ? [`[projects.${JSON.stringify(repo)}]`, `trust_level = "${projectTrust}"`] : []), ''].join('\n'));
   try {
     return await new Promise((resolve, reject) => {
       const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|OPENAI_|CODEX_|AI_AGENT$)/.test(k))), CODEX_HOME: home };
@@ -254,6 +260,60 @@ test('011 T022 FR-026: on Codex, what the start hook hands a role is in the role
   const r = await session(s, { [MAIN]: [launch('implementer', 'e2e impl'), waitFor(), say('Main done.')], 'e2e impl': [say('Nothing to do.\nRESULT: GREEN')] });
   assert.ok(r.requests['e2e impl'][0], story(r));
   assert.match(shown(r.requests['e2e impl'][0]), /Repository commands \(speckit-team[^\n]*\n- npm test: node --test e2e-codex-marker/, story(r));
+});
+
+// #634: the model line --models writes on an agent is the one its requests ask for; the main session keeps its own, and
+// with no --models a role runs on the session's.
+test('#634: on Codex, a role installed with --models sends its requests on the model named for it', { skip: noCodex, timeout: 330_000 }, async () => {
+  const script = () => ({ [MAIN]: [launch('implementer', 'e2e impl'), waitFor(), launch('architect', 'e2e arch'), waitFor(), say('Main done.')], 'e2e impl': [say('Nothing to do.\nRESULT: GREEN')], 'e2e arch': [say('Nothing to plan.')] });
+  const models = (r) => Object.fromEntries(Object.entries(r.requests).map(([k, v]) => [k, [...new Set(v.map((q) => q.model))].join()]));
+  for (const [named, impl, arch] of [['gpt-role,gpt-plan', 'gpt-role', 'gpt-plan'], [null, 'e2e-model', 'e2e-model']]) {
+    const s = setup({ models: named });
+    recordPass(s);
+    const r = await session(s, script());
+    assert.deepEqual(models(r), { [MAIN]: 'e2e-model', 'e2e impl': impl, 'e2e arch': arch }, story(r));
+  }
+});
+
+// #635: slices built side by side need a folder per implementer. When this fails because Codex learned to take one,
+// --side-by-side can be offered there.
+test('#635: on Codex, a launch that names a folder starts the role in the session\'s folder all the same', { skip: noCodex, timeout: 240_000 }, async () => {
+  const s = setup(); recordPass(s);
+  const other = path.join(path.dirname(s.repo), 'slice');
+  git(s.repo, 'worktree', 'add', '-q', '-b', 'slice', other);
+  const { requests } = await session(s, { [MAIN]: [launch('implementer', 'e2e folder', { cwd: other, workdir: other }), waitFor(), say('done')], 'e2e folder': [shell('node -p "process.cwd()"'), say('RESULT: RED')] });
+  const spawn = JSON.stringify(requests[MAIN][0].tools.find((x) => x.name === 'multi_agent_v1').tools.find((x) => x.name === 'spawn_agent').parameters.properties);
+  assert.doesNotMatch(spawn, /"(cwd|workdir|working_directory|isolation|workspace)":/i);
+  const said = JSON.stringify(requests['e2e folder'][1].input.at(-1).output);
+  assert.match(said, /repo\\\\n|repo\\n/); assert.doesNotMatch(said, /slice/);
+});
+// #636: a team installed in the repository. Codex loads its agents and hooks when the project is trusted, and neither when
+// it is not, though the skill is there either way: its first step, `check`, is what stops such a run.
+test('#636: on Codex, a team installed in the repository holds its roles when the project is trusted, and none of it runs when it is not', { skip: noCodex, timeout: 330_000 }, async () => {
+  const write = patch(PATCH('*** Update File: src/app.js', '@@', '-export const app = 1;', '+export const app = 2;'));
+  const s = setup({ project: true });
+  recordPass(s);
+  const r = await session(s, { [MAIN]: [launch('test-writer', 'e2e tw'), waitFor(), say('Main done.')], 'e2e tw': [write, say('Stopped.\nRESULT: RED')] }, { projectTrust: 'trusted' });
+  assert.match(shown(r.requests['e2e tw'][1]), /src\/app\.js is production code/, story(r));
+  assert.match(fs.readFileSync(path.join(s.repo, 'src/app.js'), 'utf8'), /app = 1/);
+  const u = setup({ project: true });
+  const check = `node "${u.hook.split(path.sep).join('/')}" --host codex check team`;
+  const n = await session(u, { [MAIN]: [shell(check), launch('test-writer', 'e2e tw'), say('Main done.')], 'e2e tw': [say('Should not run.')] }, { projectTrust: 'untrusted', prompt: `$speckit-team add a sum, ${MAIN}` });
+  assert.match(shown(n.requests[MAIN][0]), /## On Codex/, `the typed skill is there: ${story(n)}`);
+  assert.match(shown(n.requests[MAIN][1]), /hooks are not in force[^]*trusts the project/, story(n));
+  assert.match(shown(n.requests[MAIN][2]), /unknown agent_type/, story(n));
+});
+
+test('#636: on Codex, with the team in the home folder and in the repository, a typed command is stopped before any request to the model', { skip: noCodex, timeout: 330_000 }, async () => {
+  const s = setup({ project: true });
+  const typed = { projectTrust: 'trusted', prompt: '$speckit-team add a sum' };
+  const one = await session(s, { [MAIN]: [say('Asked.')] }, typed);
+  assert.equal(one.requests[MAIN].length, 1, story(one));
+  execFileSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'codex', '--codex-dir', s.home], { stdio: 'ignore' });
+  noHook(s.home);
+  const two = await session(s, { [MAIN]: [say('Asked.')] }, typed);
+  assert.equal(two.requests[MAIN].length, 0, `the prompt reached the model: ${story(two)}`);
+  assert.match(two.out, /"type":"turn\.started"/, story(two));
 });
 
 // #626: Codex cuts the middle out of a hook's context of more than about 10,000 characters ("…N tokens truncated…", 9,017

@@ -84,9 +84,10 @@ export const fingerprintFiles = (feature: string): string[] => [
   '.specify/memory/constitution.md', `${feature}/spec.md`, `${feature}/plan.md`, `${feature}/tasks.md`,
 ]
 
-// Ticking a checkbox must not invalidate the audit, so checkbox state is normalised away.
+// Ticking a checkbox must not invalidate the audit, so checkbox state is normalised away, and so is a last newline
+// that a whole-file write dropped or doubled.
 const normalise = (text: string): string =>
-  text.replace(/\r\n/g, '\n').replace(/^(\s*[-*]\s+\[)[xX ](\])/gm, '$1 $2')
+  text === MISSING ? text : `${text.replace(/\r\n/g, '\n').replace(/^(\s*[-*]\s+\[)[xX ](\])/gm, '$1 $2').replace(/\n+$/, '')}\n`
 
 export async function fingerprint(files: readonly { path: string; text: string }[]): Promise<string> {
   const joined = files.map(f => `${f.path}\0${normalise(f.text)}\0`).join('')

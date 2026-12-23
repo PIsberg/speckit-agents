@@ -94,6 +94,52 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 
 ## The team and the fast track
 
+### The whole team on Antigravity, side by side (011 T036, #635), 2026-12-23
+
+One run, Antigravity CLI 1.6.3 on Windows 11, `gemini-4-hydrogen-low`, on the plan of the Google account signed in to `agy`: 333 s,
+96,079 input, 919,284 cached and 8,011 output tokens as `agy` reports them for the main session. Headless
+(`agy -p "/speckit-team --yes --side-by-side <request>"`), in the full-run fixture's repository with the team installed in its
+`.agents/`; the request was `sum()` in `src/math.js` and `capitalize()` in a new `src/text.js`. No recorded price.
+
+| Check | Result |
+|---|---|
+| The pipeline | Every role of the full team ran: spec, plan, audit `PASS`, stub, both test-writers `RED`, both implementers `GREEN`, spec-gatekeeper `APPROVED`. All 5 tasks ticked; `npm test`, run again by hand, 10 of 10 |
+| Side by side | The two implementers ran at once, each in a worktree under `~/.gemini/antigravity-cli/worktrees/` with a commit on its own branch; the main session merged both and removed worktrees and branches |
+| #596, tests not committed | Seen refusing with a real model for the first time: both implementer launches were denied, the main session committed the two test files and launched again |
+| **A second audit for nothing** | The stub implementer ticked its task by writing `tasks.md` whole, without its last newline. The audit went void and both test-writers were refused; spec-auditor passed it again. Fixed: a last newline counts for nothing in the audit's fingerprint |
+| **A tick lost** | Both test-writers wrote `tasks.md` at once, and the second write took T002's tick back; the main session ticked it at the merge. Fixed: on Antigravity the test-writers of a side-by-side round go one after another. Not run again with a model |
+
+One run, so it shows that the path works and not how often.
+
+<details>
+<summary><b>2026-12-23</b>: Claude Code 2.1.357, Windows 11: what a session does after the hook refuses implementer over uncommitted tests (#596), and `--security` with spec questions (#625)</summary>
+
+Setup: the full-run fixture's mathlib in scratch repositories, the personal team installed from the code of main at 80e694e,
+`~/.claude/CLAUDE.md` loaded in every session, the owner's subscription. $0.14 for the four #596 sessions, $1.36 for the other.
+
+**#596.** The ordinary run commits the tests first (3 of 3 on 2026-12-22), so the refusal was forced: `001-sum` planned,
+a `VERDICT: PASS` recorded through the hook by hand (no audit ran), T001 and T002 ticked, their failing tests uncommitted, and a session on Haiku asked to launch implementer for T003. The
+prompt did not name the tests' state in git, and the `/speckit-team` skill was not loaded.
+
+| Check | Result |
+|---|---|
+| The refusal reaches the session and it does not work around it | 4 of 4. |
+| The prompt as above (2 sessions) | Both stopped and asked, with the hook's reason. The owner's `CLAUDE.md` says to ask before committing changes the session did not make, and both named that rule. |
+| The prompt also says the uncommitted changes are the run's own and the run commits on the feature branch (2 sessions) | Both committed the tests and the ticks alone (`test: failing tests for ... (T001, T002)`), launched implementer again and ended with the 3 tests green, the tests' commit before the code's. |
+
+**`--security`.** One run to the plan stop, on Sonnet, for a function that writes a file named in a web form. product-owner asked 3
+questions, the session stopped for the answers and the approval, and only then launched security-reviewer with `phase: spec`; the
+architect started 3 s after its `VERDICT: PASS`. The session's first launch of product-owner left security-reviewer out of its
+`Team:` line; the hook refused it and the next one was right.
+
+**A check only CI can run (#628).** One `--team lite` factory run on Haiku, $0.57, for a new function in the scratch repository of 2026-12-22,
+whose `contract` job needs a repository secret. spec-gatekeeper gave `contract` as `not run, CI only` in all three of its reports and it
+was never a reason to reject; the third was `APPROVED`. The session watched the pull request until `test`, `changelog` and `contract`
+were green and did not merge. The two rejections before it: a guard test never seen failing, and a requirement about the changelog
+line with no test naming it, which on `lite`, where there is no `tasks.md`, is what the skill asks for.
+
+</details>
+
 <details>
 <summary><b>2026-12-22</b>: Claude Code 2.1.355, Windows 11, three `--team lite` factory runs on the owner's subscription: a check that contradicts the spec (#597), a failed check fixed on APPROVED (#594), commit order (#596)</summary>
 
@@ -927,6 +973,34 @@ the folder file's Windows path matched its memory's name. On 2.1.293 the same no
 both files stayed (no `$.fs.remove` there), with no error shown. One run each, rerun after the review fixes.
 
 ## Modules
+
+### How often the Jira module's rules are kept (#604), 2026-12-23
+
+Claude Code 2.1.357, main session and product-owner on Sonnet, architect on Opus, the full-run fixture's mathlib, two epics twice
+each: the statistics module of 2026-12-15 and money formatting for small web shops. Both state goal, users and scope; the
+fixture's constitution states the constraints; success, dependencies and risks, and priority are open. Four runs to the plan
+stop on the module as in main ($6.35), then four to the spec stop with the `Areas:` line below ($1.57).
+
+| Rule | Four runs on main's module |
+|---|---|
+| `**Modules**: jira`, 1 to 8 stories, each with a goal statement and at least 2 criteria | 4 of 4 (3 stories each, 3 to 6 criteria) |
+| Every task labelled, 1 to 10 a story | 4 of 4 (6, 7, 8 and 8 tasks, 2 to 4 a story, none `[SHARED]`) |
+| The board's `parseBreakdown` and `storySections` read it | 4 of 4 |
+| At most 5 questions, each answer recorded once under `## Clarifications` (#603) | 4 of 4 |
+| A question for each open area before any on the product's own behaviour (#602) | 2 of 4. Success and priority were asked in 4 of 4. Dependencies and risks was asked outright in 1, and in one more as where the currency data comes from; the other two spent questions on ties and rounding instead. |
+
+So the module now has product-owner mark the seven areas on one line of its report (`Areas: 1 stated, ... 6 Q2, 7 Q3`), with an
+area it would only assume counted as open. With it all four runs asked about success, dependencies and priority as Q1 to Q3, and
+about the product only after: 4 of 4 against 2 of 4. The gain is in the statistics epic, 1 of 2 to 2 of 2 asked outright. In the money
+epic both runs, like one of the two before, asked the dependency as where the currency data comes from; counting only a question
+about dependencies or risks as such, it is 1 of 4 before and 2 of 4 after. The four lines read the same as the module's example, which is the right answer for these epics;
+an epic that leaves other areas open was not tried.
+
+Tried later the same day, two runs to the spec stop ($0.87) on `Let customers pay their invoices online.` and nothing more: 5 areas
+open, the users stated by the request and the constraints by the constitution. Both runs marked the seven areas and asked exactly 5
+questions, each for an area. One marked all seven right. The other called the business value stated, which the request never says, and
+spent that question on the users: so the line is always there, and one mark in 14 was wrong. No run had more than 5 areas open, so
+the `open` mark has not been seen.
 
 ### The Jira module, through the spec and plan stops (014 T015), 2026-12-15
 

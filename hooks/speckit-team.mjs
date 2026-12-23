@@ -59,6 +59,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Windows looks for a program in the current folder before PATH, so a git.exe in the repository would run as git.
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const TEST_PATTERNS = [
   /(^|\/)(test|tests|__tests__|testing|testdata|test-data|fixtures|e2e|spec)\//i,
   /(^|\/)src\/(it|integrationTest|testFixtures)\//,
@@ -191,7 +194,8 @@ if (HOST_ROLE !== null && !inputProblem && ![...TEAM_ROLES, 'patcher'].includes(
 // 011, security review 2026-11-29: Codex puts the folder a call names for itself (its workdir) in the payload's
 // `cwd` (measured on 0.166.0, test/e2e-codex.test.mjs), and the hook finds its repository from `cwd`. A role could so
 // pick the repository it is judged in: a nested one with no audit record and no lane, or a folder that is none. So
-// `role` notes the folder a team agent starts in, beside the hook and outside every repository, and judges each
+// `role` notes the folder a team agent starts in, beside the hook (no file of a repository the team is installed in,
+// #636), and judges each
 // later call of that agent from it. A patch's relative paths are resolved against the folder the call named first; a
 // shell command from another folder is marked unreadable, since its relative paths are the shell's to resolve. A
 // team role with no note that can be read (the hooks were not in force when it started, or the note is gone) has
@@ -207,8 +211,10 @@ if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].i
       if (sent) {
         fs.mkdirSync(starts, { recursive: true });
         fs.writeFileSync(mine, JSON.stringify({ cwd: sent, at: new Date().toISOString() }));
+        const ignore = path.join(starts, '.gitignore');
+        if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
         // Notes no call has touched for two days belong to sessions long over.
-        for (const f of fs.readdirSync(starts)) {
+        for (const f of fs.readdirSync(starts).filter((n) => n.endsWith('.json'))) {
           const old = path.join(starts, f);
           try { if (Date.now() - fs.statSync(old).mtimeMs > 2 * 86_400_000) fs.rmSync(old, { force: true }); } catch { /* gone already */ }
         }
@@ -534,7 +540,7 @@ const driftRefusal = (name, problems) => {
   ].filter(Boolean).join('\n\n');
 };
 // #573: the code spec-gatekeeper's gates ran on but no commit holds: files changed in the tree it started on (its
-// start record) and still uncommitted now. Not Markdown, specs/, .specify/ or .claude/, which no gate runs as code. An
+// start record) and still uncommitted now. Not Markdown, specs/, .specify/ or an assistant's folder (.claude/, .codex/, .agents/), which no gate runs as code. An
 // untracked file counts unless it is build or test output (coverage/, dist/, junit*.xml), editor or OS state (.vscode/,
 // .idea/, .DS_Store) or a log: a missed `git add` counts. A lockfile an earlier gatekeeper run of the feature wrote is
 // kept with its hash in gate-output/ and does not count while it is as that run left it, hashed at this start; nor does
@@ -543,7 +549,7 @@ const driftRefusal = (name, problems) => {
 // shared one.
 const gateStartFile = (key) => path.join(stateDir, 'agents', `${key}.gate-start.json`);
 const gateOutputFile = (feat) => path.join(stateDir, 'gate-output', `${path.basename(feat)}.json`);
-const NOT_GATED = (rel) => /\.(md|markdown)$/i.test(rel) || /^(specs|\.specify|\.claude)\//.test(rel);
+const NOT_GATED = (rel) => /\.(md|markdown)$/i.test(rel) || /^(specs|\.specify|\.claude|\.codex|\.agents)\//.test(rel);
 const OUTPUT_PATH = /(^|\/)(coverage|\.nyc_output|htmlcov|test-results|\.pytest_cache|__pycache__|\.tox|\.gradle|\.cache|dist|build|target)\/|(^|\/)(junit[^/]*|TEST-[^/]*)\.xml$|\.(tsbuildinfo|lcov)$|(^|\/)\.coverage$/;
 const NOT_CODE_UNTRACKED = (rel) => OUTPUT_PATH.test(rel) || /(^|\/)(\.vscode|\.idea|\.vs|\.fleet|\.history|\.venv|venv|node_modules)\//.test(rel)
   || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(rel) || /\.(log|tmp|swp|swo|bak|orig|rej)$/i.test(rel);
@@ -775,8 +781,8 @@ if (mode === 'role' && !inputProblem) {
     }
     if (teamAgents.includes(launching)) {
       const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
-      if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
-      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}`, launching); } catch { /* check launch then finds none it can use, and stops the run */ } } });
+      if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (${reinstallHere()}) and run this again.`);
+      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}.${process.pid}`, launching); } catch { /* check launch then finds none it can use, and stops the run */ } } });
     }
     if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
       try { noted(keyOf(agentId), acting); } catch { /* the same */ }
@@ -838,13 +844,19 @@ if (mode === 'role' && !inputProblem) {
       }
     }
   }
+  // #636: with the team in the user's folder and the project's, Codex puts neither copy of a typed skill in the request
+  // (measured on 0.166.0), so the model would answer the bare words. Stopped here, since the skill's own check never runs.
+  if (HOST === 'codex' && !acting && event.startsWith('UserPrompt') && /^\s*\/speckit-(team|patch|triage)(?=\s|$)|(^|\s)\$speckit-(team|patch|triage)(?![\w-])/.test(str(input.prompt) ?? '')) {
+    const [a, b] = codexSkillDirs();
+    if (b) block(`speckit-team: ${twoOnCodex(a, b)}`);
+  }
   if (!usable) {
     // Without the manifest a team role would run with no rule at all: its calls and its launch are refused.
     const launched = input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
     const named = teamAgents.includes(acting) ? acting : teamAgents.includes(launched) ? launched : null;
     if (named && event === 'PreToolUse') {
       deny(`speckit-team: ${manifestFile.split(path.sep).join('/')} is missing, unreadable or of another build than the hook, so ${named}'s rules cannot be applied. `
-        + `Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
+        + `Reinstall the team (${reinstallHere()}) and run this again.`);
     }
     process.exit(0);
   }
@@ -925,8 +937,15 @@ if (event === 'PreToolUse' && agentKey && str(input.tool_name) && input.tool_nam
 // Compare paths the way the file system will resolve them: through symlinks of the part that exists,
 // and on Windows ignoring case and trailing dots and spaces in names (".GIT", ".git." are ".git").
 // real() resolves symlinks, junctions and 8.3 short names of the part that exists.
+// Kept for the call: a loop in a command asks for the same paths again and again (#638).
 function real(p) {
-  let base = path.resolve(p); const rest = [];
+  const at = path.resolve(p);
+  const known = real.known ??= new Map();
+  if (!known.has(at)) known.set(at, realOf(at));
+  return known.get(at);
+}
+function realOf(p) {
+  let base = p; const rest = [];
   while (!fs.existsSync(base) && path.dirname(base) !== base) { rest.unshift(path.basename(base)); base = path.dirname(base); }
   try { base = fs.realpathSync.native(base); } catch { /* keep the resolved path */ }
   return path.join(base, ...rest);
@@ -966,7 +985,56 @@ function repoRel(file) {
 const TEAM_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function isTeamFile(abs) {
   const c = canonical(abs); const t = canonical(TEAM_DIR);
-  return ['/agents/', '/hooks/', '/skills/', '/speckit-modules/'].some((d) => c.startsWith(t + d)) || c === `${t}/settings.json` || c === `${t}/settings.local.json`;
+  return ['/agents/', '/hooks/', '/skills/', '/speckit-modules/'].some((d) => c.startsWith(t + d)) || ['settings.json', 'settings.local.json', 'hooks.json', 'config.toml'].some((f) => c === `${t}/${f}`);
+}
+// #636: the files of it the installer wrote, for every role: one of them, a folder that holds one, or a pattern that names
+// one. Installed in a repository, the team shares agents/ and skills/ with the project's own, which stay the implementer's.
+// `keeps`: true for a command that changes nothing in a folder it names (mkdir), 'index' for one that changes only git's
+// index (git restore --staged, git rm --cached), 'into' for a new file in the folder a pattern matches, so none of its name
+// need be there.
+function isInstalledFile(abs, keeps = false) {
+  if (keeps === 'index') return false;
+  const c = canonical(abs); const t = canonical(TEAM_DIR);
+  const names = [...TEAM_ROLES, 'patcher'].join('|');
+  const of = (rel) => /^(settings(\.local)?\.json|hooks\.json|config\.toml)$/.test(rel) || /^(hooks\/speckit-|speckit-modules\/)/.test(rel)
+    || new RegExp(`^agents/(${names})(\\.md|\\.toml|-hooks\\.json)$`).test(rel) || /^skills\/speckit-(team|patch|triage|role-[\w-]+)(\/|$)/.test(rel);
+  if (c.startsWith(`${t}/`) && of(c.slice(t.length + 1))) return true;
+  const glob = /[*?[]/.test(c);
+  if (!glob && c !== t && !c.startsWith(`${t}/`)) return false; // not the folders above it: `cp -r lib/. .` and `git restore .` are everyday commands
+  if (!glob && keeps === true) return false;
+  const entries = (rel) => { try { return fs.readdirSync(path.join(TEAM_DIR, rel)).map((n) => (rel ? `${rel}/${n}` : n)); } catch { return []; } };
+  const held = ['', 'agents', 'hooks', 'skills', 'speckit-modules'].flatMap(entries).map((rel) => (process.platform === 'win32' ? rel.toLowerCase() : rel)).filter(of).map((rel) => `${t}/${rel}`);
+  if (!glob) return held.some((f) => f.startsWith(`${c}/`));
+  // As the shell matches: within one name, and a leading dot only where the pattern has one. A bracket reads as anything.
+  const like = c.split('/').map((s) => (/^[*?[]/.test(s) ? '(?!\\.)' : '') + s.replace(/\[.*|\*+|\?|[.+^${}()|\]\\]/g, (x) => ('*['.includes(x[0]) ? '[^/]*' : x === '?' ? '[^/]' : `\\${x}`)));
+  const hits = (parts, f) => new RegExp(`^${parts.join('/')}(/|$)`).test(f);
+  // A pattern that goes on below an installed folder names what is in it, if anything there matches.
+  const inside = (f) => { try { return fs.readdirSync(f, { recursive: true }).map((n) => canonical(path.join(f, String(n)))); } catch { return []; } };
+  return held.some((f) => hits(like, f) || (like.length > f.split('/').length && hits(like.slice(0, f.split('/').length), f) && (keeps === 'into' || inside(f).some((x) => hits(like, x)))));
+}
+
+// #636: the folders another host reads a team from, the user's and this repository's. Function declarations, since the
+// role dispatcher above runs before the constants below are set.
+function hostTeamDirs() {
+  const h = hostEdge.HOSTS[HOST];
+  return [(h.userEnv && process.env[h.userEnv]) || path.join(os.homedir(), h.userDir), path.join(root, h.projectDir)];
+}
+// The folders whose skills Codex reads: .agents too, where a team installed for Antigravity lies (measured on 0.166.0).
+function codexSkillDirs() {
+  return [...hostTeamDirs(), path.join(root, '.agents')].filter((d, i, all) => hasTeamSkill(d) && all.findIndex((x) => canonical(x) === canonical(d)) === i);
+}
+// The command that repairs this very install, whichever folder it is in.
+function reinstallHere() {
+  return `node install.mjs --host ${HOST} --${HOST}-dir "${path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..').split(path.sep).join('/')}"`;
+}
+function hasTeamSkill(dir) {
+  try { return fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8').includes('speckit-agents: managed by install.mjs'); } catch { return false; }
+}
+function twoOnCodex(a, b) {
+  const [x, y] = [a, b].map((d) => d.split(path.sep).join('/'));
+  const off = (d) => `node install.mjs --host ${path.posix.basename(d) === '.agents' ? 'antigravity --antigravity-dir' : 'codex --codex-dir'} "${d}" --uninstall`;
+  return `two installs of the team: ${x} and ${y}. Codex then gives the model neither copy of a typed team command. `
+    + `Remove one: ${off(x)}, or ${off(y)}.`;
 }
 
 // Modules (feature 014, specs/014-context-modules-jira/contracts/module.md): a way of working the user names for a
@@ -1098,7 +1166,8 @@ function fingerprint(feat) {
   for (const f of files) {
     const text = readOr(path.join(root, f), '<missing>')
       .replace(/\r\n/g, '\n').replace(/^(\s*[-*]\s+\[)[xX ](\])/gm, '$1 $2');
-    h.update(`${f}\0${text}\0`);
+    // A role that writes a whole file back may drop or double its last newline, which changes no line of it.
+    h.update(`${f}\0${text === '<missing>' ? text : `${text.replace(/\n+$/, '')}\n`}\0`);
   }
   return h.digest('hex').slice(0, 16);
 }
@@ -1522,7 +1591,9 @@ function laneOutside(base, rule, prefixes, whoName) {
   if (git(root, 'cat-file', '-e', `${base.sha}^{commit}`) === null) return no(`its start commit ${base.sha.slice(0, 12)} is not in this repo.`);
   // `none`, a read-only role's (#412): every changed file is outside.
   const fits = (rel) => (rule === 'only' ? inPrefixes(prefixes, rel) : rule === 'none' ? false
-    : inLane(rule, rel) && !(rule === 'load' && oldDirLoad(rel, base.sha)));
+    : inLane(rule, rel) && !(rule === 'load' && oldDirLoad(rel, base.sha)))
+    // #636: a team installed in the repository. Claude Code itself writes settings.local.json when the user allows a command.
+    && (/(^|\/)settings\.local\.json$/.test(rel) || !isInstalledFile(path.join(root, rel)));
   const changed = changedSince(base.sha);
   if (!changed) return no(`${UNLISTED}.`);
   return { outside: changed.filter((rel) => !base.dirty.includes(rel) && !fits(rel)) };
@@ -2065,7 +2136,7 @@ function lastAssistantText() {
 
 // Why `actor` under `ruleArgs` may not write the file at `abs` (named `shown`), or null when it may.
 // Through Bash (#209) a read-only role may still write outside the repo, as a check's log in a temp folder.
-function laneProblem(actor, ruleArgs, abs, shown, viaBash) {
+function laneProblem(actor, ruleArgs, abs, shown, viaBash, keeps = false) {
   // Verdicts and retry counts live in the git dir; an agent that could write there could reset its own
   // limit. Checked before the outside-the-repo exit: a linked worktree's state is in the main checkout.
   if (inGitDir(abs)) {
@@ -2076,9 +2147,9 @@ function laneProblem(actor, ruleArgs, abs, shown, viaBash) {
   if (canonical(abs).startsWith(`${canonical(TEAM_DIR)}/speckit-modules/`)) {
     return `${actor} may not write ${shown}: it is a module the team ships. Report what should change instead.`;
   }
-  if (ruleArgs[0] === 'protected' && isTeamFile(abs)) {
+  if (isInstalledFile(abs, keeps) || (ruleArgs[0] === 'protected' && isTeamFile(abs))) {
     return `${actor} may not write ${shown}: it belongs to the installed agent team (its hook, agents, skills or settings). `
-      + 'Stop and report ESCALATE; the developer uses /speckit-team.';
+      + (ruleArgs[0] === 'protected' ? 'Stop and report ESCALATE; the developer uses /speckit-team.' : 'Its installer writes it. Report what should change instead.');
   }
   if (ruleArgs[0] === 'none' && !viaBash) return `${actor} is a read-only role and writes no files. Report what should change instead.`;
   const rel = repoRel(abs);
@@ -2237,7 +2308,12 @@ function checkLaunch(build) {
   let missing;
   for (;;) {
     const starts = read(asked[0].sid).filter((r) => !r.n.startsWith('asked-') && r.build === build);
-    missing = recent.filter((a) => !starts.some((r) => r.role === a.role && r.t >= a.t)).map((a) => a.role);
+    missing = [...new Set(recent.map((a) => a.role))].filter((role) => {
+      const asks = recent.filter((a) => a.role === role); const own = starts.filter((r) => r.role === role).sort((a, b) => b.t - a.t);
+      // Launched in one step (each within 15 s of the next, #635), each needs a start of its own; an earlier step is over.
+      const step = asks.findIndex((a, i) => i > 0 && asks[i - 1].t - a.t >= 15_000);
+      return asks.slice(0, step < 0 ? undefined : step).some((a, i) => !(own[i]?.t >= a.t));
+    });
     if (!missing.length || Date.now() >= until) break;
     pause(200);
   }
@@ -2268,15 +2344,22 @@ if (mode === 'check') {
     problems.push(`${here} mixes builds: its hook is build ${build}, but ${other.map((f) => `${f.rel} is ${f.build ? `build ${f.build}` : 'unstamped'}`).join(', ')}. `
       + `Reinstall from one checkout: node install.mjs ${HOST === 'claude' ? '--claude-dir' : `--host ${HOST} --${HOST}-dir`} "${here}".`);
   }
-  // A second install in Claude Code's personal or project folder, and that folder's trust, are Claude Code's own.
-  const personal = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-  const project = path.join(root, '.claude');
-  for (const dir of HOST !== 'claude' ? [] : [personal, project].filter((d) => canonical(d) !== canonical(TEAM_DIR))) {
+  // A second install, in the host's folder for the user or for this repository.
+  const [personal, project] = HOST === 'claude' ? [process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), path.join(root, '.claude')] : hostTeamDirs();
+  // In a linked worktree the project's folder is a checkout of the main one's, whose hook this is.
+  const copy = HOST !== 'claude' && canonical(TEAM_DIR) === canonical(path.join(path.dirname(commonDir), path.basename(project)))
+    && installAt(project).every((f) => f.build === build) ? project : null;
+  for (const dir of [personal, project, ...(HOST === 'codex' ? [path.join(root, '.agents')] : [])].filter((d) => canonical(d) !== canonical(TEAM_DIR) && d !== copy)) {
     const files = installAt(dir);
     if (!files.length) continue;
     const builds = [...new Set(files.map((f) => f.build ?? 'unstamped'))];
     const two = `two installs of the team: ${here} (build ${build}) and ${fwdPath(dir)} (${builds.map((b) => (b === 'unstamped' ? b : `build ${b}`)).join(', ')})`;
-    if (builds.length === 1 && builds[0] === build) notes.push(`note: ${two}, the same build; a personal skill is the one Claude Code runs.`);
+    if (HOST === 'codex') problems.push(twoOnCodex(TEAM_DIR, dir));
+    else if (HOST !== 'claude') {
+      // Which of the two Antigravity takes is not measured, so only two of one build may run.
+      if (builds.length === 1 && builds[0] === build) notes.push(`note: ${two}, the same build.`);
+      else problems.push(`${two}, so a run can take its skill from one and its agents from the other. Remove one (node install.mjs --host ${HOST} --${HOST}-dir "${fwdPath(dir)}" --uninstall), or install the same checkout into both.`);
+    } else if (builds.length === 1 && builds[0] === build) notes.push(`note: ${two}, the same build; a personal skill is the one Claude Code runs.`);
     else {
       problems.push(`${two}. Claude Code takes a personal skill over a project one of the same name (#175), so a run can take its skill `
         + `from one and its agents from the other. Remove one (node install.mjs --claude-dir "${fwdPath(dir)}" --uninstall), or install the same checkout into both.`);
@@ -2311,10 +2394,11 @@ if (mode === 'check') {
       if (!armed) {
         problems.push("the team's hooks are not in force: Codex did not run them for this call, so no guardrail would hold. "
           + 'Start codex, type /hooks and trust the speckit-agents entries: Codex runs no hook you have not trusted, and says nothing when it skips one. '
+          + (canonical(project) === canonical(TEAM_DIR) ? `The team is installed in this repository (${here}), whose hooks and agents Codex loads only once it trusts the project: accept that when codex asks. ` : '')
           + 'If they are trusted, see that codex features list shows hooks as true. Then run this again.');
       }
     }
-    const again = `Reinstall the team: node install.mjs --host ${HOST}.`;
+    const again = `Reinstall the team: ${reinstallHere()}.`;
     if (hostEdge.HOSTS[HOST].roleHooks) {
       hostLines.push(`experimental: the team on ${HOST} is experimental; docs/hosts.md of the speckit-agents repo says what holds there.`);
       const bad = roleFilesProblem(TEAM_DIR, build, [...TEAM_ROLES, 'patcher']);
@@ -4088,10 +4172,12 @@ function ansiC(body) {
     return esc[e] ?? `\\${e}`;
   });
 }
+// $$, the process id: the quote, bracket or brace after it is one of its own (#638).
+const pid = (src, k) => src[k] === '$' && src[k + 1] === '$';
 // The index after the double quote that closes the one at src[i].
 function doubleEnd(src, i) {
   for (let k = i + 1; k < src.length; k++) {
-    if (src[k] === '\\') k++;
+    if (src[k] === '\\' || pid(src, k)) k++;
     else if (src[k] === '"') return k + 1;
     else if (src[k] === '$' && src[k + 1] === '(') k = balanced(src, k + 1, '(', ')')[1] - 1;
     else if (src[k] === '$' && src[k + 1] === '{') k = balanced(src, k + 1, '{', '}', true)[1] - 1;
@@ -4102,16 +4188,88 @@ function doubleEnd(src, i) {
 // The text between the bracket at src[i] and its partner, the index after the partner, and whether there is one.
 // Quotes and a nested $(...) are stepped over; an apostrophe is only a quote outside double quotes (#632), so
 // `inDouble` is for a ${...} that stands in them.
+// The here-document whose << stands at src[i]: its delimiter, whether that was quoted, <<- (tabs before it are cut), and
+// where its word ends; null where no word follows.
+function hereDoc(src, i) {
+  const word = /<<(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\[^]|[^\s;&|<>()'"\\])+)/y;
+  word.lastIndex = i;
+  const m = word.exec(src);
+  return m && { delim: m[2].replace(/['"\\]/g, ''), quoted: /['"\\]/.test(m[2]), strip: m[1] === '-', end: word.lastIndex };
+}
+// Where the body that starts at src[j] ends, and where the text goes on after its delimiter's line. In a $( ) bash also ends
+// it at a line where the ) follows the delimiter (`EOF)`), and goes on from there.
+function hereEnd(src, j, h, inSub = false) {
+  while (j < src.length) {
+    const e = src.indexOf('\n', j);
+    const line = src.slice(j, e < 0 ? undefined : e).replace(/\r$/, '');
+    const next = e < 0 ? src.length : e + 1;
+    const tabs = h.strip ? /^\t*/.exec(line)[0].length : 0;
+    if (line.slice(tabs) === h.delim) return { end: j, next };
+    if (inSub && line.startsWith(h.delim, tabs) && /^[ \t]*\)/.test(line.slice(tabs + h.delim.length))) return { end: j, next: j + tabs + h.delim.length };
+    j = next;
+  }
+  return { end: src.length, next: src.length };
+}
+// Follows the `case x in a) ... ;; esac` in a text read one character at a time, outside its quotes: true for the ( or )
+// of a pattern (#638). A quote, an escape or an expansion in a word makes it no word of the shell's.
+function casePatterns() {
+  const cases = []; let word = ''; let start = true; let sep = ''; let prev = '';
+  const ended = () => {
+    const w = word; word = '';
+    if (!w) return;
+    const top = cases.at(-1);
+    if (top?.at === 'pattern') { if (w === 'esac' && !top.begun) { cases.pop(); start = true; } else top.begun = true; return; }
+    if (top?.at === 'head') { if (top.words++ && w === 'in') Object.assign(top, { at: 'pattern', begun: false }); return; }
+    if (start && w === 'case') { cases.push({ at: 'head', words: 0 }); return; }
+    if (start && w === 'esac' && top) { cases.pop(); return; }
+    start = start && (RESERVED.has(w) || CLOSES.has(w) || w === '{' || w === '}' || w === 'time');
+  };
+  return (c) => {
+    const last = prev; prev = c;
+    if (!/[\s;&|()<>]/.test(c)) { word += c; sep = ''; return false; }
+    ended();
+    const top = cases.at(-1);
+    if (top?.at === 'pattern') {
+      if (c === '(') { top.begun = true; return true; }
+      if (c === ')') { top.at = 'body'; start = true; sep = ''; return true; }
+      return false;
+    }
+    // >& and <& start no command, and after a redirection none of the shell's own words stands.
+    if (/[<>]/.test(c)) start = false;
+    else if (/[;&|()\n]/.test(c) && !(c === '&' && /[<>]/.test(last))) start = true;
+    if (top?.at === 'body' && ((sep === ';' && c === ';') || (sep === ';' && c === '&'))) Object.assign(top, { at: 'pattern', begun: false });
+    sep = c === ';' ? ';' : '';
+    return false;
+  };
+}
 function balanced(src, i, openCh, closeCh, inDouble = false) {
   let depth = 0; let before = '';
+  // In a $( ), <( ) or >( ), whose text is commands and not an array's words, the ) of a case's pattern ends nothing.
+  const inCase = openCh === '(' && /[$<>]/.test(src[i - 1] ?? '') ? casePatterns() : null;
+  const docs = inCase && src[i + 1] !== '(' ? [] : null;
   for (let k = i; k < src.length; k++) {
     const c = src[k]; const last = before; before = 'x'; // the character before, as the shell joins the line; x: inside a word
-    if (c === '\\') { if (src[k + 1] === '\n') before = last; k++; continue; }
+    if (c === '\\' && src[k + 1] === '\n') { before = last; k++; continue; }
+    // A comment in a $(...) or an array ends at its line; an apostrophe in it opens nothing.
+    if (c === '#' && openCh === '(' && /[ \t\n;&|()<>]/.test(last)) { const e = src.indexOf('\n', k); k = (e < 0 ? src.length : e) - 1; continue; }
+    if (inCase && k > i) {
+      // A here-document's body is text to its delimiter; << in (( )) shifts, and <<< takes a word.
+      if (docs && c === '<' && src[k + 1] === '<') {
+        const h = src[k + 2] === '<' ? null : hereDoc(src, k);
+        inCase('<');
+        if (h) docs.push(h);
+        k = h ? h.end - 1 : src[k + 2] === '<' ? k + 2 : k + 1;
+        continue;
+      }
+      if (c === '\n' && docs?.length) { inCase(c); for (const h of docs.splice(0)) k = hereEnd(src, k + 1, h, true).next - 1; before = c; continue; }
+      if (c === '(' && src[k + 1] === '(') { const sum = arithmetic(src, k); if (sum) { inCase('x'); k = sum[1] - 1; continue; } }
+      if (inCase(c)) { before = c; continue; }
+    }
+    if (c === '\\') { k++; continue; }
+    if (pid(src, k)) { k++; continue; }
     if (c === '$' && src[k + 1] === "'" && !inDouble) { k += 2; while (k < src.length && src[k] !== "'") k += src[k] === '\\' ? 2 : 1; continue; }
     if (c === "'" && !inDouble) { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
     if (c === '"') { k = doubleEnd(src, k) - 1; continue; }
-    // A comment in a $(...) or an array ends at its line; an apostrophe in it opens nothing.
-    if (c === '#' && openCh === '(' && /[ \t\n;&|()<>]/.test(last)) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; before = '\n'; continue; }
     if (c === '$' && src[k + 1] === '(') { k = balanced(src, k + 1, '(', ')')[1] - 1; continue; }
     if (c === '$' && src[k + 1] === '{') { k = balanced(src, k + 1, '{', '}', inDouble)[1] - 1; continue; }
     before = c;
@@ -4129,7 +4287,40 @@ function arithmetic(src, i) {
 }
 // A simple command without the shell's own words before it (`then cp a b`, `! rm x`, `do sed -i ...`), #632.
 const RESERVED = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'coproc']);
-const unreserved = (words) => { const k = words.findIndex((w) => !RESERVED.has(w)); return k < 0 ? [] : words.slice(k); };
+// `time` before one of them, or before a command made of others, is the shell's too.
+const unreserved = (words) => {
+  let k = 0;
+  for (; k < words.length; k++) {
+    if (RESERVED.has(words[k])) continue;
+    const next = words[k] === 'time' ? words[k + 1] === '-p' ? k + 2 : k + 1 : -1;
+    if (next < 0 || !(RESERVED.has(words[next]) || OPENS.has(words[next]))) break;
+    k = next - 1;
+  }
+  return words.slice(k);
+};
+// The words that open and close a command made of others, as { and ( do (#638).
+const OPENS = new Set(['if', 'while', 'until', 'for', 'select', 'case']);
+const CLOSES = new Set(['fi', 'done', 'esac']);
+// Whether a { or } after these words is the shell's own: at a command's start, a { after time, coproc NAME or function
+// NAME, a } right after a command made of others (#638).
+function braceLeads(c, cur) {
+  const w = unreserved(cur);
+  if (!w.length) return true;
+  if (c === '{') return /^(time( -p)?|function \S+)$/.test(w.join(' ')) || (w.length === 1 && cur.includes('coproc'));
+  return w.every((x) => CLOSES.has(x)) || (w[0] === '[[' && w.at(-1) === ']]');
+}
+// pwd, git or PWD given another meaning on the line, so what they print is not known (#638); an alias is one of MOVES.
+const REDEFINES = new Set(['pwd', 'git']);
+// The key beside the names in `assigned` that holds each for-loop, by the loops around it, its variable and its words.
+const LOOPS = Symbol('loops');
+const SETS_NAMES = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts', 'let', 'printf']);
+// printf sets only what follows its -v; the rest is text it prints.
+function setsPwd([prog, ...a]) {
+  if (prog === 'printf') return /^-v ?PWD$/.test(a[0] === '-v' ? `-v ${a[1]}` : a[0] ?? '');
+  // What read's -p, -d, -i, -n, -N, -t and -u take is no name it sets.
+  const names = prog === 'read' ? a.filter((w, i) => !/^-[ers]*[dinNptu]$/.test(a[i - 1] ?? '')) : a;
+  return SETS_NAMES.has(prog) && names.some((w) => /(^|\W)PWD\b/.test(w));
+}
 // A value only known at run time: a substitution's output, $@ or $1, an unset variable, an expansion
 // this reading does not compute. Where git's subcommand or a program word would be, it is denied.
 const DYN = '\u0004';
@@ -4175,35 +4366,71 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'busy
 function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}, withWrites = false) {
   // Too deep to read is not read as harmless: the caller denies the command (fail closed).
   if (depth > 8) throw new Error('nested more than 8 levels deep');
-  const cmds = []; const vars = { ...inherit }; let cur = []; let word = null; let braces = 0;
+  const cmds = []; const vars = { ...inherit }; let cur = []; let word = null; let quoted = false; let braces = 0;
   // Not $TMPDIR's value: only a mktemp after it is unknown (vars keys that no shell name can be).
   if (MAY_SET_TMPDIR.test(src)) vars['#tmpdir'] = '1';
-  let curWrites = []; let heredocs = []; let lineStart = 0;
+  let curWrites = []; let heredocs = []; let lineStart = 0; let unread = null;
+  // How the commands are joined (#638): where the list and the part of a pipeline being read start in cmds, whether that
+  // part follows a |, the operator last read and where; `blocks` keeps these for the { }, ( ) or if ... fi around them.
+  // `cases` is, for each case ... esac open here, whether a pattern comes next.
+  let list = 0; let part = 0; let piped = false; let joined = ''; let joinedAt = -1; let set = false; const blocks = []; const cases = [];
   const record = (name, value) => { vars[name] = value; if (assigned) (assigned[name] ??= new Set()).add(value); };
   // IFS unset is the shell's default, so an unquoted ${IFS} splits words (git${IFS}push).
   const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
   const printed = (inner) => (vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner))
     || (!vars['#moved'] && !Object.keys(vars).some((k) => k.startsWith('GIT_')) && namedPath(inner)) || DYN;
   const push = () => {
-    if (word === null) return;
-    const w = word; word = null; braces = 0;
+    if (word === null) { quoted = false; return; }
+    const w = word; const plain = !quoted; word = null; quoted = false; braces = 0;
     const m = /^([A-Za-z_]\w*)=([^]*)$/.exec(w);
-    if (m && unreserved(cur).every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); return; }
+    if (m && unreserved(cur).every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); set = true; return; }
+    if (withWrites && w === 'esac' && plain && cases.length && cases.at(-1) !== '(' && unreserved(cur).every((x) => CLOSES.has(x))) cases.pop();
     cur.push(...braceExpand(w).filter((x) => x !== '' || !w.includes(BRACE_OPEN)));
+    if (withWrites && w === 'in' && unreserved(cur)[0] === 'case' && unreserved(cur).length > 2) { leads(); cases.push(true); cur = []; }
   };
   // Text the shell runs as a command (a substitution, sh -c, eval, a here-string to a shell) is
   // read as commands of its own, with the variables known at that point.
-  const sub = (inner, own = true) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); if (own) edge(-1); };
+  const inLoops = () => [...vars['#loops'] ?? [], ...blocks.flatMap((b) => b.loop ?? [])];
+  // `inSub`: the text of a $( ) or <( ), where bash ends a here-document at `EOF)` too.
+  const sub = (inner, own = true, inSub = false) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, { ...vars, '#sub': inSub ? '1' : undefined, '#loops': inLoops() }, withWrites)); if (own) edge(-1); };
   // Where a subshell starts (1) and ends (-1), as a command of no words: a cd inside it ends with it (#632).
   const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
-  // The substitutions in text that is no command itself: arithmetic, ${x:-...}, a here-document's body (#632).
-  const embedded = (text) => {
+  // The commands read since `from` ran in a shell of their own: a part of a pipeline, a list in the background (#638).
+  const apart = (from) => { if (cmds.length > from) { cmds.splice(from, 0, Object.assign([], { subshell: 1 })); edge(-1); } };
+  const open = () => { blocks.push({ list, part, piped }); list = part = cmds.length; piped = false; };
+  const leads = () => { for (const w of cur) { if (OPENS.has(w)) open(); if (!RESERVED.has(w) && w !== 'time' && w !== '-p') break; } };
+  const close = () => { if (piped) apart(part); if (blocks.length) ({ list, part, piped } = blocks.pop()); };
+  // The end of a command at an operator, or at a line's end, which ends nothing right after && || or |.
+  const join = (op) => {
+    end();
+    // An assignment is a command that leaves none in cmds: the list goes on past it, or ends there.
+    const only = set && joinedAt === cmds.length; set = false;
+    if (op === '\n' && !only && joinedAt === cmds.length && /^(&&|\|\||\||\|&)$/.test(joined)) return;
+    if (only && cmds.at(-1)?.joined === '&&') cmds.at(-1).joined = op;
+    if (cmds.length) cmds.at(-1).joined ??= op;
+    const pipe = op === '|' || op === '|&';
+    if (pipe || piped) apart(part);
+    if (op === '&') apart(list);
+    if (cmds.length) cmds.at(-1).joined ??= op;
+    piped = pipe; part = cmds.length;
+    if (!pipe && op !== '&&' && op !== '||') list = cmds.length;
+    joined = op; joinedAt = cmds.length;
+  };
+  // The substitutions in text that is no command itself: arithmetic, ${x:-...}, a here-document's body (#632). In a
+  // word ('word') and in an array's words ('list', where a comment may stand) a quoted one is none (#638).
+  const embedded = (text, as = 'text') => {
+    let inDouble = false;
     for (let k = 0; k < text.length; k++) {
-      if (text[k] === '\\') k++;
+      if (text[k] === '\\' || pid(text, k)) k++;
+      else if (text[k] === '$' && text[k + 1] === '{') { const [inner, after] = balanced(text, k + 1, '{', '}', as === 'text' || inDouble); embedded(inner, as === 'text' || inDouble ? 'text' : 'word'); k = after - 1; }
+      else if (as !== 'text' && text[k] === '"') inDouble = !inDouble;
+      else if (as !== 'text' && !inDouble && text[k] === '$' && text[k + 1] === "'") { k += 2; while (k < text.length && text[k] !== "'") k += text[k] === '\\' ? 2 : 1; }
+      else if (as !== 'text' && !inDouble && text[k] === "'") { const e = text.indexOf("'", k + 1); k = e < 0 ? text.length : e; }
+      else if (as === 'list' && text[k] === '#' && !inDouble && /^$|[ \t\n]/.test(text[k - 1] ?? '')) { const e = text.indexOf('\n', k); k = e < 0 ? text.length : e; }
       else if (text[k] === '$' && text[k + 1] === '(') {
         const sum = arithmetic(text, k + 1);
         const [inner, after] = sum ?? balanced(text, k + 1, '(', ')');
-        if (sum) embedded(inner); else sub(inner);
+        if (sum) embedded(inner); else sub(inner, true, true);
         k = after - 1;
       } else if (text[k] === '`') { const e = text.indexOf('`', k + 1); sub(text.slice(k + 1, e < 0 ? undefined : e)); k = e < 0 ? text.length : e; }
     }
@@ -4213,22 +4440,35 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   const expanded = (text) => shellCommands(text, pin, null, depth + 1, { ...vars, '#word': '1' }).flat().join(' ');
   const end = () => {
     push();
-    const done = withWrites ? unreserved(cur) : cur; cur = [];
+    const done = withWrites ? unreserved(cur) : cur;
+    if (withWrites) { for (const w of cur) { if (!CLOSES.has(w)) break; close(); } leads(); }
+    cur = [];
     if (curWrites.length) { done.writes = curWrites; curWrites = []; }
     const loop = unreserved(done);
-    if (loop[0] === 'for' && loop[2] === 'in') for (const v of loop.slice(3)) record(loop[1], v);
-    if (done.some((w) => MOVES.has(w))) vars['#moved'] = '1';
-    if (done.length || done.writes) cmds.push(done);
+    if (loop[0] === 'for' && loop[2] === 'in') {
+      const words = loop.slice(3); for (const v of words) record(loop[1], v);
+      // One loop is its name and words, and the loops around it: a reading may ask for one word, and its body then has that.
+      const around = inLoops(); const key = [...around, ...loop.slice(1)].join('\0');
+      if (assigned) (assigned[LOOPS] ??= new Map()).set(key, { words: new Set(words), around });
+      if (blocks.length) blocks.at(-1).loop = key;
+      if (pin?.loops) vars[loop[1]] = pin.loops.get(key) ?? pin.other ?? vars[loop[1]];
+    }
+    if (done.some((w) => MOVES.has(w)) || (loop[0] === 'function' && REDEFINES.has(loop[1])) || (loop.some((w) => SETS_NAMES.has(w)) && setsPwd(unprefixed(loop)))) vars['#moved'] = '1';
+    if (withWrites && done.some((w) => program(w) === 'git')) done.vars = { ...vars };
+    if (done.length || done.writes) { cmds.push(done); for (const h of heredocs) h.cmd ??= done; }
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[a-z]*c[a-z]*$/i.test(done[k + 1] ?? ''));
-    if (shellAt >= 0 && done[shellAt + 2] !== undefined) sub(done[shellAt + 2]);
+    if (shellAt >= 0 && done[shellAt + 2] !== undefined) { sub(done[shellAt + 2]); done.script = cmds.at(-1); }
     const evalAt = done.indexOf('eval');
     if (evalAt >= 0) sub(done.slice(evalAt + 1).join(' '), false);
   };
   const add = (s) => { word = (word ?? '') + s; };
+  // A word any part of which is quoted is no word of the shell's own (esac).
+  const addQuoted = (s) => { quoted = true; add(s); };
   // An unquoted expansion is split into words on IFS (the command's own, if it sets one).
   const addSplit = (v) => {
     const ifs = vars.IFS ?? ' \t\n';
-    if (!v) return;
+    // `case $x in` with x empty still has its word.
+    if (!v) { if (withWrites && word === null && cur.at(-1) === 'case' && unreserved(cur).length === 1) add(''); return; }
     const parts = ifs ? v.split(new RegExp(`[${ifs.replace(/[\]\\^-]/g, '\\$&')}]`)) : [v];
     parts.forEach((p, n) => { if (n) push(); if (p) add(p); });
   };
@@ -4240,12 +4480,14 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (c === '(') {
       const sum = arithmetic(src, i + 1);
       if (sum) { embedded(sum[0]); add('0'); return sum[1]; }
-      const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); add(printed(inner)); return after;
+      const [inner, after, closed] = balanced(src, i + 1, '(', ')');
+      if (withWrites && !closed) throw new Error('a $( with no )');
+      sub(inner, true, true); add(printed(inner)); return after;
     }
     if (c === '{') {
       const [inner, after, closed] = balanced(src, i + 1, '{', '}', quoted);
       if (withWrites && !closed) throw new Error('a ${ with no }');
-      embedded(inner);
+      embedded(inner, quoted ? 'text' : 'word');
       const m = /^(!?)(#?)([A-Za-z_]\w*|[@*#?$!0-9-])(\[[^\]]*\])?([^]*)$/.exec(inner);
       if (!m) { add(DYN); return after; }
       const [, bang, hash, name, index, op] = m;
@@ -4269,36 +4511,71 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // The bodies of the here-documents opened on the line that ended before src[from]; returns where the
   // next line starts. A body a shell on that line reads is commands; any other is text, whose $(...)
   // and `...` still run unless the delimiter was quoted.
+  const isShell = (cmd) => SHELLS.has(program(unprefixed(cmd)[0] ?? ''));
+  const shellOnLine = () => cmds.slice(lineStart).some(isShell);
+  // A here-string that could not be read matters where a shell on the line takes its commands from its input.
+  const readsInput = (cmd) => {
+    let [prog, ...a] = unprefixed(cmd);
+    if (program(prog ?? '') === 'busybox') [prog, ...a] = a;
+    if (!SHELLS.has(program(prog ?? ''))) return false;
+    for (let k = 0; k < a.length; k++) {
+      if (/^-[a-z]*c/i.test(a[k])) return false;
+      if (/^-[a-z]*s/.test(a[k])) return true;
+      if (/^[-+][a-z]*[oO]$|^--(rcfile|init-file)$/.test(a[k])) k++;
+      else if (!/^[-+]/.test(a[k])) return a[k].includes(DYN) || /^\/(dev|proc)\//.test(a[k]);
+    }
+    return true;
+  };
+  const unreadByShell = () => cmds.slice(lineStart).some(readsInput);
   const hereBodies = (from) => {
     let j = from;
-    const toShell = cmds.slice(lineStart).some((cmd) => cmd.length && SHELLS.has(program(cmd[0])));
+    const toShell = shellOnLine();
+    if (unread && unreadByShell()) throw unread;
+    if (!/^\|/.test(joined)) unread = null; // after a | the shell that reads it may be on the next line
     for (const h of heredocs) {
-      const bodyStart = j; let bodyEnd = src.length;
-      while (j < src.length) {
-        const e = src.indexOf('\n', j);
-        const line = src.slice(j, e < 0 ? undefined : e).replace(/\r$/, '');
-        const next = e < 0 ? src.length : e + 1;
-        if ((h.strip ? line.replace(/^\t+/, '') : line) === h.delim) { bodyEnd = j; j = next; break; }
-        j = next;
-      }
-      const body = src.slice(bodyStart, bodyEnd);
-      if (toShell) sub(body);
-      else if (!h.quoted) embedded(body);
+      const { end: bodyEnd, next } = hereEnd(src, j, h, Boolean(vars['#sub']));
+      const body = src.slice(j, bodyEnd); const n = cmds.length;
+      j = next;
+      const own = toShell && h.cmd && SHELLS.has(program(unprefixed(h.cmd)[0] ?? ''));
+      // The shell that opens it runs the substitutions in it, before the one that reads it moves to another folder.
+      if (own && !h.quoted && unprefixed(h.cmd).length < h.cmd.length) embedded(body);
+      const before = cmds.length - n;
+      if (toShell) sub(body); else if (!h.quoted) embedded(body);
+      if (cmds.length === n) continue;
+      // What a shell reads runs in that shell's place on the line, in the folder env -C gave it (#638).
+      const at = own ? cmds.indexOf(h.cmd) + 1 : n; const size = cmds.length - n;
+      if (own) { const read = cmds.splice(n); cmds.splice(at - 1, 1, ...read.slice(0, before), h.cmd, ...read.slice(before)); h.cmd.script = read.at(-1); }
+      // The lists and pipelines of the lines after it start past it.
+      if (list >= at) list += size;
+      if (part >= at) part += size;
+      if (joinedAt >= at) joinedAt += size;
     }
     heredocs = [];
     return j;
   };
+  // Past a line's end, with the here-documents opened on that line.
+  const nextLine = (from) => {
+    const j = hereBodies(from);
+    lineStart = cmds.length;
+    return j;
+  };
   let i = 0;
+  // Bash splits words on a space and a tab; \r is a line's end written on Windows. Off, the reading is as it always was.
+  const blank = withWrites ? /[ \t\r\n]/ : /\s/; const ends = withWrites ? /[ \t\r\n;&|<>()]/ : /[\s;&|<>()]/;
   while (i < src.length) {
     const c = src[i];
-    if (c === '\\') { if (src[i + 1] === '\n') i += 2; else if (src.startsWith('\r\n', i + 1)) i += 3; else { add(src[i + 1] ?? ''); i += 2; } continue; }
-    if (c === "'") { const e = src.indexOf("'", i + 1); add(src.slice(i + 1, e < 0 ? undefined : e)); i = e < 0 ? src.length : e + 1; continue; }
+    // An unquoted ~ or ~/ that starts a word, or an assignment's value, is the home folder (#638).
+    if (c === '~' && (withWrites || vars['#word']) && /^($|[\s/;&|<>()])/.test(src.slice(i + 1, i + 2)) && (word === null || /^[A-Za-z_]\w*=$/.test(word))) {
+      add(vars.HOME ?? slashed(os.homedir())); i++; continue;
+    }
+    if (c === '\\') { if (src[i + 1] === '\n') i += 2; else if (src.startsWith('\r\n', i + 1)) i += 3; else { addQuoted(src[i + 1] ?? ''); i += 2; } continue; }
+    if (c === "'") { const e = src.indexOf("'", i + 1); addQuoted(src.slice(i + 1, e < 0 ? undefined : e)); i = e < 0 ? src.length : e + 1; continue; }
     if (c === '$' && src[i + 1] === "'") {
       let k = i + 2; while (k < src.length && src[k] !== "'") k += src[k] === '\\' ? 2 : 1;
-      add(ansiC(src.slice(i + 2, k))); i = k + 1; continue;
+      addQuoted(ansiC(src.slice(i + 2, k))); i = k + 1; continue;
     }
     if (c === '"') {
-      add(''); i++;
+      addQuoted(''); i++;
       while (i < src.length && src[i] !== '"') {
         if (src[i] === '\\' && '"\\$`\n'.includes(src[i + 1])) { if (src[i + 1] !== '\n') add(src[i + 1]); i += 2; continue; }
         if (src[i] === '$' || src[i] === '`') { i = dollar(i, true); continue; }
@@ -4314,24 +4591,35 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     }
     if (withWrites && (c === '<' || c === '>') && unreserved(cur)[0] === '[[') { add(c); i++; continue; }
     if (c === '<' || c === '>' || (c === '&' && src[i + 1] === '>')) {
-      if ((c === '<' || c === '>') && src[i + 1] === '(') { const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); i = after; continue; }
-      if (word !== null && /^\d+$/.test(word)) word = null; else push();
+      if ((c === '<' || c === '>') && src[i + 1] === '(') {
+        const [inner, after, closed] = balanced(src, i + 1, '(', ')');
+        if (withWrites && !closed) throw new Error('a <( with no )');
+        sub(inner, true, true); i = after; continue;
+      }
+      if (word !== null && !quoted && /^\d+$/.test(word)) word = null; else push();
       let k = i; while (k < src.length && /[<>&|]/.test(src[k])) k++;
       const op = src.slice(i, k);
       if (op.endsWith('&') && /[\d-]/.test(src[k] ?? '')) { i = k + 1; continue; }
+      const dup = withWrites && op.endsWith('&') && /^[ \t]+(\d+|-)(?=$|[\s;&|<>()`])/.exec(src.slice(k, k + 40));
+      if (dup) { i = k + dup[0].length; continue; }
       const strip = withWrites && op === '<<' && src[k] === '-';
       if (strip) k++;
       while (k < src.length && /[ \t]/.test(src[k])) k++;
       // The target: one word, quotes kept together. A here-string may be a script for a shell.
       const from = k;
-      while (k < src.length && !/[\s;&|<>()]/.test(src[k])) {
-        if (withWrites && src[k] === '"') k = doubleEnd(src, k);
+      while (k < src.length && !ends.test(src[k])) {
+        if (pid(src, k)) k += 2;
+        else if (withWrites && src[k] === '"') k = doubleEnd(src, k);
         else if (withWrites && src[k] === '$' && (src[k + 1] === '(' || src[k + 1] === '{')) k = balanced(src, k + 1, src[k + 1], src[k + 1] === '(' ? ')' : '}')[1];
         else if (withWrites && src[k] === '`') { const e = src.indexOf('`', k + 1); k = e < 0 ? src.length : e + 1; }
         else if (src[k] === "'" || src[k] === '"') { const e = src.indexOf(src[k], k + 1); k = e < 0 ? src.length : e + 1; } else k++;
       }
-      if ((withWrites || op === '<<<') && op !== '<<' && !/^'[^']*'$/.test(src.slice(from, k))) embedded(src.slice(from, k));
-      if (op === '<<<') sub(expanded(src.slice(from, k)));
+      if ((withWrites || op === '<<<') && op !== '<<') embedded(src.slice(from, k), 'word');
+      if (op === '<<<') {
+        const n = cmds.length;
+        // Text to any program but a shell: there it need not read as commands. The line's end says which it is.
+        try { sub(expanded(src.slice(from, k))); } catch (e) { unread = e; cmds.length = n; }
+      }
       if (withWrites && op.includes('>')) curWrites.push(expanded(src.slice(from, k)));
       if (withWrites && op === '<<') {
         const raw = src.slice(from, k);
@@ -4343,20 +4631,47 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (c === '(' && word !== null && /^[A-Za-z_]\w*\+?=$/.test(word) && cur.every((w) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(w) || w.startsWith('-'))) {
       const [inner, after, closed] = balanced(src, i, '(', ')');
       if (withWrites && !closed) throw new Error('an array with no )');
-      embedded(inner);
+      embedded(inner, 'list');
       record(word.replace(/\+?=$/, ''), expanded(inner));
-      word = null; i = after; continue;
+      word = null; quoted = false; i = after; continue;
     }
-    if (c === '\n' && withWrites) { end(); i = hereBodies(i + 1); lineStart = cmds.length; continue; }
-    if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); if (c === '(' || c === ')') edge(c === '(' ? 1 : -1); i++; continue; }
-    if (/\s/.test(c)) { push(); i++; continue; }
-    if ((c === '{' || c === '}') && word === null && /[\s;]/.test(src[i + 1] ?? ' ')) { end(); i++; continue; }
+    if (withWrites && cases.at(-1) && /[()|\n]/.test(c)) {
+      // A pattern of a case is no command, and its brackets are no subshell's (#638).
+      const open = cases.length; push();
+      if (cases.length < open) continue; // it was esac: what ends its command is read as after any other
+      if (c === '(') cases[cases.length - 1] = '(';
+      if (c === ')') { cur = []; cases[cases.length - 1] = false; list = part = cmds.length; }
+      if (c === '\n') { i = nextLine(i + 1); } else i++;
+      continue;
+    }
+    if (c === '\n' && withWrites) {
+      push();
+      if (unreserved(cur)[0] === 'case' && unreserved(cur).length === 2 && !heredocs.length) { i++; continue; } // `in` may stand on the next line
+      join('\n'); i = nextLine(i + 1); continue; }
+    if (withWrites && /[;&|]/.test(c)) {
+      const [op] = /^(;;&|;;|;&|&&|\|\||\|&|.)/.exec(src.slice(i, i + 3));
+      join(op); i += op.length;
+      if (cases.length && op.length > 1 && op[0] === ';') cases[cases.length - 1] = true;
+      continue;
+    }
+    if (c === '(' && /^\([ \t]*\)/.test(src.slice(i, i + 9))) { const [name, ...more] = unreserved(word === null ? cur : [...cur, word]); if (!more.length && REDEFINES.has(name)) vars['#moved'] = '1'; }
+    if (withWrites && c === '(') { end(); edge(1); open(); i++; continue; }
+    if (withWrites && c === ')') { end(); close(); edge(-1); i++; continue; }
+    if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); i++; continue; }
+    if (blank.test(c)) { push(); i++; continue; }
+    // As a command's argument a brace is a word like any other.
+    const lead = !withWrites || (/[{}]/.test(c) && braceLeads(c, cur));
+    if (withWrites && !lead && word === null && (c === '{' || c === '}') && ends.test(src[i + 1] ?? ' ')) { add(c); i++; continue; }
+    if ((c === '{' || c === '}') && word === null && (withWrites && c === '}' ? /[\s;&|()<>]/ : /[\s;]/).test(src[i + 1] ?? ' ')) { end(); if (withWrites) { if (c === '{') open(); else close(); } i++; continue; }
     if (c === '{') { braces++; add(BRACE_OPEN); i++; continue; }
     if (c === ',' && braces > 0) { add(BRACE_COMMA); i++; continue; }
     if (c === '}' && braces > 0) { braces--; add(BRACE_CLOSE); i++; continue; }
     add(c); i++;
   }
-  end();
+  if (withWrites) join(''); else end();
+  if (unread && unreadByShell()) throw unread;
+  // Patterns to the end of the text: a case never closed, or a quoted word taken for one. What came after `in` is unread.
+  if (cases.length) throw new Error('a case with no esac');
   return cmds;
 }
 // Every reading worth checking: the command as it runs once, then once per value each assigned
@@ -4380,11 +4695,12 @@ function readings(command) {
 // Programs that only run another, and what each takes before it: `short`, the letters whose value is the rest of
 // their word or the next word; `long`, the long options with a value, attached with = or the next word, by any prefix
 // getopt_long takes; `operands`, the words of its own that come before the command (timeout's duration, taskset's
-// mask or list, chrt's priority). Any other option is a flag.
+// mask or list, chrt's priority). `chdir` is the letter of the option that names the folder the command runs in, and the
+// shortest prefix of --chdir it is known by (#638). Any other option is a flag.
 const PREFIX_PROGRAMS = {
-  sudo: { short: 'ugCDhpRrTtU', long: ['--user', '--group', '--close-from', '--chdir', '--host', '--prompt', '--chroot', '--role', '--type', '--command-timeout', '--other-user'] },
+  sudo: { chdir: ['D', 5], short: 'ugCDhpRrTtU', long: ['--user', '--group', '--close-from', '--chdir', '--host', '--prompt', '--chroot', '--role', '--type', '--command-timeout', '--other-user'] },
   doas: { short: 'uC' },
-  env: { short: 'uC', long: ['--unset', '--chdir'] },
+  env: { chdir: ['C', 3], short: 'uC', long: ['--unset', '--chdir'] },
   command: {}, builtin: {}, nohup: {}, setsid: {},
   exec: { short: 'a' },
   nice: { short: 'n', long: ['--adjustment'] },
@@ -4509,17 +4825,19 @@ function destOperands(prog, a) {
   return { into, pos };
 }
 // The words after sudo, env NAME=value, nohup and the other programs that only run the next one.
-function unprefixed(words) {
+// The folders they change to on the way go to `moves`, in order, and what env sets to `set` (#638).
+function unprefixed(words, moves = [], set = {}) {
   let w = words; let k = 0;
+  const assigns = (x) => { const m = /^([A-Za-z_]\w*)=([^]*)$/.exec(x); if (m) set[m[1]] = m[2]; return Boolean(m); };
   for (;;) {
     const p = k < w.length ? program(w[k]) : '';
     if (!Object.hasOwn(PREFIX_PROGRAMS, p)) break;
-    const { short = '', long = [], operands = 0 } = PREFIX_PROGRAMS[p];
+    const { short = '', long = [], operands = 0, chdir = null } = PREFIX_PROGRAMS[p];
     k++;
     while (k < w.length) {
       const x = w[k];
-      if (p === 'env' && /^[A-Za-z_]\w*=/.test(x)) { k++; continue; }
-      if (x === '--') { k++; while (p === 'env' && /^[A-Za-z_]\w*=/.test(w[k] ?? '')) k++; break; }
+      if (p === 'env' && assigns(x)) { k++; continue; }
+      if (x === '--') { k++; while (p === 'env' && assigns(w[k] ?? '')) k++; break; }
       if (!x.startsWith('-')) break;
       // env -S splits its string into more of its own words: assignments, then the command.
       const split = p === 'env' && (x === '-S' ? w[k + 1] ?? '' : x.startsWith('-S') ? x.slice(2) : longIs(x, '--split-string', 3) ? (x.includes('=') ? x.slice(x.indexOf('=') + 1) : w[k + 1] ?? '') : null);
@@ -4528,8 +4846,10 @@ function unprefixed(words) {
         w = [...w.slice(0, k), ...split.trim().split(/\s+/).filter(Boolean), ...w.slice(k + taken)];
         continue;
       }
+      if (chdir && longIs(x, '--chdir', chdir[1])) moves.push(x.includes('=') ? x.slice(x.indexOf('=') + 1) : w[k + 1] ?? '');
       if (x.startsWith('--')) { k += !x.includes('=') && long.some((name) => longIs(x, name, 3)) ? 2 : 1; continue; }
       const c = [...x].findIndex((ch, n) => n > 0 && short.includes(ch));
+      if (chdir && x[c] === chdir[0]) moves.push(c === x.length - 1 ? w[k + 1] ?? '' : x.slice(c + 1));
       k += c === x.length - 1 ? 2 : 1;
     }
     k += operands;
@@ -4846,30 +5166,72 @@ function toolWrites(prog, a) {
   else if (scriptWriteFlag(prog, a)) out.unknown = `the files the package script run with ${scriptWriteFlag(prog, a)} rewrites`;
   return out.targets.length || out.unknown ? out : null;
 }
+const gitDirAt = new Map(); // asked once a folder: a loop reads the same command again and again
 function bashWrites(command) {
   const assigned = {};
-  return writesOf([...shellCommands(command, null, assigned, 0, {}, true)], command, assigned);
+  const found = writesOf([...shellCommands(command, null, assigned, 0, {}, true)], command, assigned);
+  // That reading has each loop's last word. Read again for every other one, from the outer loop in, since an inner loop's
+  // words may name the outer's variable (#638).
+  if (![...assigned[LOOPS] ?? []].some(([, loop]) => loop.words.size > 1)) return found;
+  const read = (chosen, into = null) => shellCommands(command, { loops: chosen }, into, 0, {}, true);
+  const readings = []; const MOST = 512;
+  const judged = ({ targets, unknown, tree }) => JSON.stringify([targets, unknown, tree]); // not where a find starts, which writes nothing
+  // Loops one after another are read one after another, with the others at their last word; only nested ones combine.
+  const walk = (chosen, inside) => {
+    if (readings.length > MOST) return;
+    const names = {}; const cmds = read(chosen, names); const all = names[LOOPS] ?? new Map();
+    const several = (key) => all.get(key)?.words.size > 1;
+    const next = [...all].filter(([key, loop]) => several(key) && loop.around.findLast(several) === inside);
+    if (!next.length) readings.push(cmds);
+    for (const [key, loop] of next) for (const w of loop.words) walk(new Map([...chosen, [key, w]]), key);
+  };
+  walk(new Map());
+  // More than are worth trying: fine where no write depends on a loop, which a word only the run can tell shows.
+  if (readings.length > MOST) {
+    const cmds = shellCommands(command, { loops: new Map(), other: DYN }, null, 0, {}, true);
+    if (cmds.some((cmd) => (unprefixed(cmd)[0] ?? '').includes(DYN)) || judged(writesOf([...cmds], command, assigned)) !== judged(found)) throw new Error(`a loop over more than ${MOST} words or combinations of them, whose writes depend on which`);
+  }
+  const seen = new Set(Object.keys(found).flatMap((k) => found[k].map((x) => k + JSON.stringify(x))));
+  for (const cmds of readings) {
+    const more = writesOf([...cmds], command, assigned);
+    for (const k of Object.keys(found)) for (const x of more[k]) { const id = k + JSON.stringify(x); if (!seen.has(id)) { seen.add(id); found[k].push(x); } }
+  }
+  return found;
 }
 // What the simple commands of a shell command write, in bashWrites' shape; psWrites (#541) gives it PowerShell's.
 function writesOf(cmds, command, assigned) {
   const found = { targets: [], unknown: [], tree: [], finds: [] };
   let dir = cwd;
   const shown = (w) => w.replaceAll(DYN, '$(...)');
-  const at = (w, base = dir) => {
+  const at = (w, base = dir, keeps = false) => {
     if (w.includes(DYN)) { found.unknown.push(shown(w)); return; }
     if (/^\/dev\//.test(w) || /^nul$/i.test(w)) return;
     if (base === null && !path.isAbsolute(w)) { found.unknown.push(w); return; }
-    found.targets.push({ abs: path.resolve(base ?? cwd, w), shown: w });
+    found.targets.push({ abs: path.resolve(base ?? cwd, w), shown: w, keeps });
   };
   const isDir = (w) => dir !== null && !w.includes(DYN) && (() => { try { return fs.statSync(path.resolve(dir, w)).isDirectory(); } catch { return false; } })();
   const exists = (w, base) => base !== null && !w.includes(DYN) && fs.existsSync(path.resolve(base, w));
-  const outer = [];
-  for (const cmd of cmds) {
-    if (cmd.subshell === 1) outer.push(dir);
-    else if (cmd.subshell === -1 && outer.length) dir = outer.pop(); // a case pattern's ) opened none
+  const into = (d, base) => (d === '-' || d.includes(DYN) || (base === null && !path.isAbsolute(d)) ? null : path.resolve(base ?? cwd, d));
+  // A cd to a folder that is not there leaves the shell where it is (#638). Only a plain relative path is looked up, and
+  // only while no command before it can have made the folder; any other is read as if the cd worked. The commands of a
+  // shell's script are in the list themselves.
+  const missing = (d, before) => !/^[/~-]|[*?[\\]/.test(d) && !d.includes(DYN) && !path.isAbsolute(d) && dir !== null && fs.existsSync(dir) && !fs.existsSync(path.resolve(dir, d))
+    && !process.env.CDPATH && !Object.hasOwn(assigned, 'CDPATH') && before.every((c) => { const w = unprefixed(c); const p = program(w[0] ?? ''); return !w.length || (c.script && SHELLS.has(p)) || ['export', 'touch'].includes(p) || (p !== 'mkdir' && FOLDER_COMPANIONS.has(p)); });
+  const outer = []; const wrapped = []; let stays = null;
+  for (const [n, cmd] of cmds.entries()) {
+    // env -C moved its own command only, with the script a shell runs in it; a list after a cd that failed is over at
+    // its ;, its line's end or ||.
+    while (wrapped.length && (!wrapped.at(-1).script || wrapped.at(-1).script === cmds[n - 1])) dir = wrapped.pop().dir;
+    if (stays && /^(;.*|&|\n|\|\|)$/.test(cmds[n - 1].joined ?? '')) { dir = stays.dir; stays = null; }
+    if (cmd.subshell === 1) { outer.push({ dir, stays }); stays = null; }
+    else if (cmd.subshell === -1 && outer.length) ({ dir, stays } = outer.pop()); // the ) of a case in $( ) may open none
     for (const t of cmd.writes ?? []) at(t);
-    const words = unprefixed(cmd);
+    const moves = []; const envSets = {};
+    const words = unprefixed(cmd, moves, envSets);
     if (!words.length) continue;
+    // Bash runs no program of that name, so the text around it was not read right.
+    if (words[0] === '{' || words[0] === '}') throw new Error('a brace where a command starts');
+    if (moves.length) { wrapped.push({ dir, script: cmd.script }); for (const d of moves) dir = into(d, dir); }
     const prog = program(words[0]); const a = words.slice(1);
     const { words: run, script } = unrunner(words);
     if (script) { found.unknown.push(`the script ${prog} runs`); continue; }
@@ -4889,9 +5251,10 @@ function writesOf(cmds, command, assigned) {
     if (prog === 'cd' || prog === 'pushd') {
       const d = positionals(a)[0];
       if (d === undefined) dir = os.homedir();
-      else dir = d === '-' || d.includes(DYN) || (dir === null && !path.isAbsolute(d)) ? null : path.resolve(dir ?? cwd, d);
+      else if (cmd.joined && missing(d, cmds.slice(0, n))) { if (cmd.joined === '&&') { stays = { dir }; dir = into(d, dir); } }
+      else dir = into(d, dir);
     } else if (prog === 'popd') dir = null;
-    else if (EVERY_ARG.has(prog)) positionals(a, VALUE_OPTIONS[prog]).forEach((w) => at(w));
+    else if (EVERY_ARG.has(prog)) positionals(a, VALUE_OPTIONS[prog]).forEach((w) => at(w, dir, prog === 'mkdir'));
     else if (TO_DEST.has(prog)) {
       const { into, pos } = destOperands(prog, a);
       const sources = into === null ? pos.slice(0, -1) : pos;
@@ -4899,7 +5262,7 @@ function writesOf(cmds, command, assigned) {
       if (dest === undefined) continue;
       if (prog === 'mv') sources.forEach((w) => at(w));
       if (prog === 'ln' && !sources.length && into === null) at(path.basename(dest));
-      else if (into !== null || sources.length > 1 || dest.endsWith('/') || isDir(dest)) sources.forEach((s) => at(path.join(dest, path.basename(s))));
+      else if (into !== null || sources.length > 1 || dest.endsWith('/') || isDir(dest)) sources.forEach((s) => at(path.join(dest, path.basename(s)), dir, 'into'));
       else at(dest);
     } else if (prog === 'sed' || prog === 'perl') inPlaceFiles(prog, a).forEach((w) => at(w));
     else if (prog === 'dd') a.filter((w) => w.startsWith('of=')).forEach((w) => at(w.slice(3)));
@@ -4908,8 +5271,12 @@ function writesOf(cmds, command, assigned) {
       if (writesUnseen(rest)) found.unknown.push(`what xargs hands to ${rest[0]}`);
     } else if (prog === 'find') {
       // The folders it starts in, null for one only the run can tell, for the fast track's rule on the git directory (#632).
-      let s = 0; while (/^-([HLP]|O\d*|D)$/.test(a[s] ?? '')) s += a[s] === '-D' ? 2 : 1;
-      const tests = a.findIndex((x, k) => k >= s && /^[-(!]/.test(x)); const from = a.slice(s, tests < 0 ? undefined : tests);
+      // -E, -X, -d, -s, -x and -f are BSD's; the folders of -files0-from are in a file (#638).
+      let s = 0; const from = a.includes('-files0-from') ? [DYN] : [];
+      for (; /^-(-|f|[HLPEXdsx]+|O\d*|D)$/.test(a[s] ?? ''); s++) {
+        if (a[s] === '-f') from.push(a[++s] ?? DYN); else if (a[s] === '-D') s++; else if (a[s] === '--') { s++; break; }
+      }
+      const tests = a.findIndex((x, k) => k >= s && /^[-(!]/.test(x)); from.push(...a.slice(s, tests < 0 ? undefined : tests));
       for (const r of from.length ? from : ['.']) found.finds.push(r.includes(DYN) || (dir === null && !path.isAbsolute(r)) ? null : path.resolve(dir ?? cwd, r));
       // Every -exec, not only the first (#352): `-exec echo {} ; -exec rm {} ;` runs both.
       const runs = a.flatMap((w, k) => (/^-(exec|execdir|ok|okdir)$/.test(w) ? [a.slice(k + 1)] : []));
@@ -4977,10 +5344,12 @@ function writesOf(cmds, command, assigned) {
         if (made !== undefined) at(path.posix.join(made, '*'), base);
       }
       if (sub.includes(DYN)) found.unknown.push(`git ${shown(sub)}`);
-      else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base));
+      else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base, sub === 'rm' && optionWords(ga).some((o) => longIs(o, '--cached', 5)) && 'index'));
       else if (sub === 'restore') {
         if (ga.some((w) => longIs(w, '--pathspec-from-file', 13))) found.unknown.push('git restore --pathspec-from-file');
-        positionals(ga, ['-s', '--source']).forEach((w) => at(w, base));
+        const opts = optionWords(ga, { valued: ['-s', '--source'] });
+        const index = opts.some((w) => /^-[mpqS]*S[mpqS]*$/.test(w) || longIs(w, '--staged', 5)) && !opts.some((w) => /^-[mpqSW]*W/.test(w) || longIs(w, '--worktree', 3));
+        positionals(ga, ['-s', '--source']).forEach((w) => at(w, base, index && 'index'));
       } else if (sub === 'checkout' && !ga.some((w) => /^(-b|-B|--orphan|--detach)$/.test(w))) {
         const sep = ga.indexOf('--');
         const pos = sep >= 0 ? ga.slice(sep + 1) : positionals(ga);
@@ -4994,12 +5363,31 @@ function writesOf(cmds, command, assigned) {
         if (inFile !== undefined) { at(inFile, base); continue; }
         found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
         // The configuration of this repository names programs git runs (core.hooksPath, an alias): no role's to set.
-        // Another repository's is, as a test sets one up; so is the user's own, which is outside every lane.
-        if (sub === 'config' && !(configOptions(ga).opts.some((w) => longIs(w, '--global') || longIs(w, '--system')) && !configOptions(ga).opts.some((w) => w.startsWith('--no-')))) {
-          const from = gitDir === null ? base : gitDir.includes(DYN) || (base === null && !path.isAbsolute(gitDir)) ? null : path.resolve(base ?? cwd, gitDir);
+        // Another repository's is, as a test sets one up; so is the user's own, which is outside every lane unless a
+        // variable on the line puts its file in the repository (#638).
+        if (sub !== 'config') continue;
+        const set = (name) => envSets[name] ?? cmd.vars?.[name];
+        const { opts } = configOptions(ga); const wide = opts.some((w) => w.startsWith('--no-')) ? undefined : opts.findLast((w) => longIs(w, '--global') || longIs(w, '--system'));
+        if (wide) {
+          const named = set(longIs(wide, '--system') ? 'GIT_CONFIG_SYSTEM' : 'GIT_CONFIG_GLOBAL');
+          if (named) at(named, base);
+          else if (longIs(wide, '--global')) {
+            if (set('HOME')) at(path.posix.join(set('HOME'), '.gitconfig'), base);
+            // Git takes this one only when it is there and ~/.gitconfig is not.
+            const xdg = set('XDG_CONFIG_HOME') && path.posix.join(set('XDG_CONFIG_HOME'), 'git/config');
+            if (xdg && (xdg.includes(DYN) || exists(xdg, base)) && !exists(path.posix.join(set('HOME') ?? slashed(os.homedir()), '.gitconfig'), base)) at(xdg, base);
+          }
+          continue;
+        }
+        // GIT_CONFIG is the file of a git config with no option that names one. It and GIT_DIR count beside the folder, not in
+        // its place: set without export they do not reach git.
+        if (set('GIT_CONFIG')) at(set('GIT_CONFIG'), base);
+        for (const d of [gitDir ?? '.', ...(gitDir === null && set('GIT_DIR') ? [set('GIT_DIR')] : [])]) {
+          const from = into(d, base);
           if (from === null) { found.unknown.push('the configuration of a repository'); continue; }
-          const own = git(from, 'rev-parse', '--absolute-git-dir');
-          if (own && inGitDir(own.trim())) found.targets.push({ abs: path.join(gitDirs[0], 'config'), shown: '.git/config' });
+          if (!gitDirAt.has(from)) gitDirAt.set(from, git(from, 'rev-parse', '--absolute-git-dir'));
+          const own = gitDirAt.get(from);
+          if (own && inGitDir(own.trim()) && !found.targets.some((t) => t.shown === '.git/config')) found.targets.push({ abs: path.join(gitDirs[0], 'config'), shown: '.git/config' });
         }
       } else if (!GIT_READS.has(sub)) found.unknown.push(`what git ${shown(sub)} changes`);
     }
@@ -5025,7 +5413,7 @@ const PS_ALIASES = { sc: 'set-content', ac: 'add-content', clc: 'clear-content',
   mi: 'move-item', mv: 'move-item', move: 'move-item', rni: 'rename-item', ren: 'rename-item', tee: 'tee-object', iwr: 'invoke-webrequest',
   irm: 'invoke-restmethod', sl: 'set-location', cd: 'set-location', chdir: 'set-location', pushd: 'push-location', popd: 'pop-location',
   iex: 'invoke-expression', '%': 'foreach-object', saps: 'start-process', start: 'start-process', sort: 'sort-object', si: 'set-item', sp: 'set-itemproperty',
-  epcsv: 'export-csv', icm: 'invoke-command', ii: 'invoke-item', sajb: 'start-job' };
+  epcsv: 'export-csv', icm: 'invoke-command', ii: 'invoke-item', sajb: 'start-job', epal: 'export-alias', epsn: 'export-pssession' };
 const PS_COMMON_VALUED = ['erroraction', 'warningaction', 'informationaction', 'errorvariable', 'warningvariable', 'informationvariable',
   'outvariable', 'outbuffer', 'pipelinevariable', 'progressaction'];
 const PS_COMMON_SWITCHES = ['verbose', 'debug', 'whatif', 'confirm'];
@@ -5056,7 +5444,8 @@ const PS_WRITERS = {
 // Cmdlets that write somewhere their parameters do not plainly name, or run what does: a write only the run can tell.
 const PS_UNSEEN = new Set(['start-process', 'start-job', 'start-threadjob', 'invoke-command', 'invoke-item', 'export-csv', 'export-clixml',
   'set-item', 'set-itemproperty', 'new-itemproperty', 'remove-itemproperty', 'expand-archive', 'compress-archive', 'set-acl',
-  'start-bitstransfer', 'new-psdrive', 'out-printer', 'set-variable', 'clear-item', 'clear-itemproperty']);
+  'start-bitstransfer', 'new-psdrive', 'out-printer', 'set-variable', 'clear-item', 'clear-itemproperty',
+  'start-transcript', 'new-modulemanifest', 'save-module', 'save-script', 'save-help', 'export-alias', 'export-formatdata', 'export-pssession']);
 const PS_UNREADABLE = new Set(['new-object', 'add-type', 'set-alias', 'new-alias', 'import-alias']);
 const PS_WIN_UNSEEN = new Set(['mklink', 'fsutil', 'certutil', 'icacls', 'attrib', 'takeown', 'expand', 'compact', 'cipher', 'bitsadmin',
   'replace', 'esentutl', 'extrac32', 'makecab', 'wsl', '7z']);
@@ -5378,14 +5767,17 @@ if (scopeBash) {
     deny(`${actor} may not run this command: it is too involved to read (${e.message}), so what it writes cannot be checked against its lane. Write it more simply.`);
   }
   // A file git ignores (a test log, a coverage report) is no change the lane check would see either.
-  // The git directory is never exempt. Only a path inside the repo reaches git's argument list, after --.
+  // The git directory is never exempt, nor is the installed team. Only a path inside the repo reaches git's argument list, after --.
   const ignored = (abs) => {
     const rel = repoRel(abs);
-    return rel !== null && !inGitDir(abs) && git(root, 'check-ignore', '-q', '--', rel) !== null;
+    return rel !== null && !inGitDir(abs) && !isInstalledFile(abs) && git(root, 'check-ignore', '-q', '--', rel) !== null;
   };
-  for (const t of found.targets) {
-    const why = laneProblem(actor, ruleArgs, t.abs, t.shown, true);
-    if (why && !ignored(t.abs)) deny(`${why} (The Bash command writes it; the hook read the command and did not run it.)`);
+  const outside = found.targets.flatMap((t) => { const why = laneProblem(actor, ruleArgs, t.abs, t.shown, true, t.keeps); return why ? [{ ...t, why }] : []; });
+  // Asked of git a hundred at a time, since a loop may name hundreds; one it did not list by the name given is asked alone.
+  const rels = outside.map((t) => repoRel(t.abs)).filter((rel) => rel !== null); const listed = new Set();
+  if (rels.length > 1) for (let k = 0; k < rels.length; k += 100) for (const l of (git(root, 'check-ignore', '--', ...rels.slice(k, k + 100)) ?? '').split('\n')) listed.add(l.trim());
+  for (const { abs, why } of outside) {
+    if (!(listed.has(repoRel(abs)) && !inGitDir(abs) && !isInstalledFile(abs)) && !ignored(abs)) deny(`${why} (The Bash command writes it; the hook read the command and did not run it.)`);
   }
   if (ruleArgs[0] === 'none' && found.unknown.length) {
     deny(`${actor} is a read-only role and writes no files: this command writes to ${found.unknown[0]}, which only the run can tell. `

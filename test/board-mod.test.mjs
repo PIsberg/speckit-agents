@@ -15,7 +15,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(ROOT, 'hooks', 'speckit-team.mjs');
 const MOD = path.join(ROOT, 'mods', 'speckit-board');
 // mods/speckit-board/tests/model.test.ts pins the mod's fingerprint of the same files to this value.
-const PINNED = '2cb0d7cc9eddc2be';
+const PINNED = 'd8bcb6565268c870';
 
 test('the hook records the fingerprint the board mod pins', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skboard-'));

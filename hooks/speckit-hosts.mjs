@@ -20,11 +20,13 @@ import path from 'node:path';
 // roleHooks: each agent carries its own hooks file, so the hook compares those files with the install and sees each start.
 // floor: the release the hooks were checked on is the oldest supported (plan D6).
 // ownTools: tools of the host's own that no `tools:` list names and a role keeps (research.md R25).
+// userDir, projectDir: where the host looks for a user's team and for a repository's (#636); userEnv moves the first.
 export const HOSTS = {
   claude: { explicitAllow: false, rewrites: true, skillHooks: true },
-  codex: { explicitAllow: false, rewrites: false, skillHooks: false, specKit: { integration: 'codex', skills: '.agents/skills' } },
+  codex: { explicitAllow: false, rewrites: false, skillHooks: false, specKit: { integration: 'codex', skills: '.agents/skills' },
+    userEnv: 'CODEX_HOME', userDir: '.codex', projectDir: '.codex' },
   antigravity: { explicitAllow: true, rewrites: true, skillHooks: false, namesSession: true, roleHooks: true, floor: true, specKit: { integration: 'agy', skills: '.agents/skills' },
-    ownTools: ['send_message', 'manage_task', 'list_resources', 'read_resource'] },
+    ownTools: ['send_message', 'manage_task', 'list_resources', 'read_resource'], userDir: '.gemini/config', projectDir: '.agents' },
 };
 
 // The files a Codex patch names: every `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:`

@@ -857,6 +857,184 @@ test('scope on Bash (#632): a write is read after then, do and !, in (( )) and $
   for (const command of ['echo ${x:-a; cp a.txt b', 'a=(x; cp a.txt b']) assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /too involved to read/, command);
 });
 
+// #638: shapes the reader took for something else. Each row either names App.java or the git directory for a command
+// that reaches it, or passes one that does not.
+const T638 = 'src/main/App.java';
+const lane638 = (dir) => {
+  const why = (command) => whyDenied(bash(dir, ['scope', 'tests'], command, { agent_type: 'test-writer' })) || 'allowed';
+  return { why, named: (command) => assert.match(why(command), /(^|\s)src\/main\/App\.java is production code/, command),
+    passes: (command) => assert.equal(why(command), 'allowed', command) };
+};
+test('scope on Bash (#638): a process id before a quote, a case in a subshell, and blanks bash does not split on', () => {
+  const { dir } = repo();
+  const { why, named, passes } = lane638(dir);
+  const T = T638;
+  fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
+  // $$ is the process id; the quote or the brace after it is one of its own.
+  for (const command of [`x=$(echo $$'a\\'; rm ${T})`, `a=($$'b\\' "$(rm ${T})")`, `echo "$$("; rm ${T}; echo ")"`, `echo "$$\{"; rm ${T}; echo "}"`]) named(command);
+  // The ) of a case pattern closes no subshell, a pattern is no command, and a case may stand in an arm.
+  for (const command of [`(cd test; case x in x) ls;; esac; rm App.java); rm ${T}`, `case x in a) ls;; cd) rm ${T};; esac`, `case x in (a|cd) rm ${T};; esac`,
+    `case x in\n  a)\n    ls\n    ;;\n  *)\n    rm ${T}\nesac`, `case x in a) cat <<EOF ;;\nit's\nEOF\n  b) rm ${T};; esac`, `case x in a) (cd test; ls);; esac; rm ${T}`, `case x in a) case y in b) (cd test);; esac;; c) rm ${T};; esac`]) named(command);
+  for (const command of ['(cd test; case x in x) ls;; esac; rm App.java)', '(cd test; case x in x) ls;; (y) ls;; esac; rm App.java)', 'cd test; case x in rm) ls;; esac; rm App.java',
+    '(cd test; case x in x) echo a;& y) ls;;& *) ls; esac; rm App.java)', 'cd test; echo case in; rm App.java']) passes(command);
+  // The line's end right after esac ends the case and its command, and so does a ).
+  const CASE = 'case x in\n  a) ls ;;\nesac';
+  for (const command of [`${CASE}\nrm ${T}`, `case x in a) ls;; esac\nrm ${T}`, `(cd test; case x in a) ls;; esac); rm ${T}`, `${CASE}\ncurl -o ${T} http://x`, `${CASE}\nX=${T}\ncat a > $X`]) named(command);
+  passes(`${CASE}\ncd test\nrm App.java`);
+  assert.ok(denied(bash(dir, ['scope', 'none'], `${CASE}\ngit reset --hard`, { agent_type: 'spec-auditor' })));
+  // A pattern in brackets or quotes is a pattern, esac too.
+  for (const command of [`(cd test; case x in (esac) ls;; x) ls;; esac; rm App.java); rm ${T}`, `(cd test; case x in 'esac') ls;; x) ls;; esac); rm ${T}`, `(cd test; case x in "es"ac|x) ls;; esac); rm ${T}`]) named(command);
+  // A { opens a group after time, coproc NAME and function NAME; a } closes one right after fi, done, esac or ]].
+  for (const command of [`time { rm ${T}; }`, `time -p { rm ${T}; }`, `coproc N { rm ${T}; }`, `coproc { rm ${T}; }`, `! time { rm ${T}; }`, `if true; then function f { rm ${T}; }; f; fi`,
+    `{ cd test; if true; then ls; fi } | cat; rm ${T}`, `{ cd test; for f in a; do ls; done } | cat; rm ${T}`, `{ cd test; case x in x) ls;; esac } | cat; rm ${T}`, `{ cd test; [[ -n a ]] } | cat; rm ${T}`,
+    `{ cd test; if a; then if b; then ls; fi fi } | cat; rm ${T}`, `(cd test; case x in x) case y in y) ls;; esac esac); rm ${T}`]) named(command);
+  assert.match(why('nice { ls'), /too involved to read/);
+  for (const command of [`time if rm ${T}; then ls; fi`, `time -p for f in ${T}; do rm $f; done`, `time ! rm ${T}`, `{ cd test; time if ls; then ls; fi; } | cat; rm ${T}`]) named(command);
+  // A case in $( ): the ) of a pattern ends no substitution.
+  for (const command of ['os=$(case "$(uname)" in Darwin) echo mac;; *) echo nix;; esac); echo $os', 'echo "$(case x in x) echo hi;; esac)"', 'x=$(if true; then case in in (in) ls;; esac; fi); ls', 'x=$(case a in\n  a) (ls) ;;\n  b) ls # it)s\n  ;;\nesac\n); ls',
+    'x=$(cat a | case b in b) case c in c) ls;; esac;; esac); ls', 'diff <(case x in x) ls;; esac) a', 'a=(case x in y); ls', 'x=$(echo case x in); ls', "x=$(echo 'case' in); ls"]) passes(command);
+  for (const command of [`x=$(case x in x) ls;; esac); rm ${T}`, `x=$(case x in x) rm ${T};; esac)`, `x=$(case x in a) ls;; (b|c) ls; rm ${T};; esac)`, `a=(case x in y); rm ${T}`, `x=$(echo case x in); rm ${T}`, `echo "$(case x in x) echo hi;; esac)"; rm ${T}`,
+    `x=$(case a in # it)s\n  a) ls;; # b)\n  esac); rm ${T}`, `x=$(case a in \\\n  a) ls;; \\\nesac); rm ${T}`]) named(command);
+  passes('x=$(case a in # it)s\n  a) ls;; # b)\n  esac\n); ls');
+  // A here-document is read as commands by a shell behind env or nice too.
+  for (const command of [`env bash <<EOF\nrm ${T}\nEOF`, `env -C test bash <<EOF\nrm ../${T}\nEOF`, `env -C test bash <<EOF\nls\nEOF\nrm ${T}`]) named(command);
+  passes('env -C test bash <<EOF\nrm App.java\nEOF');
+  // It runs in the folder of the shell it is given to, wherever that stands on the line.
+  for (const command of [`env -C test bash <<EOF; rm ${T}\nls\nEOF`, `env -C test bash <<EOF && ls\nrm ../${T}\nEOF`, `env -C test bash <<EOF | cat\nrm ../${T}\nEOF`]) named(command);
+  passes('env -C test bash <<EOF && ls\nrm App.java\nEOF');
+  // A here-document in $( ) is text to its end: no quote, bracket or word of it counts.
+  for (const command of [`x=$(cat <<EOF\nit's a ) b\nEOF\n); rm ${T}`, `git status "$(cat <<'EOF'\ndon't (\nEOF\n)"; rm ${T}`, `rm $(cat <<-EOF\n\tcase x in )\n\tEOF\n) ${T}`, `x=$(cat <<A <<"B"\n'\nA\n"\nB\n); rm ${T}`, `x=$(cat <<<"a)" ); rm ${T}`,
+    `x=$(echo $((1<<2))\n); rm ${T}`, `x=$(echo a >& 2; case x in x) ls;; esac); rm ${T}`, `rm $(ls 2>&1 | cat) ${T}`]) named(command);
+  for (const command of ["git commit -m \"$(cat <<'EOF'\nfix: it's done :)\n\nEOF\n)\"", "echo \"$(cat <<EOF\nan apostrophe's (\nEOF\n)\""]) assert.doesNotMatch(why(command), /too involved/, command);
+  // One that never closes is unread, and so is a case with no esac.
+  for (const command of [`echo $(ls; rm ${T}`, `cat <(ls; rm ${T}`, 'case x in a) ls']) assert.match(why(command), /too involved to read/, command);
+  for (const c of [`bash <<< 'echo $(ls'; ls`, `cat <<< 'rm x; echo $(' | bash`, `cat <<< 'a $(' && ls\n<<< 'echo $(' bash`, `cat <<< 'rm x; echo $(' |\nbash`]) assert.match(why(c), /too involved to read/, c);
+  assert.doesNotMatch(why(`cat <<< 'it $(' | wc -l\nbash test/a.sh`), /too involved/);
+  // From the second review: words that only look like the shell's own.
+  for (const command of [`read -p "PWD" x; rm "$PWD/${T}"`, `(case a\nin a) cd test;; esac); rm ${T}`, `x=; (cd test; case $x in "") ls;; esac; rm ../${T})`, `for f in ${T} test/a.js; do rm $f; done`, `for d in src/main test; do for f in App.java a.test.js; do rm $d/$f; done; done`, `for f in test/b.test.js ${T} test/b.test.js; do rm $f; done`, `for d in src/main test; do for f in $d/App.java $d/b.test.js; do rm $f; done; done`, `for f in ${T} test/b.test.js ${T}; do rm $f; done`, `git commit -m "$(cat <<'EOF'\nfix: x (case 3 in the spec)\nEOF\n)"; rm ${T}`,
+    `env -C test bash <<EOF\n$(rm ${T})\nEOF`]) named(command);
+  passes('for f in a b; do rm test/$f.test.js; done');
+  // More words than are worth trying: only a write that names the variable needs them.
+  const many = Array.from({ length: 70 }, (_, k) => `w${k}`).join(' ');
+  passes(`for i in ${many}; do ls $i; done`); passes(`for i in ${many}; do echo $i >> test/out.test.js; done`);
+  assert.match(why(`for i in ${many}; do rm src/$i; done`), /src\/w69 is production code/);
+  named(`for f in ${many.replaceAll('w', 'test/w')} ${T} test/z.test.js; do rm $f; done`.replace(/test\/w\d+/g, '$&.test.js'));
+  passes(`f=${T}; for f in test/a.test.js test/b.test.js; do rm $f; done`);
+  // Loops one after another are read one after another; only nested ones combine, and one of the same words elsewhere is another.
+  const words = (at, n) => Array.from({ length: n }, (_, k) => `${at}${k}.test.js`).join(' ');
+  for (const n of [25, 9]) passes(Array.from({ length: n === 25 ? 2 : 4 }, (_, k) => `for f in ${words(`test/${k}x`, n)}; do sed -i s/a/b/ $f; done`).join('\n'));
+  named(`${[0, 1, 2].map((k) => `for f in ${words(`test/${k}x`, 9)}; do sed -i s/a/b/ $f; done`).join('; ')}; for f in ${T} ${words('test/z', 9)}; do rm $f; done`);
+  for (const command of [`for d in src/main test; do for f in App.java b.test.js; do rm $d/$f; done; done; for f in App.java b.test.js; do echo $f; done`,
+    `for d in src/main test; do x=$(for f in App.java b.test.js; do rm $d/$f; done); done`, `for d in src/main test; do for i in 1; do for f in App.java b.test.js; do rm $d/$f; done; done; done`,
+    `for d in src/main test; do for i in 1 2; do ls; done; for f in App.java b.test.js; do rm $d/$f; done; done`]) named(command);
+  // Past 512 combinations a loop that writes nothing it names passes, and one that does is refused rather than half read.
+  const lots = Array.from({ length: 300 }, (_, k) => `test/w${k}`).join(' ');
+  for (const command of [`for d in ${lots}; do for f in a b; do echo $d/$f; done; done`, `for d in ${lots}; do for f in $d/a $d/b; do cat $f >> test/out.test.js; done; done`, `for d in ${lots}; do for p in a b; do find $d -name "$p"; done; done`]) passes(command);
+  // A file git ignores is in no lane, in a loop as well.
+  fs.writeFileSync(path.join(dir, '.gitignore'), '*.o\n*.log\n');
+  passes(`for f in ${many}; do rm -f src/$f.o src/$f.log; done`);
+  assert.match(why('for f in a b c; do rm -f src/$f.o src/$f.c; done'), /src\/[abc]\.c is production code/);
+  fs.rmSync(path.join(dir, '.gitignore'));
+  for (const command of [`for d in ${lots} src/main test; do for f in $d/App.java $d/b.test.js; do rm $f; done; done`, `for d in ${lots} src/main test; do for f in App.java b.test.js; do rm $d/$f; done; done`,
+    `for d in ${lots} src/main test; do for f in $d/App.java test/x.test.js; do rm $f; done; done`, `for d in ${lots}; do for p in rm ls; do $p ${T}; done; done`]) {
+    assert.match(why(command), /too involved to read \(a loop over more than 512/);
+  }
+  // Bash ends a here-document in $( ) at a line that goes on with the ) too.
+  for (const command of ["git commit -m \"$(cat <<'EOF'\nfeat: it's x\nEOF)\"", 'echo "$(cat <<-EOF\n\thi\n\tEOF)"', 'x=$(cat <<EOF\nhi\nEOF )']) { passes(command); named(`${command}; rm ${T}`); }
+  // The text of a $( ) is read the same way: what follows the ) on that line runs.
+  for (const command of [`x=$( (cat <<EOF\nhi\nEOF) ; rm ${T} )`, `cat <( (cat <<EOF\nhi\nEOF) ; rm ${T} )`]) named(command);
+  // What each of these leaves behind: the list after a here-document, a << in (( )), a word after a redirection, CRLF.
+  passes('cd test/gone && bash <<EOF &&\nls\nEOF\n\nrm a.java');
+  for (const command of [`x=$(ls; ((a<<2))\n); rm ${T}`, `x=$(< case cat in y); rm ${T}`, `cat <<EOF\r\nit's\r\nEOF\r\nrm ${T}`]) named(command);
+  // A here-string that is no command matters only to a shell that reads it.
+  for (const command of ["node <<< 'console.log(\"$(\")' && bash -c 'ls'", "bash -c 'ls'; cat <<< 'it $('", "cat <<< 'it $(' | wc -l; bash test/a.sh", "cat <<< 'it $(' | bash -e test/a.sh"]) passes(command);
+  for (const command of ["ls && bash <<< 'rm x; echo $('", "bash <<< 'echo $('\nls", "cat <<< 'rm x; echo $(' | tee a.test.js | bash", "env -C test bash <<< 'echo $('", "bash <<< 'echo $('; cat <<< 'it $('", "cat <<< 'echo $(' | { ls; bash; }", "cat <<< 'echo $(' | (cd test; bash)",
+    "{ cat <<< 'echo $('; } | bash -s x", "cat <<< 'echo $(' | bash -x -o pipefail", "cat <<< 'echo $(' | busybox sh", "cat <<< 'echo $(' | bash -c 'ls; sh'"]) assert.match(why(command), /too involved to read/, command);
+  // Two loops over one name, and a name given again in the body: each command has the word it runs with.
+  passes(`for f in ${T} src/main/B.java; do cat $f; done; for f in test/a.test.js test/b.test.js; do rm $f; done`);
+  passes(`for f in ${T} src/main/B.java; do f=test/a.test.js; rm $f; done`);
+  named(`for f in test/a.test.js test/b.test.js; do cat $f; done; for f in ${T} test/c.test.js; do rm $f; done`);
+  // A quoted number is a word, and no file descriptor; what it left behind quotes nothing.
+  for (const command of [`(cd test; case x in x) a=('b') ;; esac); rm ${T}`]) named(command);
+  assert.match(why('rm "2">/dev/null'), /(^|\s)2 is production code/);
+  for (const command of [`env -C test bash <<EOF\nls\nEOF\n: & rm ${T}`, `env -C test bash <<EOF\nls\nEOF\nls | cat; rm ${T}`, `rm $(case a in a) ls;; # b\n  esac) ${T}`, `rm $(case a in (a|b) ls;; esac) ${T}`]) named(command);
+  // Bash splits words on a space, a tab and a line's end only.
+  for (const blank of ['\f', '\v', '\xa0']) named(`echo x${blank}# y; rm ${T}`);
+  // A quoted substitution before a live one hides nothing, and is none itself.
+  for (const command of [`cat <<< '\`'"$(rm ${T})"`, `cat <<< '$('"$(rm ${T})"`, `a=('$(' "$(rm ${T})")`, `a=(x # it's\n "$(rm ${T})")`, `echo \${x:-'$('"$(rm ${T})"}`, `echo "\${x:-'$(rm ${T})'}"`,
+    `cat <<< "\${x:-"it's"}$(rm ${T})"`, `a=("\${x:-"it's"}" "$(rm ${T})")`]) named(command);
+  // A case never closed, or a quoted word taken for one, leaves the rest unread.
+  assert.match(why(`'case' x in y\nrm ${T}`), /too involved to read/);
+  for (const command of [`a=('$(rm ${T})')`, `echo \${x:-'$(rm ${T})'}`]) passes(command);
+});
+
+test('scope on Bash (#638): the folder a cd, env -C or sudo -D leaves the next command in', () => {
+  const { dir } = repo();
+  const { why, named, passes } = lane638(dir);
+  const T = T638;
+  fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
+  // A part of a pipeline and a list in the background run in a shell of their own.
+  for (const command of [`cd test | rm ${T}`, `cd test | cat; rm ${T}`, `cd test & rm ${T}`, `cd test && npm test & rm ${T}`, `{ cd test; ls; } | cat; rm ${T}`, `({ cd test; ls; }); rm ${T}`, `{ cd test; ls; }| cat; rm ${T}`, `cd gone && ls | cat; rm ${T}`,
+    `ls | while read f; do cd test; done; rm ${T}`, `for d in test; do cd $d; done & rm ${T}`, `if true; then cd test; fi |& cat; rm ${T}`, `ls |\n cd test\nrm ${T}`,
+    `(cd test | cat; rm ${T})`, `case x in x) cd test;; esac | cat; rm ${T}`]) named(command);
+  for (const command of ['cd test && ls | cat; rm App.java', 'cd test && ls | cat && rm App.java', 'ls & cd test; rm App.java', 'cd test; ls & rm App.java', 'if cd test; then ls | cat; fi; rm App.java',
+    'cd test &&\n rm App.java', 'cd test || exit 1\nrm App.java', '{ cd test; ls | cat; }; rm App.java', 'cd test; npm test 2>&1 | tee out.log; rm App.java']) passes(command);
+  // A cd to a folder that is not there leaves the shell where it was, unless something before it may have made it.
+  for (const command of [`cd gone; rm ${T}`, `cd gone\nrm ${T}`, `cd gone || true; rm ${T}`, `cd gone && ls; rm ${T}`, `echo a; cd gone; rm ${T}`,
+    `bash -c 'cd gone; rm ${T}'`, `export G=1; cd gone; rm ${T}`, `touch test/a; cd gone; rm ${T}`]) named(command);
+  assert.doesNotMatch(why(`maker sh -c ls; cd gone; rm ${T}`), /(^|\s)src\/main\/App\.java is production code/);
+  for (const command of [`mkdir test/new; cd test/new; rm ${T}`, `git --no-pager clone x test/new; cd test/new; rm ${T}`, `cd "$GONE"; rm ${T}`, `CDPATH=/x; cd gone; rm ${T}`]) {
+    assert.doesNotMatch(why(command), /(^|\s)src\/main\/App\.java is production code/, command);
+  }
+  // The folder a failed cd left is its subshell's own, an argument { or } opens and closes nothing, and mkdir is mkdir by its path.
+  for (const command of [`(cd test; cd gone && ls); rm ${T}`, `x=$(cd test; cd gone && ls); rm ${T}`, `{ cd test; echo }; ls; } | cat; rm ${T}`, `{ cd test; echo { ; ls; } | cat; rm ${T}`, `function f { ls; }; { cd test; } | cat; rm ${T}`]) named(command);
+  passes('/bin/mkdir -p test/new; cd test/new; rm App.java');
+  // The list after a failed cd ends at a line's end after an assignment too, and at ||.
+  fs.mkdirSync(path.join(dir, 'test/old'), { recursive: true });
+  for (const command of [`(cd test && cd gone && ls); rm ${T}`, `cd test/gone && F=x.log\nrm ${T}`, `cd test/gone && F=x.log; rm ${T}`, `cd test/gone && ls || echo fail > ${T}`]) named(command);
+  for (const command of ['cd test/gone && rm a.java', 'cd test/old && F=x.log\nrm a.java', 'cd test/old && ls || rm a.java', 'cd test/gone || F=x && ls']) passes(command);
+  // A wrapper that changes the folder does so for its own command only.
+  for (const command of ['env -C src rm main/App.java', 'env --chdir=src rm main/App.java', 'env --chdir src rm main/App.java', 'env -iC src rm main/App.java', 'sudo -D src rm main/App.java', 'sudo --chdir=src rm main/App.java',
+    'env -S "-C src rm main/App.java"', 'nice env -C src rm main/App.java']) assert.match(why(command), /App\.java is production code/, command);
+  for (const command of [`env -C test ls; rm ${T}`, `env -C test sh -c 'ls'; rm ${T}`, `env -C test bash -c 'rm ../${T}'`, `sudo -D test sh -c 'rm ../${T}'`, `env -C test sh -c 'env -C .. rm ${T}'`, `env -C test sh -c 'env -C old ls; ls'; rm ${T}`]) named(command);
+  for (const command of ["env -C test sh -c 'rm App.java'", "env -C test sh -c 'env -C old ls; rm App.java'", "sudo -D test bash -c 'cd old; rm App.java'"]) passes(command);
+  for (const command of ['env -C test rm App.java', 'sudo -u me -D test rm App.java', 'env -C test touch a.test.js']) passes(command);
+  // An unquoted ~ is the home folder, which is outside the repository.
+  const none = (command) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor' });
+  for (const command of ['npm test > ~/out.log', 'rm ~/a', 'X=~/a; rm $X', 'cd ~ && rm a', 'cd ~/a && rm b']) assert.equal(none(command), null, command);
+  for (const command of ['rm "~/a"', "rm '~'/a", 'rm a~']) assert.ok(denied(none(command)), command);
+});
+
+test('scope on Bash (#638): git files a variable moves, and pwd, git or PWD redefined on the line', () => {
+  const { dir } = repo();
+  const { why, named, passes } = lane638(dir);
+  const D = dir.replaceAll('\\', '/');
+  for (const command of ['GIT_CONFIG_GLOBAL=.git/config git config --global a.b c', 'export GIT_CONFIG_GLOBAL=.git/config; git config --global a.b c', 'env GIT_CONFIG_GLOBAL=.git/config git config --global a.b c',
+    'GIT_CONFIG_SYSTEM=.git/config git config --system a.b c', `cd /; GIT_DIR=${D}/.git git config a.b c`, `cd /; env GIT_DIR=${D}/.git git config a.b c`, 'GIT_DIR=/tmp/x/.git; git config a.b c',
+    `cd /; GIT_CONFIG=${D}/.git/config git config a.b c`, 'env -S "GIT_CONFIG_GLOBAL=.git/config git config --global a.b c"']) {
+    assert.match(why(command), /may not write .*\.git\/config/, command);
+  }
+  for (const [command, f] of [['HOME=src git config --global a.b c', 'src/.gitconfig'], ['env HOME=src git config --global a.b c', 'src/.gitconfig'], 
+    ['GIT_CONFIG_GLOBAL=src/a.ini git config --global a.b c', 'src/a.ini']]) assert.ok(why(command).includes(`${f} is production code`), `${command}: ${why(command)}`);
+  for (const command of ['git config --global a.b c', 'HOME=/tmp/x git config --global a.b c', 'HOME="$T" git config --global a.b c', 'HOME=$(mktemp -d) git config --global a.b c', 'GIT_CONFIG_GLOBAL=/tmp/x git config --global a.b c',
+    'GIT_CONFIG_GLOBAL=.git/config git config --global --get a.b']) passes(command);
+  // Git takes the file under XDG_CONFIG_HOME only when it is there and ~/.gitconfig is not.
+  passes('XDG_CONFIG_HOME=src git config --global a.b c');
+  fs.mkdirSync(path.join(dir, 'src/git'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/git/config'), '');
+  assert.ok(why('HOME=/tmp/no-such XDG_CONFIG_HOME=src git config --global a.b c').includes('src/git/config is production code'));
+  // Redefined, they print what only the run can tell.
+  const T = T638;
+  for (const command of [`pwd() { echo /tmp; }; rm "$(pwd)/${T}"`, `function git { echo /tmp; }; rm "$(git rev-parse --show-toplevel)/${T}"`, `echo /tmp | { read PWD; rm "$PWD/${T}"; }`, `read -r PWD < f; rm "$PWD/${T}"`,
+    `printf -v PWD x; rm "$PWD/${T}"`, `command read -r PWD < f; rm "$PWD/${T}"`, `builtin printf -v PWD x; rm "$PWD/${T}"`, `command unset PWD; rm "$PWD/${T}"`]) passes(command);
+  // Text that only speaks of it redefines nothing.
+  for (const command of [`grep -rn 'function git' src; rm "$(git rev-parse --show-toplevel)/${T}"`, `echo 'pwd() is a function'; rm "$PWD/${T}"`, `grep 'read PWD' a; rm "$PWD/${T}"`,
+    `printf 'PWD: %s\\n' "$PWD"; rm "$PWD/${T}"`, `printf '%s' PWD; rm "$(pwd)/${T}"`, `printf -v X PWD; rm "$PWD/${T}"`]) named(command);
+  passes(`printf -vPWD x; rm "$PWD/${T}"`);
+  for (const command of [`pwd () { echo /tmp; }\nrm "$(pwd)/${T}"`, `while read -r PWD; do rm "$PWD/${T}"; done < f`, `unset PWD; rm "$PWD/${T}"`]) passes(command);
+  for (const command of [`git status; rm "$(pwd)/${T}"`, `read x < f; rm "$PWD/${T}"`, `(cat a); rm "$PWD/${T}"`]) named(command);
+});
+
 test('scope on Bash (#632): git commands that write outside the old list, and a method called further down a PowerShell value', () => {
   const { dir } = repo();
   const none = (command, extra = {}) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor', ...extra });
@@ -893,6 +1071,9 @@ test('scope on Bash (#632): git commands that write outside the old list, and a 
     assert.match(whyDenied(none(command, { tool_shell: 'powershell' })) ?? 'allowed', /what the method call Delete\(\) changes/, command);
   }
   for (const command of ['$h.File.Name', '$h.items[0]', 'Get-Content a.txt']) assert.equal(none(command, { tool_shell: 'powershell' }), null, command);
+  for (const command of ['Start-Transcript a.txt', 'New-ModuleManifest a.psd1', 'Save-Module x -Path .', 'Save-Script x -Path .', 'Save-Help .', 'Export-Alias a.txt', 'epal a.txt', 'Export-FormatData -Path a', 'Export-PSSession x', 'epsn x']) {
+    assert.ok(denied(none(command, { tool_shell: 'powershell' })), command);
+  }
 });
 
 // #352: xargs options that take a value (-n 1, -I {}) were read as the command, so `xargs -n 1 rm` looked
@@ -1174,6 +1355,18 @@ test('a PASS on files edited during the audit does not open the gate', () => {
   assert.ok(gateOpen(dir));
 });
 
+// The real run on Antigravity, 2026-12-23: a role there writes a whole file back, and its tick of the stub task came
+// without the file's last newline. The audit was void, both test-writers were refused, and spec-auditor ran again.
+test('a last newline lost or doubled when a task is ticked keeps the audit valid; a changed line does not', () => {
+  const { dir } = repo();
+  const f = path.join(dir, FEAT, 'tasks.md'); const was = fs.readFileSync(f, 'utf8').replace(/\n*$/, '');
+  fs.writeFileSync(f, `${was}\n`);
+  assert.match(pass(dir).systemMessage, /PASS/);
+  const tool = { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: {} };
+  for (const end of ['', '\n\n', '\r\n']) { fs.writeFileSync(f, was.replace('- [ ]', '- [x]') + end); assert.equal(run(dir, ['gate'], tool), null, JSON.stringify(end)); }
+  fs.writeFileSync(f, `${was} more\n`);
+  assert.ok(run(dir, ['gate'], tool), 'a changed line is a change');
+});
 test('ticking a task during the audit does not make its verdict stale', () => {
   const { dir, write: w } = repo();
   readAs(dir, 'aud1');
@@ -2472,6 +2665,8 @@ test('#573: which uncommitted files refuse APPROVED: tracked code, deletions and
   pass1((r) => r.write(`${FEAT}/tasks.md`, '- [X] T001 Test FR-001 in `test/a.test.mjs`\n- [X] T002 Implement `src/a.mjs`\n- [X] T003 more\n'), 'a tracked file under specs/');
   pass1((r) => r.write('.specify/feature.json', JSON.stringify({ feature_directory: FEAT, x: 1 })), 'a tracked file under .specify/');
   pass1((r) => { tracked(r, { '.claude/settings.json': '{}\n' }); r.write('.claude/settings.json', '{"a":1}\n'); }, 'a tracked file under .claude/');
+  // #636: another assistant's project folder, where the team can be installed.
+  for (const d of ['.codex', '.agents']) pass1((r) => { tracked(r, { [`${d}/hooks.json`]: '{}\n' }); r.write(`${d}/hooks.json`, '{"a":1}\n'); r.write(`${d}/hooks/speckit-team.mjs`, '1;\n'); }, `files under ${d}/`);
   const refuse = (change, names, why) => {
     const r = cleanFeature();
     change(r);
