@@ -80,7 +80,7 @@ and says nothing, so:
   installed, or when `agy` is older than the release the hooks were checked on.
 - `check launch`, run straight after each launch, exits 1 unless that role's own hooks left a record since the launch.
   Two launched in one turn need a record each. A launch the host itself refused needs none: its return says so to the
-  hook, which drops it (#641). It waits up to 20 seconds for a record. A role that started without its hooks is running
+  hook, which drops it (#641); after any other error the launch still needs its record. It waits up to 20 seconds for a record. A role that started without its hooks is running
   by then: the skill stops the run and takes none of its work. Two sessions that launch in one repository within 10 minutes cannot be told
   apart, so `check launch` refuses both.
 

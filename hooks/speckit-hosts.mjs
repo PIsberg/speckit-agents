@@ -232,6 +232,8 @@ function agyTool(raw, parent, platform) {
   }
   return { ...id, tool_name: name || undefined, tool_input: args };
 }
+// What Antigravity says when it starts no agent (R34). Any other error may come after the start, so it takes back nothing.
+const AGY_REFUSED = /not found or not allowed to be invoked|failed to resolve workspace URIs/;
 // The payload names no agent (R24): `role` is the `--role` the installer wrote into that agent's own hook commands.
 // Without one the call came through an always-on entry, which also fires inside a launched agent (R23), where the two
 // ids differ; that agent's own entries decide there, so `host_skip` tells the hook to make no decision.
@@ -254,7 +256,7 @@ function fromAntigravity(raw, platform, role) {
     // A launch's return is not where the role's work comes back (that is `relay` below), so it is no Agent call. One the
     // host refused has its reason in `error` and no result (R34): `host_refused` takes back the note that it was asked for.
     if (event === 'PostToolUse' && tool.tool_name === 'Agent') {
-      const refused = typeof raw.error === 'string' && raw.error !== '' && !raw.result;
+      const refused = !raw.result && AGY_REFUSED.test(String(raw.error ?? ''));
       return { ...base, tool_name: 'invoke_subagent', tool_input: tool.tool_input, tool_use_id: tool.tool_use_id, ...(refused ? { host_refused: true } : {}) };
     }
     return { ...base, ...tool, ...(!role && tool.tool_name === 'Agent' ? turnOf(stepsOf(raw.transcriptPath)) : {}) };

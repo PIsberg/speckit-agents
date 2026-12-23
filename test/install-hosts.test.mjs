@@ -920,8 +920,8 @@ test('#641: on Antigravity, a launch the host refused needs no start, and one it
   assert.equal(w.check('launch').status, 1, 'two accepted, one start');
   w.start('product-owner', 'c2');
   assert.equal(w.check('launch').status, 0);
-  // With no word of a refusal, or with one beside a result, each launch counts.
-  for (const p of [null, { ...refused, ...accepted }]) { const u = agyTeam(); launch(u, 'call_1'); if (p) back(u, 'call_1', p); launch(u, 'call_2'); u.start('product-owner', 'c1'); assert.equal(u.check('launch').status, 1, JSON.stringify(p)); }
+  // With no word of a refusal, one beside a result, or an error that may come after the start, each launch counts.
+  for (const p of [null, { ...refused, ...accepted }, { error: 'context deadline exceeded' }]) { const u = agyTeam(); launch(u, 'call_1'); if (p) back(u, 'call_1', p); launch(u, 'call_2'); u.start('product-owner', 'c1'); assert.equal(u.check('launch').status, 1, JSON.stringify(p)); }
   // An id that is no file name still leaves a note, and takes no other file.
   const o = agyTeam(); launch(o, '../../x'); back(o, '../../x', refused);
   assert.equal(fs.readdirSync(path.join(o.launched, 'root1')).length, 1);
