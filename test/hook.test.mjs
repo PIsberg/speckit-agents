@@ -843,7 +843,7 @@ test('scope on Bash (#632): a write is read after then, do and !, in (( )) and $
   for (const command of [`(cd test && ls); rm ${T}`, `x=$(cd test && pwd); rm ${T}`, `sh -c 'cd test'; rm ${T}`, `if true; then (cd test; (cd ..; ls)); fi; rm ${T}`, `((cd test; ls) ); rm ${T}`]) {
     assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
   }
-  for (const command of ['cd test && rm App.java', '{ cd test; }; rm App.java', "eval 'cd test'; rm App.java", '(cd test && rm App.java)', 'f() { ls; }; cd test; rm App.java', 'case x in a) cd test;; esac; rm App.java']) assert.equal(bash(dir, tests, command, who), null, command);
+  for (const command of ['cd test && rm App.java', '{ cd test; }; rm App.java', "eval 'cd test'; rm App.java", '(cd test && rm App.java)', 'f() { ls; }; cd test; rm App.java', 'case x in *) cd test;; esac; rm App.java']) assert.equal(bash(dir, tests, command, who), null, command);
   // A path git or the shell names is read as that path, until a cd or git's own variables may have moved it.
   const TOP = '"$(git rev-parse --show-toplevel)"';
   for (const command of [`cd ${TOP} && rm ${T}`, `rm ${TOP}/${T}`, `R=$(git rev-parse --show-toplevel); rm "$R/${T}"`, `rm "$(pwd)/${T}"`, `a=($(rm ${T}))`, `cat < ''"$(rm ${T})"`, `cat <<< ''"$(rm ${T})"`, `a=("$(pwd)/${T}"); rm "${'$'}{a[0]}"`, `rm "$PWD/${T}"`, `rm "${'$'}{PWD}/${T}"`, `rm \`pwd\`/${T}`, `ls; sh -c 'rm "$PWD/${T}"'`]) {
@@ -917,7 +917,7 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   // More words than are worth trying: only a write that names the variable needs them.
   const many = Array.from({ length: 70 }, (_, k) => `w${k}`).join(' ');
   passes(`for i in ${many}; do ls $i; done`); passes(`for i in ${many}; do echo $i >> test/out.test.js; done`);
-  assert.match(why(`for i in ${many}; do rm src/$i; done`), /src\/w69 is production code/);
+  assert.match(why(`for i in ${many}; do rm src/$i; done`), /src\/w\d+ is production code/);
   named(`for f in ${many.replaceAll('w', 'test/w')} ${T} test/z.test.js; do rm $f; done`.replace(/test\/w\d+/g, '$&.test.js'));
   passes(`f=${T}; for f in test/a.test.js test/b.test.js; do rm $f; done`);
   // Loops one after another are read one after another; only nested ones combine, and one of the same words elsewhere is another.
@@ -1003,6 +1003,48 @@ test('scope on Bash (#638): the folder a cd, env -C or sudo -D leaves the next c
   const none = (command) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor' });
   for (const command of ['npm test > ~/out.log', 'rm ~/a', 'X=~/a; rm $X', 'cd ~ && rm a', 'cd ~/a && rm b']) assert.equal(none(command), null, command);
   for (const command of ['rm "~/a"', "rm '~'/a", 'rm a~']) assert.ok(denied(none(command)), command);
+});
+
+// #640: which part of a line runs. A part that may not run is read both ways, and only one arm of an if or a case runs.
+test('scope on Bash (#640): what an if, a case, || or a break leaves for the commands after it', () => {
+  const { dir } = repo();
+  const { why, named, passes } = lane638(dir);
+  const T = T638; const B = 'test/b.test.js';
+  fs.mkdirSync(path.join(dir, 'test/old'), { recursive: true });
+  // A cd that may not have run leaves the shell where it was.
+  for (const command of ['ls || cd test; rm T', 'ls || cd test && rm T', 'ls || { ls; cd test; }; rm T', 'if ls; then cd test; fi; rm T', 'if ls; then ls; elif ls; then cd test; else ls; fi; rm T', 'if ls\nthen\n  cd test\nfi\nrm T',
+    'case $X in a) cd test;; esac; rm T', 'case $X in a) cd test;; *) ls;; esac; rm T', 'while read f; do cd test; done < l; rm T', 'until ls; do cd test; done; rm T', '(ls || cd test); rm T', '{ ls || cd test; }; rm T', '(ls || cd test; rm T)',
+    'ls || cd test\nrm T', 'ls ||\n cd test\nrm T', 'if ls; then if ls; then cd test; fi; fi; rm T', 'case x in a) cd test;; esac; rm T', 'bash -c "ls || cd test; rm T"', 'ls || cd test; cat <<EOF\n$(rm T)\nEOF',
+    'if ls; then cat <<EOF; cd test; fi\na\nEOF\nrm T', 'if ls; then bash <<EOF\nls\nEOF\ncd test; fi; rm T', 'cd test || cd test/old; rm ../T']) named(command.replaceAll('T', T));
+  // What stands in the same part runs with it, and after a cd that worked its || does not.
+  for (const command of ['if ls; then cd test; rm App.java; fi', 'ls || { cd test; rm App.java; }', 'if cd test; then rm App.java; fi', 'cd test || exit 1; rm App.java', 'cd test || { mkdir -p test/new; cd test; }; rm App.java', 'if ls; then cd test; else cd test/old; fi; rm App.java',
+    'case $X in *) cd test;; esac; rm App.java', 'case $X in a) cd test;; *) cd test/old;; esac; rm App.java', 'if ls; then (cd test); fi; rm ' + B, 'ls || (cd src; ls); rm ' + B, 'if ls; then X=1; fi; rm ' + B, 'ls || X=1; echo $X']) passes(command);
+  // A variable given a new value in such a part, or in ( ), may still have the old one.
+  for (const command of ['f=T; if ls; then f=B; fi; rm $f', 'f=T; ls || f=B; rm $f', 'f=T; (f=B; ls); rm $f', 'f=T; case $X in a) f=B;; esac; rm $f', 'if ls; then f=T; else f=B; fi; rm $f', 'case $X in a) f=T;; *) f=B;; esac; rm $f', 'f=T; while read x; do f=B; done < l; rm $f',
+    'for f in T B; do [ -f "$f" ] || f=test/x.test.js; rm $f; done', 'd=src/main; f=App.java; ls || d=test; ls || f=b.test.js; rm $d/$f', 'f=T; if ls; then f=B; fi; g=$f; rm $g', 'd=src/main; e=test; if ls; then d=test; fi; if ls; then d=$e; f=a.test.js; else f=App.java; fi; rm $d/$f', 'f=T; if ls; then f=B; fi; echo x > $f', 'f=T; if ls; then f=B; fi; for g in $f x.test.js; do rm $g; done',
+    'f=T; if ls; then f=B; fi; if ls; then rm $f; fi', 'f=T; if ls; then f=B; fi; cat <<EOF\n$(rm $f)\nEOF', 'd=src/main; if ls; then d=test; fi; cd $d; rm App.java b.test.js']) {
+    assert.match(why(command.replaceAll('T', T).replaceAll('B', B)), /App\.java is production code/, command);
+  }
+  for (const command of ['f=T; f=B; rm $f', 'f=B; if ls; then f=test/c.test.js; fi; rm $f', 'f=T; if ls; then f=B; rm $f; fi', 'if ls; then f=B; fi; rm $f', 'f=T; if ls; then f=B; else f=B; fi; rm $f', 'f=T; { f=B; }; rm $f']) passes(command.replaceAll('T', T).replaceAll('B', B));
+  // A loop left early: what it leaves in its variable goes into the loop after it. One that runs to its end leaves its last word.
+  for (const command of ['for d in src/main test; do [ -d $d ] && break; done; for f in App.java b.test.js; do rm $d/$f; done', 'for d in src/main test; do for x in 1 2; do ls && break 2; done; done; for f in App.java b.test.js; do rm $d/$f; done',
+    'for d in src/main test; do if ls; then break; fi; done; for f in $d/App.java $d/b.test.js; do rm $f; done', 'for d in src/main test; do e=$d; done; for f in App.java b.test.js; do rm $e/$f; done', 'for d in src/main test; do ls && break; done; cd $d; for f in App.java b.test.js; do rm $f; done',
+    'for f in T B; do ls && break; done; rm $f', 'for d in src/main test; do ls && break; done; for e in x y; do ls && break; done; for f in App.java b.test.js; do echo $e; rm $d/$f; done']) named(command.replaceAll('T', T).replaceAll('B', B));
+  for (const command of ['for f in T B; do cat $f; done; rm $f', 'for f in T B; do cat $f; done; for g in 1 2; do rm $f; done', 'for f in $X T B; do cat $f; done; rm $f']) passes(command.replaceAll('T', T).replaceAll('B', B));
+  // The arm of a case a loop's word takes, where the pattern and the word are both in the text.
+  for (const command of ['for f in T B; do case $f in src/*) ;; *) echo x >> $f;; esac; done', 'for f in T B; do case "$f" in "src/"*) ls;; test/*) rm $f;; esac; done', 'for f in T B; do case ${f} in (lib/*|src/*) ls;; (*) rm "$f";; esac; done',
+    'for f in T B; do case $f in\n  *.java)\n    ls ;;\n  *)\n    rm $f\n  esac\ndone', 'for f in T B; do case $f in [!t]*) ;; *) rm $f;; esac; done', 'for f in T B; do case $f in src/*) ls;; *) for g in $f; do rm $g; done;; esac; done',
+    'for f in T B; do case $f in src/?ain/App.java) ls;& x) ls;; *) rm $f;; esac; done']) passes(command.replaceAll('T', T).replaceAll('B', B));
+  for (const command of ['for f in T B; do case $f in test/*) ;; *) rm $f;; esac; done', 'for f in T B; do case $f in src/*) ;& x) rm $f;; esac; done', 'for f in T B; do case $f in src/*) ;;& *.java) rm $f;; esac; done', 'for f in T B; do case $f in $P) ;; *) rm $f;; esac; done',
+    'for f in T B; do case $f in src/@(a|b)) ;; *) rm $f;; esac; done', 'for f in B test/c.js; do read f; case $f in test/*) ;; *) rm T;; esac; done', 'for f in B test/c.js; do f=$1; case $f in test/*) ;; *) rm T;; esac; done', 'for f in B; do ls; done; case $f in src/*) rm T;; esac',
+    'shopt -s nocasematch; for f in T B; do case $f in SRC/*) rm $f;; esac; done', "for f in T B; do case $f in 'src/*') ;; *) rm $f;; esac; done", 'for f in T B; do case x$f in src/*) ;; *) rm $f;; esac; done', 'for f in T B; do case $f in src/[[:alpha:]]*) ;; *) rm $f;; esac; done',
+    'for f in T B; do case $f in src\\/x*) ;; *) rm $f;; esac; done']) named(command.replaceAll('T', T).replaceAll('B', B));
+  // Many parts that decide nothing for one another are not combined, and nothing is refused for their number.
+  const parts = Array.from({ length: 24 }, (_, k) => 'v' + k + '=a; if ls; then v' + k + '=b; fi').join('\n');
+  passes(parts + '\necho $v1 $v2 > ' + B); passes(parts + '\necho ' + Array.from({ length: 24 }, (_, k) => '$v' + k).join(' '));
+  // -C is an option of bash's own, and no -c.
+  for (const command of ["bash -C <<< 'echo $('", "bash -Cs x <<< 'echo $('"]) assert.match(why(command), /too involved to read/, command);
+  passes('bash -C test/a.sh');
 });
 
 test('scope on Bash (#638): git files a variable moves, and pwd, git or PWD redefined on the line', () => {

@@ -543,7 +543,9 @@ test('patch (#632): the git directory is protected however a command reaches it,
     "a=($'it\\'s' b); rm -rf .g*; echo 'x'", 'a=(${x:- #} b); rm -rf .g*\n)', '(cd src; ls)# )\nrm -rf .g*', 'cd src && find .. -name x -delete', 'find -L . -name x -delete', 'rm -rf "$(git rev-parse --git-dir)/speckit-team"', 'cd $(git rev-parse --git-common-dir); rm -rf speckit-team', 'git rev-parse --git-dir | xargs rm -rf', 'cd "$(git rev-parse --show-toplevel)" && rm -rf .g*/speckit-team', 'a=(x\\ #); rm -rf .g*\n b)',
     'git config --comment -f .git/config a.b c', 'git config -zf .git/config a.b c', 'git config core.hooksPath -f', "a=( # it's\n b ); rm -rf .g*", 'git config core.hooksPath x', 'if true; then rm -rf .git; fi', 'cd src; rm -rf ../.git/*',
     // #638: find's own options before its folders, and a folder a wrapper changes to.
-    'cd src && find -- .. -name x -delete', 'cd src && find -f .. -- -name x -delete', 'cd src && find -xE .. -delete', 'find -files0-from list -delete', 'env -C src find .. -name x -delete', 'env -C .git rm -rf speckit-team', 'cd gone; rm -rf .git']) {
+    'cd src && find -- .. -name x -delete', 'cd src && find -f .. -- -name x -delete', 'cd src && find -xE .. -delete', 'find -files0-from list -delete', 'env -C src find .. -name x -delete', 'env -C .git rm -rf speckit-team', 'cd gone; rm -rf .git',
+    // #640: past the combinations tried, a find that starts in a loop's word may start anywhere.
+    `for d in ${Array.from({ length: 24 }, (_, k) => `src/${k}`).join(' ')} . src/z; do for n in ${Array.from({ length: 25 }, (_, k) => `n${k}`).join(' ')}; do find $d -name $n -delete; done; done`]) {
     assert.match(why(bash(dir, command)) ?? 'allowed', /may not run (a command (that writes in the git directory|on the fast track's state)|a find that starts above the git directory)/, command);
   }
   for (const [command, name] of [['git reset --har HEAD~1', 'git reset --hard'], ['git reset --h', 'git reset --hard'], ['X=--hard; git reset $X', 'git reset --hard'], ['git reset --merge', 'git reset --merge'],

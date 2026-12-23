@@ -1453,10 +1453,12 @@ A `cd` counts only for the commands it reaches: not from one part of a pipeline 
 (`cd test && npm test & rm a`), and not when the folder is missing (`cd gone; rm a` names `a`), unless a command before it may have made it.
 The `)` of a `case` pattern closes no subshell and no `$(...)`, nor does one in a here-document there; a `$(` that never closes is refused. An unquoted `~` is the home folder. After `pwd`, `git` or `PWD` is given another meaning on the
 line (`pwd() { ...; }`, `read PWD`), what they print is a value only the run can tell. Every word of a `for` loop is tried in its body, not only the last (`for f in src/a.js test/b.js; do rm $f; done`), nested loops in every
-combination. Loops with more than 512 words or combinations between them pass when what they write does not depend on which, and are refused otherwise.
-Still misread: `a || cd b` and a `cd` in one arm of a `case` are read as if they ran, so a write after them is judged in that folder;
-a variable set again in an `if`, in `( )` or after `||` has its new value from there on; and a write one arm of a `case` or an `if` guards
-(`case $f in src/*) ;; *) echo x >> $f;; esac`) is judged for every word of the loop.
+combination, and so are two loops where one uses what the other left in a variable. Loops with more than 512 words or combinations between them pass when what they write does not depend on which, and are refused otherwise.
+Since [#640](https://github.com/PIsberg/speckit-agents/issues/640) a part of the line that may not run is read both ways: what follows `||`, an arm of an `if` or a `case`, and the body of a `while`.
+So `ls || cd test; rm a` names `a` as well as `test/a`, a variable set again in such a part may still have its old value, and what `( )` sets ends with it.
+Of a `case` on the loop's own variable only the arm its word takes counts (`case $f in src/*) ;; *) echo x >> $f;; esac`), when the pattern is plain text with `*`, `?` or `[abc]`.
+A `for` loop leaves its last word in its variable, or any of them when a `break` may have ended it early. These choices count toward the 512.
+Still misread: what one pass of a loop leaves for the next (`for x in a b; do cd ..; done`), and what follows `&&`, which is read as if the command before it worked.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),
 and every `-exec` of a `find`, not only the first (#352).
 Some commands write files only the run can tell (#378): every `curl` and every `wget` (their options, `-K`
