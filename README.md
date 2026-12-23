@@ -1463,6 +1463,7 @@ So `ls || cd test; rm a` names `a` as well as `test/a`, a variable set again in 
 Of a `case` on the loop's own variable only the arm its word takes counts (`case $f in src/*) ;; *) echo x >> $f;; esac`), when the pattern is plain text with `*`, `?` or `[abc]`.
 A `for` loop leaves its last word in its variable, or any of them when a `break` may have ended it early. These choices count toward the 512 of the commands that depend on them.
 Nothing after an arm that ends in `exit` or `return` counts in the reading that takes it (`if [ -d test ]; then cd test; else exit 1; fi; touch a` names `test/a` only), nor what follows a `break` or `continue` up to `done`; after `cd x || { mkdir x; cd x; }` the folder is `x` either way.
+The same condition asked twice on a line counts as two that may differ, so such a line may name a file it never writes.
 Still misread: what one pass of a loop leaves for the next (`for x in a b; do cd ..; done`), and what follows `&&`, which is read as if the command before it worked.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),
 and every `-exec` of a `find`, not only the first (#352).

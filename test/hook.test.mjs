@@ -1069,10 +1069,10 @@ test('scope on Bash (#640): an arm that exits, a folder made when it is missing,
   for (const command of ['f=T; if ls; then f=T; break; else f=B; fi; rm $f', 'for x in 1; do if ls; then f=T; break; else f=B; fi; done; rm $f', 'f=T; if ls; then exit; else f=B; fi | cat; rm $f', 'f=T; if ls; then exit; else f=B; fi & rm $f', 'f=T; g() { if ls; then return; else f=B; fi; }; rm $f',
     'f=T; for x in $(ls); do if ls; then exit; else f=B; fi; done; rm $f', 'if ls; then cd test; exit; fi; rm T', 'f=T; (if ls; then exit; else f=B; fi); rm $f']) named(fill(command));
   // Outside a function a return ends nothing. A mkdir left out says nothing of a folder the line never looked for.
-  for (const command of ['f=T; if ls; then return; else f=B; fi; rm $f', 'f=src/main/App.java; ls || { mkdir test/new; f=x.test.js; }; cd test/new; rm $f', 'f=T; cd test/new; if ls; then mkdir -p test/new; f=B; fi; rm $f', 'f=src/main/App.java; ls test/new; ls || { mkdir test/new; f=x.test.js; }; cd test/new; rm $f']) named(fill(command));
+  for (const command of ['f=T; if ls; then return; else f=B; fi; rm $f', 'f=src/main/App.java; ls || { mkdir test/new; f=x.test.js; }; cd test/new; rm $f', 'f=T; cd test/new; if ls; then mkdir -p test/new; f=B; fi; rm $f', 'f=src/main/App.java; ls test/new; ls || { mkdir test/new; f=x.test.js; }; cd test/new; rm $f', 'f=src/main/App.java; [ -d test/new ]; ls || { mkdir test/new; f=x.test.js; }; cd test/new; rm $f']) named(fill(command));
   // The folder a line makes when it is not there: the cd worked where its || did not run, and a mkdir in a part left out counts.
   for (const command of ['cd test/new || { mkdir -p test/new; cd test/new; }; touch data.json', 'd=test/new; cd $d || { mkdir -p $d; cd $d; }; touch data.json', 'pushd test/new || { mkdir -p test/new; pushd test/new; }; touch data.json',
-    'if [ -d test/new ]; then cd test/new; else mkdir -p test/new; cd test/new; fi; touch data.json', 'N=0; [ -d test/new ] || { mkdir -p test/new; N=1; }; cd test/new; echo "$N" > data.json', 'f=B; ! cd test/old || f=x.txt; rm $f']) passes(fill(command));
+    'if [ -d test/new ]; then cd test/new; else mkdir -p test/new; cd test/new; fi; touch data.json', 'N=0; if [ ! -d test/new ]; then mkdir -p test/new; N=1; fi; cd test/new; echo $N > data.json', 'N=0; [ -d test/new ] || { mkdir -p test/new; N=1; }; cd test/new; echo "$N" > data.json', 'f=B; ! cd test/old || f=x.txt; rm $f']) passes(fill(command));
   named('f=B; ls || { mkdir test/other; f=T; }; cd nope; rm ../$f $f'.replaceAll('T', T).replaceAll('B', B));
   // A closing word makes no folder: `cd nope` after it still stays where it was.
   for (const command of ['if ls; then ls; fi; cd nope; rm T', 'case $X in a) if ls; then ls; fi;; *) cd test\ncd ..\ncd nope;; esac; rm T', 'for x in 1; do ls; done; cd nope; rm T', 'ls || exit; cd nope; rm T', 'for x in 1 2; do ls && break; done; cd nope; rm T']) named(fill(command));
@@ -1086,7 +1086,8 @@ test('scope on Bash (#640): an arm that exits, a folder made when it is missing,
   // Nor is one a ${f:+word} asks after, or the text of a script: five choices are enough to try each command once.
   const five = (name, a, b) => `${name}=\n` + [a, b, a, b, b].map((v, k) => `ls c${k} || ${name}=${v}`).join('\n');
   named(five('f', 1, 2) + '\ncd src/main; touch "${f:+../../test/}App.java"'); named(five('x', `"node a; touch ${T}"`, '"node a; node x"') + '\neval "$x"');
-  for (const o of ['${f:+-i}', '${f:+"-i"}', '-$f']) assert.notEqual(why(five('f', 'i', 'n').replace('f=\n', 'f=i\n') + `\nsed ${o} s/a/b/ ${T}`), 'allowed', o);
+  for (const o of ['${f:+-i}', '${f:+"-i"}', '-$f', '${f:+-n -i}']) assert.notEqual(why(five('f', 'i', 'n').replace('f=\n', 'f=i\n') + `\nsed ${o} s/a/b/ ${T}`), 'allowed', o);
+  for (const o of ['${f}--in-place', '$f-i']) assert.notEqual(why(five('f', 'n', 'm') + `\nsed ${o} s/a/b/ ${T}`), 'allowed', o);
   // An option or a program such a choice may name is never left open, past the 512 either.
   assert.notEqual(why('o=-i\n' + Array.from({ length: 11 }, (_, k) => `ls c${k} || o=-n`).join('\n') + `\nsed $o s/a/b/ ${T}`), 'allowed');
   assert.notEqual(whyDenied(bash(dir, ['scope', 'none'], 'p=--write\n' + Array.from({ length: 6 }, (_, k) => `ls c${k} || p=--check`).join('\n') + '\nnpx prettier $p .', { agent_type: 'spec-auditor' })) ?? 'allowed', 'allowed');

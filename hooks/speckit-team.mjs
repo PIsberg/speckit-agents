@@ -4424,14 +4424,14 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   const depends = (name, keys) => { vars['#from'] = { ...vars['#from'], [name]: [...new Set(keys)] }; };
   const record = (name, value) => { vars[name] = value; depends(name, reads); if (assigned) (assigned[name] ??= new Set()).add(value); };
   const choice = (key, words, deps = [], folder = false) => { if (!assigned) return; const all = assigned[LOOPS] ??= new Map(); all.set(key, { words: new Set(words), deps: [...all.get(key)?.deps ?? [], ...deps], folder }); };
-  const newGroup = () => { const group = { key: `?${here}:${groups++}`, arms: [], count: 0, all: false, loose: false, changed: false, names: false, word: null, hit: false, fall: false }; choice(group.key, [], inLoops()); return group; };
+  const newGroup = () => { const group = { at: cmds.length, key: `?${here}:${groups++}`, arms: [], count: 0, all: false, loose: false, changed: false, names: false, word: null, hit: false, fall: false }; choice(group.key, [], inLoops()); return group; };
   const enter = (group, { or = false, never = false } = {}) => { const arm = String(group.count++); if (!never) group.arms.push(arm); parts.push({ group, arm, or, never, depth: blocks.length, from: cmds.length, vars: { ...vars } }); };
   const leave = () => {
     const { group, arm, or, never, exits, skips, from: at, vars: was } = parts.pop(); const tail = joinedAt === cmds.length;
     const names = Object.keys(was).filter((k) => k[0] !== '#' && (vars[k] !== was[k] || vars['#from']?.[k] !== was['#from']?.[k])); const moved = vars['#dir'] !== was['#dir'];
     const changed = !never && !exits && (moved || names.length > 0); group.changed ||= changed; group.names ||= changed && names.length > 0;
     const chosen = pin?.loops?.get(group.key); const runs = !never && (chosen === undefined || chosen === arm);
-    if (!runs) { const cut = cmds.splice(at); for (const c of cut) assigned?.[SITES]?.delete(c.site); pin?.left?.push(...cut); } else if (exits) apart(at);
+    if (!runs) { const cut = cmds.splice(at); for (const c of cut) assigned?.[SITES]?.delete(c.site); pin?.left?.push({ cut, guard: or ? cmds.slice(at - 1, at) : cmds.slice(group.at, at) }); } else if (exits) apart(at);
     // In the reading that takes it, nothing after an arm that ends the shell (or the pass of a loop) runs: '#over' says from
     // where, until the subshell, the function or the loop around it ends.
     if (!runs) vars['#over'] = was['#over']; else if ((exits || skips) && chosen === arm) vars['#over'] ??= { at, loop: !exits };
@@ -5412,7 +5412,7 @@ function bashWrites(command) {
   return out;
 }
 // What the simple commands of a shell command write, in bashWrites' shape; psWrites (#541) gives it PowerShell's.
-// `seen` (#640): `left`, the commands of the parts this reading leaves out; `bySite` gets what each command (its `site`) writes,
+// `seen` (#640): `left`, the parts this reading leaves out, each with its condition; `bySite` gets what each command (its `site`) writes,
 // and `still`, for a part that only moves the folder, whether it ends in the one it started in.
 function writesOf(cmds, command, assigned, seen = null) {
   const found = { targets: [], unknown: [], tree: [], finds: [] };
@@ -5434,12 +5434,16 @@ function writesOf(cmds, command, assigned, seen = null) {
   const missing = (d, before) => !/^[/~-]|[*?[\\]/.test(d) && !d.includes(DYN) && !path.isAbsolute(d) && dir !== null && fs.existsSync(dir) && !fs.existsSync(path.resolve(dir, d))
     && !process.env.CDPATH && !Object.hasOwn(assigned, 'CDPATH') && before.every(makesNone);
   // The line tests for the folder, and a part left out may make it: where that part does not run, it was there.
-  const made = (d, before) => { const is = (w) => w.replace(/\/+$/, '') === d.replace(/\/+$/, ''); return seen?.left.some((c) => !makesNone(c)) && before.some((c) => { const [p, ...a] = unprefixed(c); return /^(\[|\[\[|test)$/.test(program(p ?? '')) && a.some(is); }); };
+  const made = (d) => {
+    const is = (w) => w.replace(/\/+$/, '') === d.replace(/\/+$/, '');
+    const tests = (c) => { const [p, ...a] = unprefixed(c); return /^(\[|\[\[|test)$/.test(program(p ?? '')) && a.some(is); };
+    return seen?.left.some(({ cut, guard }) => guard.some(tests) && cut.some((c) => !makesNone(c)));
+  };
   const outer = []; const wrapped = []; let stays = null; const began = new Map();
   let last = null;
   // Whether a word left open may be an option, or the name of what a runner runs, which the reading would then not show.
-  const options = seen && (/\$\{[^}]*[-+=]["'\\\s]*-/.test(command) || Object.values(assigned).some((values) => [...values].some((v) => /(^|\s)-/.test(v))));
-  const hides = (cmd) => { const p = program(unprefixed(cmd)[0] ?? ''); const open = cmd.filter((w) => w.includes(OPEN)); return open.length > 0 && !ARGS_UNREAD.has(p) && (options || open.some((w) => w[0] === '-') || !(WRITES_NOTHING.has(p) || EVERY_ARG.has(p) || TO_DEST.has(p) || ['sed', 'perl', 'git', 'find', 'for'].includes(p))); };
+  const options = seen && (/\$\{[^}]*-/.test(command) || Object.values(assigned).some((values) => [...values].some((v) => /(^|\s)-/.test(v))));
+  const hides = (cmd) => { const p = program(unprefixed(cmd)[0] ?? ''); const open = cmd.filter((w) => w.includes(OPEN)); return open.length > 0 && !ARGS_UNREAD.has(p) && !WRITES_NOTHING.has(p) && (options || open.some((w) => w.includes('-')) || !(EVERY_ARG.has(p) || TO_DEST.has(p) || ['sed', 'perl', 'git', 'find', 'for'].includes(p))); };
   const settle = () => {
     if (seen && last?.cmd.site !== undefined) {
       const was = seen.bySite.get(last.cmd.site); const own = Object.fromEntries(Object.keys(found).map((k) => [k, [...was?.[k] ?? [], ...found[k].slice(last.marks[k])]]));
@@ -5487,7 +5491,7 @@ function writesOf(cmds, command, assigned, seen = null) {
       const d = positionals(a)[0];
       if (cmd.failed) continue;
       if (d === undefined) dir = os.homedir();
-      else if (cmd.joined && !cmd.worked && !made(d, cmds.slice(0, n)) && missing(d, cmds.slice(0, n))) { if (cmd.joined === '&&') { stays = { dir }; dir = into(d, dir); } }
+      else if (cmd.joined && !cmd.worked && !made(d) && missing(d, cmds.slice(0, n))) { if (cmd.joined === '&&') { stays = { dir }; dir = into(d, dir); } }
       else dir = into(d, dir);
     } else if (prog === 'popd') dir = null;
     else if (EVERY_ARG.has(prog)) positionals(a, VALUE_OPTIONS[prog]).forEach((w) => at(w, dir, prog === 'mkdir'));
