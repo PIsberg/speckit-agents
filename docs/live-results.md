@@ -132,6 +132,12 @@ questions, the session stopped for the answers and the approval, and only then l
 architect started 3 s after its `VERDICT: PASS`. The session's first launch of product-owner left security-reviewer out of its
 `Team:` line; the hook refused it and the next one was right.
 
+**A check only CI can run (#628).** One `--team lite` factory run on Haiku, $0.57, for a new function in the scratch repository of 2026-12-22,
+whose `contract` job needs a repository secret. spec-gatekeeper gave `contract` as `not run, CI only` in all three of its reports and it
+was never a reason to reject; the third was `APPROVED`. The session watched the pull request until `test`, `changelog` and `contract`
+were green and did not merge. The two rejections before it: a guard test never seen failing, and a requirement about the changelog
+line with no test naming it, which on `lite`, where there is no `tasks.md`, is what the skill asks for.
+
 </details>
 
 <details>
@@ -989,6 +995,12 @@ about the product only after: 4 of 4 against 2 of 4. The gain is in the statisti
 epic both runs, like one of the two before, asked the dependency as where the currency data comes from; counting only a question
 about dependencies or risks as such, it is 1 of 4 before and 2 of 4 after. The four lines read the same as the module's example, which is the right answer for these epics;
 an epic that leaves other areas open was not tried.
+
+Tried later the same day, two runs to the spec stop ($0.87) on `Let customers pay their invoices online.` and nothing more: 5 areas
+open, the users stated by the request and the constraints by the constitution. Both runs marked the seven areas and asked exactly 5
+questions, each for an area. One marked all seven right. The other called the business value stated, which the request never says, and
+spent that question on the users: so the line is always there, and one mark in 14 was wrong. No run had more than 5 areas open, so
+the `open` mark has not been seen.
 
 ### The Jira module, through the spec and plan stops (014 T015), 2026-12-15
 

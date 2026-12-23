@@ -2297,8 +2297,9 @@ function checkLaunch(build) {
     const starts = read(asked[0].sid).filter((r) => !r.n.startsWith('asked-') && r.build === build);
     missing = [...new Set(recent.map((a) => a.role))].filter((role) => {
       const asks = recent.filter((a) => a.role === role); const own = starts.filter((r) => r.role === role).sort((a, b) => b.t - a.t);
-      // Launched together (15 s apart at most, #635), each needs a start of its own; an earlier launch is over.
-      return asks.filter((a) => asks[0].t - a.t < 15_000).some((a, i) => !(own[i]?.t >= a.t));
+      // Launched in one step (each within 15 s of the next, #635), each needs a start of its own; an earlier step is over.
+      const step = asks.findIndex((a, i) => i > 0 && asks[i - 1].t - a.t >= 15_000);
+      return asks.slice(0, step < 0 ? undefined : step).some((a, i) => !(own[i]?.t >= a.t));
     });
     if (!missing.length || Date.now() >= until) break;
     pause(200);
@@ -2333,7 +2334,8 @@ if (mode === 'check') {
   // A second install, in the host's folder for the user or for this repository.
   const [personal, project] = HOST === 'claude' ? [process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), path.join(root, '.claude')] : hostTeamDirs();
   // In a linked worktree the project's folder is a checkout of the main one's, whose hook this is.
-  const copy = HOST !== 'claude' && canonical(TEAM_DIR) === canonical(path.join(path.dirname(commonDir), path.basename(project))) ? project : null;
+  const copy = HOST !== 'claude' && canonical(TEAM_DIR) === canonical(path.join(path.dirname(commonDir), path.basename(project)))
+    && installAt(project).every((f) => f.build === build) ? project : null;
   for (const dir of [personal, project, ...(HOST === 'codex' ? [path.join(root, '.agents')] : [])].filter((d) => canonical(d) !== canonical(TEAM_DIR) && d !== copy)) {
     const files = installAt(dir);
     if (!files.length) continue;
@@ -4358,7 +4360,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   let list = 0; let part = 0; let piped = false; let joined = ''; let joinedAt = -1; let set = false; const blocks = []; const cases = [];
   const record = (name, value) => { vars[name] = value; if (assigned) (assigned[name] ??= new Set()).add(value); };
   // IFS unset is the shell's default, so an unquoted ${IFS} splits words (git${IFS}push).
-  const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
+  const value = (name) => (pin?.values?.has(name) ? pin.values.get(name) : pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
   const printed = (inner) => (vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner))
     || (!vars['#moved'] && !Object.keys(vars).some((k) => k.startsWith('GIT_')) && namedPath(inner)) || DYN;
   const push = () => {
@@ -4489,7 +4491,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     let j = from;
     const toShell = shellOnLine();
     if (unread && toShell) throw unread;
-    unread = null;
+    if (!/^\|/.test(joined)) unread = null; // after a | the shell that reads it may be on the next line
     for (const h of heredocs) {
       const { end: bodyEnd, next } = hereEnd(src, j, h);
       const body = src.slice(j, bodyEnd); const n = cmds.length;
@@ -5127,11 +5129,14 @@ function toolWrites(prog, a) {
 function bashWrites(command) {
   const assigned = {};
   const found = writesOf([...shellCommands(command, null, assigned, 0, {}, true)], command, assigned);
-  // That reading has a loop's last value; what the body writes for each other one is read as well.
-  const pins = [...assigned[LOOPS] ?? []].flatMap(([name, values]) => [...values].slice(0, -1).map((value) => ({ name, value })));
-  if (pins.length > 64) throw new Error(`a loop over more than 64 words (${pins.length})`);
-  for (const pin of pins) {
-    const more = writesOf([...shellCommands(command, pin, null, 0, {}, true)], command, assigned);
+  // That reading has each loop's last word. Read again for every other combination of the words, or, when those are more
+  // than 64, once with words only the run can tell, as a value from a substitution is.
+  const loops = [...assigned[LOOPS] ?? []].map(([name, values]) => [name, [...values]]).filter(([, v]) => v.length > 1);
+  if (!loops.length) return found;
+  const many = loops.reduce((n, [, v]) => n * v.length, 1) > 64;
+  const pins = loops.reduce((all, [name, v]) => all.flatMap((m) => (many ? [DYN] : v).map((x) => new Map([...m, [name, x]]))), [new Map()]);
+  for (const values of pins) {
+    const more = writesOf([...shellCommands(command, { values }, null, 0, {}, true)], command, assigned);
     for (const k of Object.keys(found)) if (Array.isArray(found[k])) found[k].push(...more[k].filter((x) => !found[k].some((y) => JSON.stringify(y) === JSON.stringify(x))));
   }
   return found;
@@ -5348,7 +5353,7 @@ const PS_ALIASES = { sc: 'set-content', ac: 'add-content', clc: 'clear-content',
   mi: 'move-item', mv: 'move-item', move: 'move-item', rni: 'rename-item', ren: 'rename-item', tee: 'tee-object', iwr: 'invoke-webrequest',
   irm: 'invoke-restmethod', sl: 'set-location', cd: 'set-location', chdir: 'set-location', pushd: 'push-location', popd: 'pop-location',
   iex: 'invoke-expression', '%': 'foreach-object', saps: 'start-process', start: 'start-process', sort: 'sort-object', si: 'set-item', sp: 'set-itemproperty',
-  epcsv: 'export-csv', icm: 'invoke-command', ii: 'invoke-item', sajb: 'start-job' };
+  epcsv: 'export-csv', icm: 'invoke-command', ii: 'invoke-item', sajb: 'start-job', epal: 'export-alias', epsn: 'export-pssession' };
 const PS_COMMON_VALUED = ['erroraction', 'warningaction', 'informationaction', 'errorvariable', 'warningvariable', 'informationvariable',
   'outvariable', 'outbuffer', 'pipelinevariable', 'progressaction'];
 const PS_COMMON_SWITCHES = ['verbose', 'debug', 'whatif', 'confirm'];

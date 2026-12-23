@@ -9,7 +9,7 @@ import type { BandItem, BoardInputs, Mark } from '../hooks/model'
 import type { SpeckitBoard, SpeckitStats, SpeckitUsage } from '../types'
 
 test('fingerprint matches speckit-team.mjs byte for byte', async () => {
-  // 2cb0d7cc9eddc2be is what the hook's own createHash code gives for these inputs:
+  // d8bcb6565268c870 is what the hook's own createHash code gives for these inputs:
   // CRLF and ticked boxes normalised, a missing file hashed as <missing>.
   const fp = await fingerprint([
     { path: '.specify/memory/constitution.md', text: '# C\r\nrule' },
@@ -17,13 +17,15 @@ test('fingerprint matches speckit-team.mjs byte for byte', async () => {
     { path: 'specs/001-x/plan.md', text: '<missing>' },
     { path: 'specs/001-x/tasks.md', text: '- [x] T001 a\n- [ ] T002 b\n  * [X] T003 c' },
   ])
-  expect(fp).toBe('2cb0d7cc9eddc2be')
+  expect(fp).toBe('d8bcb6565268c870')
 })
 
 test('ticking a task does not change the fingerprint, editing one does', async () => {
   const of = (tasks: string) => fingerprint([{ path: 'specs/001-x/tasks.md', text: tasks }])
   expect(await of('- [x] T001 a')).toBe(await of('- [ ] T001 a'))
   expect(await of('- [ ] T001 b')).not.toBe(await of('- [ ] T001 a'))
+  expect(await of('- [x] T001 a\n')).toBe(await of('- [ ] T001 a'))
+  expect(await of('- [x] T001 a\r\n\n')).toBe(await of('- [ ] T001 a'))
 })
 
 test('tasks parse with section, state and [P]', () => {

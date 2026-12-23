@@ -418,6 +418,8 @@ test('#636: in a linked worktree the committed copy of the running install is no
     inWt(['role'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `node "${fwd(t.hook)}" --host ${host} check team` } });
     const c = inWt(['check', 'team']);
     assert.equal(c.status, 0, c.stdout); assert.doesNotMatch(c.stdout, /two installs/);
+    restampAll(path.join(wt, path.basename(t.dir)));
+    const old = inWt(['check', 'team']); assert.equal(old.status, 1, old.stdout); assert.match(old.stdout, /two installs/, `${host}: a checkout of another build is another team`);
   }
 });
 test('#636: what the hook notes beside itself in a repository\'s install is no file of the repository, and uninstall takes it', () => {
@@ -878,6 +880,10 @@ test('#635: on Antigravity, two launches of one role in one message need a recor
   t.start('product-owner', 'w2');
   const both = t.check('launch');
   assert.equal(both.status, 0, both.out);
+  // Three in one turn, 10 s between them: still one step, so the first counts too.
+  const c = agyTeam(); const ago = (s) => { for (const n of fs.readdirSync(path.join(c.launched, 'root1'))) { const f = path.join(c.launched, 'root1', n); const o = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...o, at: new Date(Date.parse(o.at) - s * 1000).toISOString() })); } };
+  c.launch('product-owner'); ago(10); c.launch('product-owner'); c.start('product-owner', 'v1'); ago(10); c.launch('product-owner'); c.start('product-owner', 'v2');
+  assert.equal(c.check('launch').status, 1, 'three launches, two starts');
 });
 test('#635: Antigravity builds [P] slices side by side in workspaces of their own, and Codex says it cannot', () => {
   const dir = path.join(tmp(), 'agy side'); assert.equal(agyInstall(dir).status, 0);

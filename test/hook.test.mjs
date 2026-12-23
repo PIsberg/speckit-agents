@@ -908,12 +908,16 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   for (const command of ["git commit -m \"$(cat <<'EOF'\nfix: it's done :)\n\nEOF\n)\"", "echo \"$(cat <<EOF\nan apostrophe's (\nEOF\n)\""]) assert.doesNotMatch(why(command), /too involved/, command);
   // One that never closes is unread, and so is a case with no esac.
   for (const command of [`echo $(ls; rm ${T}`, `cat <(ls; rm ${T}`, 'case x in a) ls']) assert.match(why(command), /too involved to read/, command);
-  for (const c of [`bash <<< 'echo $(ls'; ls`, `cat <<< 'rm x; echo $(' | bash`, `cat <<< 'a $(' && ls\n<<< 'echo $(' bash`]) assert.match(why(c), /too involved to read/, c);
+  for (const c of [`bash <<< 'echo $(ls'; ls`, `cat <<< 'rm x; echo $(' | bash`, `cat <<< 'a $(' && ls\n<<< 'echo $(' bash`, `cat <<< 'rm x; echo $(' |\nbash`]) assert.match(why(c), /too involved to read/, c);
   assert.doesNotMatch(why(`cat <<< 'it $(' | wc -l\nbash test/a.sh`), /too involved/);
   // From the second review: words that only look like the shell's own.
-  for (const command of [`read -p "PWD" x; rm "$PWD/${T}"`, `(case a\nin a) cd test;; esac); rm ${T}`, `x=; (cd test; case $x in "") ls;; esac; rm ../${T})`, `for f in ${T} test/a.js; do rm $f; done`, `for d in src/main test; do for f in x App.java; do rm $d/$f; done; done`, `git commit -m "$(cat <<'EOF'\nfix: x (case 3 in the spec)\nEOF\n)"; rm ${T}`,
+  for (const command of [`read -p "PWD" x; rm "$PWD/${T}"`, `(case a\nin a) cd test;; esac); rm ${T}`, `x=; (cd test; case $x in "") ls;; esac; rm ../${T})`, `for f in ${T} test/a.js; do rm $f; done`, `for d in src/main test; do for f in App.java a.test.js; do rm $d/$f; done; done`, `for f in test/b.test.js ${T} test/b.test.js; do rm $f; done`, `for f in ${T} test/b.test.js ${T}; do rm $f; done`, `git commit -m "$(cat <<'EOF'\nfix: x (case 3 in the spec)\nEOF\n)"; rm ${T}`,
     `env -C test bash <<EOF\n$(rm ${T})\nEOF`]) named(command);
   passes('for f in a b; do rm test/$f.test.js; done');
+  // More words than are worth trying: only a write that names the variable needs them.
+  const many = Array.from({ length: 70 }, (_, k) => `w${k}`).join(' ');
+  passes(`for i in ${many}; do ls $i; done`); passes(`for i in ${many}; do echo $i >> test/out.test.js; done`);
+  assert.match(why(`for i in ${many}; do rm src/$i; done`), /src\/w69 is production code/);
   passes(`f=${T}; for f in test/a.test.js test/b.test.js; do rm $f; done`);
   // A quoted number is a word, and no file descriptor; what it left behind quotes nothing.
   for (const command of [`(cd test; case x in x) a=('b') ;; esac); rm ${T}`]) named(command);
@@ -944,7 +948,7 @@ test('scope on Bash (#638): the folder a cd, env -C or sudo -D leaves the next c
   for (const command of [`cd gone; rm ${T}`, `cd gone\nrm ${T}`, `cd gone || true; rm ${T}`, `cd gone && ls; rm ${T}`, `echo a; cd gone; rm ${T}`,
     `bash -c 'cd gone; rm ${T}'`, `export G=1; cd gone; rm ${T}`, `touch test/a; cd gone; rm ${T}`]) named(command);
   assert.doesNotMatch(why(`maker sh -c ls; cd gone; rm ${T}`), /(^|\s)src\/main\/App\.java is production code/);
-  for (const command of [`mkdir test/new; cd test/new; rm ${T}`, `git clone x test/new; cd test/new; rm ${T}`, `cd "$GONE"; rm ${T}`, `CDPATH=/x; cd gone; rm ${T}`]) {
+  for (const command of [`mkdir test/new; cd test/new; rm ${T}`, `git --no-pager clone x test/new; cd test/new; rm ${T}`, `cd "$GONE"; rm ${T}`, `CDPATH=/x; cd gone; rm ${T}`]) {
     assert.doesNotMatch(why(command), /(^|\s)src\/main\/App\.java is production code/, command);
   }
   // The folder a failed cd left is its subshell's own, an argument { or } opens and closes nothing, and mkdir is mkdir by its path.
