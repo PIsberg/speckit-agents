@@ -56,7 +56,8 @@ question.
 Mark the seven areas by number on one line of your report, before you write the first question:
 `Areas: 1 stated, 2 stated, 3 stated, 4 Q1, 5 stated, 6 Q2, 7 Q3`. An area is stated only when the request, the
 constitution or an answer of the user's says it. One you would only assume, "none" and "no deadline" included, is open
-and gets its question.
+and gets its question. With more than 5 open areas, mark those left without a question `open`, never `stated`, and say
+in your report what the spec takes for each.
 
 The checklist, with an example question for each area:
 

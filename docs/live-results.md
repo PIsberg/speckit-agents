@@ -100,8 +100,8 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 Setup: the full-run fixture's mathlib in scratch repositories, the personal team installed from the code of main at 80e694e,
 `~/.claude/CLAUDE.md` loaded in every session, the owner's subscription. $0.14 for the four #596 sessions, $1.36 for the other.
 
-**#596.** The ordinary run commits the tests first (3 of 3 on 2026-12-22), so the refusal was forced: `001-sum` planned and
-audited, T001 and T002 ticked, their failing tests uncommitted, and a session on Haiku asked to launch implementer for T003. The
+**#596.** The ordinary run commits the tests first (3 of 3 on 2026-12-22), so the refusal was forced: `001-sum` planned,
+a `VERDICT: PASS` recorded through the hook by hand (no audit ran), T001 and T002 ticked, their failing tests uncommitted, and a session on Haiku asked to launch implementer for T003. The
 prompt did not name the tests' state in git, and the `/speckit-team` skill was not loaded.
 
 | Check | Result |
@@ -964,11 +964,13 @@ stop on the module as in main ($6.35), then four to the spec stop with the `Area
 | Every task labelled, 1 to 10 a story | 4 of 4 (6, 7, 8 and 8 tasks, 2 to 4 a story, none `[SHARED]`) |
 | The board's `parseBreakdown` and `storySections` read it | 4 of 4 |
 | At most 5 questions, each answer recorded once under `## Clarifications` (#603) | 4 of 4 |
-| A question for each open area before any on the product's own behaviour (#602) | 1 of 4. Success and priority were asked in 4 of 4. Dependencies and risks was asked outright in 1, and in one more as where the currency data comes from; the other two spent questions on ties and rounding instead. |
+| A question for each open area before any on the product's own behaviour (#602) | 2 of 4. Success and priority were asked in 4 of 4. Dependencies and risks was asked outright in 1, and in one more as where the currency data comes from; the other two spent questions on ties and rounding instead. |
 
 So the module now has product-owner mark the seven areas on one line of its report (`Areas: 1 stated, ... 6 Q2, 7 Q3`), with an
 area it would only assume counted as open. With it all four runs asked about success, dependencies and priority as Q1 to Q3, and
-about the product only after. The four lines read the same as the module's example, which is the right answer for these epics;
+about the product only after: 4 of 4 against 2 of 4. The gain is in the statistics epic, 1 of 2 to 2 of 2 asked outright. In the money
+epic both runs, like one of the two before, asked the dependency as where the currency data comes from; counting only a question
+about dependencies or risks as such, it is 1 of 4 before and 2 of 4 after. The four lines read the same as the module's example, which is the right answer for these epics;
 an epic that leaves other areas open was not tried.
 
 ### The Jira module, through the spec and plan stops (014 T015), 2026-12-15

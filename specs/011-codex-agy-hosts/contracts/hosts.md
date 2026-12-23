@@ -13,8 +13,9 @@ node install.mjs [--host claude|codex|antigravity] [--codex-dir <dir>] [--antigr
 
 - No `--host`: Claude Code, with exactly the files, bytes and settings entries of today (US3-1).
 - An unknown host exits 1 before anything is written, naming the three (FR-001).
-- `--board`, `--no-board`, `--fork`, `--no-fork` and `--models` with another host than `claude` exit 1
-  before anything is written, each with its reason (spec, Scope and Edge Cases).
+- `--board`, `--no-board`, `--fork` and `--no-fork` with another host than `claude` exit 1
+  before anything is written, each with its reason (spec, Scope and Edge Cases). `--models` takes the host's own model
+  names there (#634, FR-005); a Claude Code tier exits 1 the same way.
 - Default folders: `CODEX_HOME` or `~/.codex`; `~/.gemini/config` (R11). `--codex-dir` and
   `--antigravity-dir` override them, for tests.
 - Every file written carries the marker line, but for Antigravity's `agents/<role>-hooks.json`, JSON in the host's own shape,

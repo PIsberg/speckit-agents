@@ -1275,7 +1275,7 @@ and to no other. Claude Code shows an agent the first 2 KB of a context of 10,00
 ([#626](https://github.com/PIsberg/speckit-agents/issues/626)), so blocks that do
 not fit together are given as one line each, the longest first: the agent is told to run
 `node hooks/speckit-team.mjs module <name>` (or `project <name>`; with `--host codex` before it on Codex) before anything else and read its whole output. The
-shipped `jira` module, 9.3 KB, always comes that way. A module deleted or grown past the limit between the launch and the start is named in a message,
+shipped `jira` module, 9.8 KB, always comes that way. A module deleted or grown past the limit between the launch and the start is named in a message,
 and the agent starts without it. In `--team skill-agents`, in `--team hybrid` (the writer roles) and in
 `--team noagents` the session holds every module's block and follows a module only while acting as a role it names
 ([Known limits](#known-limits)).
@@ -1320,7 +1320,8 @@ commit it. A module never changes during a run: no role may edit it, so report w
   (success measure, constraints, dependencies, deadlines) were settled as assumptions. The board's breakdown was checked on
   the run's files through its model, not on a live board.
 - **Live, eight more times (2026-12-23, Claude Code 2.1.357)**: the structure rules held in 4 of 4 runs to the plan stop. The question
-  rule as reworded (#602) held in 1 of 4, and in 4 of 4 to the spec stop once the report had its `Areas:` line (#604).
+  rule as reworded (#602) held in 2 of 4, and in 4 of 4 to the spec stop once the report had its `Areas:` line (#604). Two of those
+  four, and one of the first, asked about dependencies only as where the currency data comes from.
 - **On a board in a session, at $0**: `node tools/live-board.mjs breakdown` opens `/speckit-board` on a fixture feature
   with the `**Modules**: jira` line in a real Claude Code session against a fake API, and CI runs it on Linux
   and macOS (#604). The fixture is written by hand, so it says nothing about how often a model keeps the module's rules.
@@ -2485,7 +2486,8 @@ skill-agents` 1 of 5. The causes, two load-tester rules, and their fix are in
 ([#456](https://github.com/PIsberg/speckit-agents/issues/456)). On main after that fix (2026-12-05) every
 case was 5 of 5, and load-quadratic in `--team skill-agents` too, once the scorer also took a `noisy:` line written
 as a list item. Every run of every case also warned `noisy:`, on a machine other sessions shared; so did ten more on
-2026-12-23. On a quiet hosted runner a session on a fake API is not warned, and is with one busy core
+2026-12-23. Handed a quiet start reading, a session on a fake API is not warned on a quiet hosted Linux or Windows runner, and is
+with one busy core; macOS runners are busy by themselves
 ([#559](https://github.com/PIsberg/speckit-agents/issues/559), [the measurement](docs/measurements.md#the-noisy-warning-on-a-quiet-machine-559-2026-12-23)). The cases, their fixtures and their
 scoring are also tested without a model (`test/eval.test.mjs`). The word is the last
 non-empty line of load-tester's report, read with `gateWord`'s `words` and `lastLineOnly` options.
@@ -3164,7 +3166,8 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   measures well is pinned only as text in `agents/load-tester.md` (the instrument checks, the budgets, the
   workloads, the record) and tested for those words, not for the behaviour. The six `load-*` scored cases
   were 5 of 5 each with a model on 2026-12-05 (a pinned build, an empty result set and a skipped case each
-  `FAIL`). The noisy warning tells a quiet machine from a busy one in a real session on a fake API, 5 of 5 each way; no run
+  `FAIL`). The noisy warning's end reading tells a quiet machine from a busy one in a real session on a fake API, 5 of 5 each way on hosted
+  Linux and Windows runners; with their own start readings 2 of the 5 quiet Windows sessions would have warned, macOS always did, and no run
   with a model has been made on a quiet machine
   ([#559](https://github.com/PIsberg/speckit-agents/issues/559)). The `probe` reads the machine's load and a fixed workload's time, which names a noisy run
   and cannot explain one.
