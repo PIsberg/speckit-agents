@@ -1327,9 +1327,9 @@ commit it. A module never changes during a run: no role may edit it, so report w
 - **Live, eight more times (2026-12-23, Claude Code 2.1.357)**: the structure rules held in 4 of 4 runs to the plan stop. The question
   rule as reworded (#602) held in 2 of 4, and in 4 of 4 to the spec stop once the report had its `Areas:` line (#604). Two of those
   four, and one of the first, asked about dependencies only as where the currency data comes from.
-- **Live, on two one-line epics (2026-12-23, 22 runs)**: with a stated area quoting its words (#642), 5 of 5 runs marked all seven areas
-  right and asked the 5 open ones; before it 2 of 5 did, and 3 called a business value stated that the request never gives
-  ([Live results](docs/live-results.md#modules)).
+- **Live, on two one-line epics (2026-12-23, 22 runs)**: with the shipped wording, where a stated area quotes its words (#642), 5 of 5 runs
+  on the invoice epic marked all seven areas right and asked the 5 open ones. Before it 2 of 5 did, and 3 called a business value stated
+  that the request never gives; a first wording that also quoted got 0 of 5, asking for users the request names ([Live results](docs/live-results.md#modules)).
 - **On a board in a session, at $0**: `node tools/live-board.mjs breakdown` opens `/speckit-board` on a fixture feature
   with the `**Modules**: jira` line in a real Claude Code session against a fake API, and CI runs it on Linux
   and macOS (#604). The fixture is written by hand, so it says nothing about how often a model keeps the module's rules.

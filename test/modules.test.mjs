@@ -104,9 +104,11 @@ test('#604: product-owner marks every checklist area as stated or asked in its r
 // the words it rests on has none to quote there.
 test('#642: an area counts as stated only with the words that say it, and what is built is no reason for it', () => {
   const c = section('Clarifying the epic').replace(/\s+/g, ' ');
-  assert.match(c, /stated[^.]*quot[^.]*words/i);
+  assert.match(c, /stated mark quotes the words/i);
   assert.match(c, /no (such )?words[^.]*open/i, 'without words to quote the area is open');
   assert.match(c, /what is built[^.]*(business value|why)/i);
+  // Without this, 5 of 5 runs asked who the users are though the request named them (docs/live-results.md).
+  assert.match(c, /a user it names is a user stated/i);
 });
 
 // #603: the line "When an answer comes back, write it under `## Clarifications`" may have led product-owner to write its

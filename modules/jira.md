@@ -57,8 +57,9 @@ Mark the seven areas by number on one line of your report, before you write the 
 `Areas: 1 stated "refunds take staff two days", 2 Q1, 3 stated "web only for now", 4 Q2, 5 Q3, 6 stated "needs the new ledger", 7 Q4`.
 A stated mark quotes the words it rests on, copied from the request, the constitution or an answer of the user's. They have
 to answer the area's own question: what is built says nothing of its business value, while a user it names is a user stated.
-With no such words the area is open. One you would only assume, "none" and "no deadline" included, is open and gets its question. With more than 5 open areas, mark those left without a question `open`, never `stated`, and say
-in your report what the spec takes for each.
+With no such words the area is open. One you would only assume, "none" and "no deadline" included, is open and gets its
+question. With more than 5 open areas, mark those left without a question `open`, never `stated`, and say in your report
+what the spec takes for each.
 
 The checklist, with an example question for each area:
 
