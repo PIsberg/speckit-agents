@@ -430,8 +430,28 @@ test('#636: no role writes the files of a team installed in the repository, by a
       for (const [rule, role] of [[['no-tests'], 'implementer'], [['only', 'specs/', `${d}/`], 'architect']]) assert.match(ask(dir, rule, role, { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), /belongs to the installed agent team/, `${role} ${d}/${f}`);
       assert.match(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Bash', tool_input: { command: `rm ${d}/${f}` } }), /belongs to the installed agent team/, `rm ${d}/${f}`);
     }
+    const sh = (command) => ask(dir, ['no-tests'], 'implementer', { tool_name: 'Bash', tool_input: { command } });
+    // A folder that holds them, a pattern in it, and a file of them that git ignores.
+    for (const c of [`rm -rf ${d}`, `rm -rf ${d}/hooks`, `rm -r ${d}/skills/speckit-team`, `mv ${d}/agents old`, `rm ${d}/hooks/*`, `rm ${d}/agents/impl*`, `echo {} > ${d}/hooks/speckit-agents.starts/a1.json`]) assert.match(sh(c), /belongs to the installed agent team/, c);
+    fs.writeFileSync(path.join(r.dir, '.gitignore'), `${d}/\n`);
+    assert.match(sh(`rm ${d}/hooks/speckit-team.mjs`), /belongs to the installed agent team/, `${d} ignored by git`);
+    fs.rmSync(path.join(r.dir, '.gitignore'));
+    for (const c of [`rm -rf ${d}/commands`, `rm -rf ${d}/skills/mine`, 'rm -rf build', 'rm *.log', `mkdir -p ${d}/skills/mine`]) assert.equal(sh(c), '', c);
+    if (d === '.codex') assert.match(sh(`echo x > ${d}/config.toml`), /belongs to the installed agent team/);
     for (const f of ['skills/mine/SKILL.md', 'agents/mine.md', 'commands/x.md']) assert.equal(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), '', `${d}/${f}`);
   }
+});
+test('#636: a role that changed the installed team by a way the hook could not read is sent back at its stop', () => {
+  const t = projectTeam('codex');
+  const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { cwd: t.repo.dir, encoding: 'utf8' });
+  g('add', '-A'); g('commit', '-qm', 'team');
+  const as = { agent_type: 'implementer', agent_id: 'im-1' };
+  const stop = () => t.run(['role'], { hook_event_name: 'SubagentStop', last_assistant_message: 'RESULT: GREEN', ...as }).stdout;
+  t.run(['role'], { hook_event_name: 'SubagentStart', ...as });
+  fs.rmSync(path.join(t.dir, 'agents', 'spec-auditor.toml'));
+  fs.appendFileSync(path.join(t.dir, 'hooks.json'), '\n');
+  const said = stop();
+  assert.match(said, /\.codex\/agents\/spec-auditor\.toml/); assert.match(said, /\.codex\/hooks\.json/);
 });
 test('#636: the fast track may not write the hooks file of the installed team, wherever it is', () => {
   const dir = path.join(tmp(), 'codex-home');

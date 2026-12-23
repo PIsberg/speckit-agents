@@ -1394,7 +1394,8 @@ appears in between (made by a background job the session started earlier) is not
 write through such a link into the repo is still a changed file, which every agent's lane check counts at its
 Stop ([#404](https://github.com/PIsberg/speckit-agents/issues/404)); one through a link that leads elsewhere
 is outside the repo, and no rule's business. The files the installer wrote are refused to every role, in the repo or outside it
-(the hook's folder, the settings that register it, the team's agents and skills), so a team installed in a repository cannot be
+(the hook's files, the settings that register it, the team's agents and skills, a folder that holds one), git-ignored or not, and
+one changed some other way sends the role back at its Stop, so a team installed in a repository cannot be
 switched off by one ([#636](https://github.com/PIsberg/speckit-agents/issues/636)). Until
 2026-10-08 the comparison used the path as given, so a repo
 reached by another name (macOS's `/var` is `/private/var`, a short-named Windows profile such as
@@ -1449,7 +1450,7 @@ so is git's own file when a variable on the line moves it (`HOME=src git config 
 the repository `GIT_DIR` names is judged beside the one in the folder, though git writes only the first when the variable reaches it.
 A `cd` counts only for the commands it reaches: not from one part of a pipeline (`cd test | rm a`) or a list in the background
 (`cd test && npm test & rm a`), and not when the folder is missing (`cd gone; rm a` names `a`), unless a command before it may have made it.
-The `)` of a `case` pattern closes no subshell and no `$(...)`. An unquoted `~` is the home folder. After `pwd`, `git` or `PWD` is given another meaning on the
+The `)` of a `case` pattern closes no subshell and no `$(...)`, nor does one in a here-document there; a `$(` that never closes is refused. An unquoted `~` is the home folder. After `pwd`, `git` or `PWD` is given another meaning on the
 line (`pwd() { ...; }`, `read PWD`), what they print is a value only the run can tell. Still misread: `a || cd b` and
 a `cd` in one arm of a `case` are read as if they ran, so a write after them is judged in that folder.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),

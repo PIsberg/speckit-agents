@@ -899,6 +899,19 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   // A here-document is read as commands by a shell behind env or nice too.
   for (const command of [`env bash <<EOF\nrm ${T}\nEOF`, `env -C test bash <<EOF\nrm ../${T}\nEOF`, `env -C test bash <<EOF\nls\nEOF\nrm ${T}`]) named(command);
   passes('env -C test bash <<EOF\nrm App.java\nEOF');
+  // It runs in the folder of the shell it is given to, wherever that stands on the line.
+  for (const command of [`env -C test bash <<EOF; rm ${T}\nls\nEOF`, `env -C test bash <<EOF && ls\nrm ../${T}\nEOF`, `env -C test bash <<EOF | cat\nrm ../${T}\nEOF`]) named(command);
+  passes('env -C test bash <<EOF && ls\nrm App.java\nEOF');
+  // A here-document in $( ) is text to its end: no quote, bracket or word of it counts.
+  for (const command of [`x=$(cat <<EOF\nit's a ) b\nEOF\n); rm ${T}`, `git status "$(cat <<'EOF'\ndon't (\nEOF\n)"; rm ${T}`, `rm $(cat <<-EOF\n\tcase x in )\n\tEOF\n) ${T}`, `x=$(cat <<A <<"B"\n'\nA\n"\nB\n); rm ${T}`, `x=$(cat <<<"a)" ); rm ${T}`,
+    `x=$(echo $((1<<2))\n); rm ${T}`, `x=$(echo a >& 2; case x in x) ls;; esac); rm ${T}`, `rm $(ls 2>&1 | cat) ${T}`]) named(command);
+  for (const command of ["git commit -m \"$(cat <<'EOF'\nfix: it's done :)\n\nEOF\n)\"", "echo \"$(cat <<EOF\nan apostrophe's (\nEOF\n)\""]) assert.doesNotMatch(why(command), /too involved/, command);
+  // One that never closes is unread, and so is a case with no esac.
+  for (const command of [`echo $(ls; rm ${T}`, `cat <(ls; rm ${T}`, 'case x in a) ls']) assert.match(why(command), /too involved to read/, command);
+  assert.match(why(`bash <<< 'echo $(ls'; ls`), /too involved to read/);
+  // A quoted number is a word, and no file descriptor; what it left behind quotes nothing.
+  for (const command of [`(cd test; case x in x) a=('b') ;; esac); rm ${T}`]) named(command);
+  assert.match(why('rm "2">/dev/null'), /(^|\s)2 is production code/);
   for (const command of [`env -C test bash <<EOF\nls\nEOF\n: & rm ${T}`, `env -C test bash <<EOF\nls\nEOF\nls | cat; rm ${T}`, `rm $(case a in a) ls;; # b\n  esac) ${T}`, `rm $(case a in (a|b) ls;; esac) ${T}`]) named(command);
   // Bash splits words on a space, a tab and a line's end only.
   for (const blank of ['\f', '\v', '\xa0']) named(`echo x${blank}# y; rm ${T}`);
@@ -924,6 +937,7 @@ test('scope on Bash (#638): the folder a cd, env -C or sudo -D leaves the next c
   // A cd to a folder that is not there leaves the shell where it was, unless something before it may have made it.
   for (const command of [`cd gone; rm ${T}`, `cd gone\nrm ${T}`, `cd gone || true; rm ${T}`, `cd gone && ls; rm ${T}`, `echo a; cd gone; rm ${T}`,
     `bash -c 'cd gone; rm ${T}'`, `export G=1; cd gone; rm ${T}`, `touch test/a; cd gone; rm ${T}`]) named(command);
+  assert.doesNotMatch(why(`maker sh -c ls; cd gone; rm ${T}`), /(^|\s)src\/main\/App\.java is production code/);
   for (const command of [`mkdir test/new; cd test/new; rm ${T}`, `git clone x test/new; cd test/new; rm ${T}`, `cd "$GONE"; rm ${T}`, `CDPATH=/x; cd gone; rm ${T}`]) {
     assert.doesNotMatch(why(command), /(^|\s)src\/main\/App\.java is production code/, command);
   }
