@@ -474,8 +474,8 @@ test('#636: no role writes the files of a team installed in the repository, by a
     assert.match(sh(`rm ${d}/hooks/speckit-team.mjs`), /belongs to the installed agent team/, `${d} ignored by git`);
     fs.rmSync(path.join(r.dir, '.gitignore'));
     for (const c of [`rm -rf ${d}/commands`, `rm -rf ${d}/skills/mine`, 'rm -rf build', 'rm *.log', 'rm */notes.log', 'rm -r */hooks', `rm ${d}/*/notes.md`, 'mkdir -p .', 'cp -r lib/. .', 'git restore .', `mkdir -p ${d}/skills/mine`, `mkdir -p ${d}/skills ${d}/agents ${d}/commands`, `mkdir -p ${d}/skills && cp -r docs/s ${d}/skills/s`,
-      `rm ${d}/skills/*/notes.md`, `git restore --staged ${d}/skills`, `git restore --staged ${d}/skills/speckit-team/SKILL.md`, `git rm -r --cached ${d}/skills`]) assert.equal(sh(c), '', c);
-    for (const c of [`mkdir -p ${d}/skills/speckit-team/x`, `rm -rf ${d}/skills/`, `git restore ${d}/skills`, `git restore --staged --worktree ${d}/skills`, `git restore -SW ${d}/skills`, `git rm -r ${d}/skills`, `git restore -s --staged ${d}/skills`, `cp docs/x.md ${d}/skills/speckit-tea?/`, `ln -s ../x ${d}/hook?`]) assert.match(sh(c), /belongs to the installed agent team/, c);
+      `rm ${d}/skills/*/notes.md`, `git restore --staged ${d}/skills`, `git restore --staged ${d}/skills/speckit-team/SKILL.md`, `git rm -r --cached ${d}/skills`, `git rm -r --no-cached --cached ${d}/skills`, `git restore --no-staged --staged ${d}/skills`, `git restore --staged --worktree --no-worktree ${d}/skills`]) assert.equal(sh(c), '', c);
+    for (const c of [`mkdir -p ${d}/skills/speckit-team/x`, `rm -rf ${d}/skills/`, `git restore ${d}/skills`, `git restore --staged --worktree ${d}/skills`, `git restore -SW ${d}/skills`, `git rm -r ${d}/skills`, `git rm -r --cached --no-cached ${d}/skills`, `git rm -r --cached --no-c ${d}/skills`, `git restore --staged --no-worktree --no-st ${d}/skills`, `git restore --staged --no-staged ${d}/skills`, `git restore --staged --no-worktree --worktree ${d}/skills`, `git restore -s --staged ${d}/skills`, `cp docs/x.md ${d}/skills/speckit-tea?/`, `ln -s ../x ${d}/hook?`]) assert.match(sh(c), /belongs to the installed agent team/, c);
     if (d === '.codex') assert.match(sh(`echo x > ${d}/config.toml`), /belongs to the installed agent team/);
     for (const f of ['skills/mine/SKILL.md', 'agents/mine.md', 'agents/mine-hooks.json', 'commands/x.md']) assert.equal(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), '', `${d}/${f}`);
   }
@@ -617,7 +617,7 @@ test('011 T031 FR-001 FR-002 FR-005 US4-1: --host antigravity writes the nine ag
     assert.deepEqual(agyJson(dir, `agents/${role}-hooks.json`), { 'speckit-agents': { SessionStart: [one], PreToolUse: [{ matcher: '*', hooks: [one] }], Stop: [one] } }, role);
   }
   const always = { type: 'command', command: `node "${hook}" --host antigravity role`, timeout: 120 };
-  assert.deepEqual(agyJson(dir, 'hooks.json'), { 'speckit-agents': { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [always] }], PreInvocation: [always] } }, 'FR-017: nothing that matches another tool');
+  assert.deepEqual(agyJson(dir, 'hooks.json'), { 'speckit-agents': { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [always] }], PostToolUse: [{ matcher: 'invoke_subagent', hooks: [always] }], PreInvocation: [always] } }, 'FR-017: nothing that matches another tool');
   for (const f of ['speckit-team.mjs', 'speckit-drift.mjs', 'speckit-hosts.mjs']) assert.match(read(dir, `hooks/${f}`), STAMP, f);
   assert.deepEqual(agyJson(dir, 'hooks/speckit-roles.json').roles, m.roles);
   const rec = agyJson(dir, 'hooks/speckit-agents.install.json');
@@ -877,8 +877,8 @@ test('011 T033 FR-020: on Antigravity, check launch passes only when the launche
 });
 
 test('#635: on Antigravity, two launches of one role in one message need a record each, and the launch prompt says it runs in a worktree', () => {
-  const t = agyTeam();
-  t.launch('product-owner'); t.launch('product-owner');
+  const t = agyTeam(); const slice = (n, more = {}) => ({ toolCall: { name: 'invoke_subagent', args: { TypeName: 'product-owner', Prompt: `Idea: ${n}`, Role: 'r', ...more } } });
+  t.launch('product-owner', slice(1)); t.launch('product-owner', slice(2));
   t.start('product-owner', 'w1');
   const one = t.check('launch');
   assert.equal(one.status, 1, 'the second one runs with no hooks');
@@ -888,12 +888,43 @@ test('#635: on Antigravity, two launches of one role in one message need a recor
   assert.equal(both.status, 0, both.out);
   // Three in one turn, 10 s between them: still one step, so the first counts too.
   const c = agyTeam(); const ago = (s) => { for (const n of fs.readdirSync(path.join(c.launched, 'root1'))) { const f = path.join(c.launched, 'root1', n); const o = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...o, at: new Date(Date.parse(o.at) - s * 1000).toISOString() })); } };
-  c.launch('product-owner'); ago(10); c.launch('product-owner'); c.start('product-owner', 'v1'); ago(10); c.launch('product-owner'); c.start('product-owner', 'v2');
+  c.launch('product-owner', slice(1)); ago(10); c.launch('product-owner', slice(2)); c.start('product-owner', 'v1'); ago(10); c.launch('product-owner', slice(3)); c.start('product-owner', 'v2');
   assert.equal(c.check('launch').status, 1, 'three launches, two starts');
   // A launch of an earlier step that left no start is over, and says nothing of this one.
   const e = agyTeam(); const back = (s) => { for (const n of fs.readdirSync(path.join(e.launched, 'root1'))) { const f = path.join(e.launched, 'root1', n); const o = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...o, at: new Date(Date.parse(o.at) - s * 1000).toISOString() })); } };
   e.launch('product-owner'); back(60); e.launch('product-owner'); e.start('product-owner', 'v1');
   assert.equal(e.check('launch').status, 0, 'one start for the launch of this step');
+});
+test('#641: on Antigravity, a launch the host refused needs no start, and one it accepted needs its own', () => {
+  const call = (id, more = {}) => ({ toolCall: { id, name: 'invoke_subagent', args: { TypeName: 'product-owner', Prompt: 'Idea: x', Role: 'r', ...more } } });
+  const launch = (t, id, more) => t.launch('product-owner', call(id, more));
+  // What agy 1.6.3 sends when a launch returns: a refused one has its reason in `error` and no result.
+  const back = (t, id, p) => t.fire(null, { hookEventName: 'PostToolUse', error: '', result: '', ...call(id), ...p });
+  const refused = { error: 'subagent "product-owner" not found or not allowed to be invoked' }; const accepted = { result: 'Created the following subagent:\n{}' };
+  const t = agyTeam();
+  launch(t, 'call_1'); assert.deepEqual(back(t, 'call_1', refused), {});
+  const none = t.check('launch');
+  assert.equal(none.status, 1, 'the only launch was refused');
+  assert.match(none.out, /the launch was refused/);
+  launch(t, 'call_2', { Workspace: 'branch' }); back(t, 'call_2', accepted);
+  assert.equal(t.check('launch').status, 1, 'accepted, and no start');
+  t.start('product-owner', 'c1');
+  const once = t.check('launch');
+  assert.equal(once.status, 0, once.out);
+  // Launched again after its start and refused: the start before it still stands.
+  launch(t, 'call_3'); back(t, 'call_3', refused);
+  assert.equal(t.check('launch').status, 0, 'the refused one is over');
+  // The same launch twice, both accepted: one of them runs with no hooks.
+  const w = agyTeam();
+  launch(w, 'call_1'); back(w, 'call_1', accepted); launch(w, 'call_2'); back(w, 'call_2', accepted); w.start('product-owner', 'c1');
+  assert.equal(w.check('launch').status, 1, 'two accepted, one start');
+  w.start('product-owner', 'c2');
+  assert.equal(w.check('launch').status, 0);
+  // With no word of a refusal, one beside a result, or an error that may come after the start, each launch counts.
+  for (const p of [null, { ...refused, ...accepted }, { error: 'context deadline exceeded' }]) { const u = agyTeam(); launch(u, 'call_1'); if (p) back(u, 'call_1', p); launch(u, 'call_2'); u.start('product-owner', 'c1'); assert.equal(u.check('launch').status, 1, JSON.stringify(p)); }
+  // An id that is no file name still leaves a note, and takes no other file.
+  const o = agyTeam(); launch(o, '../../x'); back(o, '../../x', refused);
+  assert.equal(fs.readdirSync(path.join(o.launched, 'root1')).length, 1);
 });
 test('#635: Antigravity builds [P] slices side by side in workspaces of their own, and Codex says it cannot', () => {
   const dir = path.join(tmp(), 'agy side'); assert.equal(agyInstall(dir).status, 0);

@@ -79,8 +79,9 @@ and says nothing, so:
 - `check`, the first step, exits 1 when an agent, its hooks file or the `speckit-agents` group is missing or not as
   installed, or when `agy` is older than the release the hooks were checked on.
 - `check launch`, run straight after each launch, exits 1 unless that role's own hooks left a record since the launch.
-  Two launched in one turn need a record each. It waits up to 20 seconds for it. A role that started without its hooks is running by then: the skill stops the
-  run and takes none of its work. Two sessions that launch in one repository within 10 minutes cannot be told
+  Two launched in one turn need a record each. A launch the host itself refused needs none: its return says so to the
+  hook, which drops it (#641); after any other error the launch still needs its record. It waits up to 20 seconds for a record. A role that started without its hooks is running
+  by then: the skill stops the run and takes none of its work. Two sessions that launch in one repository within 10 minutes cannot be told
   apart, so `check launch` refuses both.
 
 ### What is weaker on Antigravity
@@ -294,6 +295,7 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Antigravity CLI 1.6.1 | A `model:` line in an agent's file is followed: `flash` and `pro` each ran on a model and effort of their own, and no line on the session's | measured 2026-12-23, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.3 | The team installed in a workspace's `.agents/` is in force there: `check` and `check launch` pass, and a role's `write_file` outside its lane is refused with the hook's reason | measured 2026-12-23, real model, one run | live: Antigravity live check |
 | Antigravity CLI 1.6.3 | `invoke_subagent` with `Workspace: "branch"` or `"share"` starts the agent in a linked git worktree under `~/.gemini/antigravity-cli/worktrees/`, on a branch named after its `Role`; two launched in one turn ran at once, the role's hooks refused a write outside its lane in both, and the team's records stayed in the repository's git directory. Neither worktree was removed when the agent ended | measured 2026-12-23, real model, one run | live: Antigravity live check |
+| Antigravity CLI 1.6.3 | A launch the host refuses (an agent it does not know, a worktree it cannot make) comes back as a `PostToolUse` with the reason in `error` and an empty `result`; an accepted one has an empty `error`. With the team installed, a `product-owner` launch refused for its worktree and then repeated without one passed `check launch` on one start | measured 2026-12-23, real model, one run each | test/install-hosts.test.mjs: #641: on Antigravity, a launch the host refused needs no start, and one it accepted needs its own |
 | Antigravity CLI 1.6.1 | A quoted absolute hook path works on Windows, with a space in it too | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A typed `/<skill-name>` is inlined and cut after 24,000 bytes, with `-p` and in the TUI | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A `PreInvocation` answer of `terminate` with an `errorMessage` stops a typed command before any model call, with `-p` and in the TUI; the hook runs before every model call, not once a prompt | measured 2026-12-20, real model | live: Antigravity live check |

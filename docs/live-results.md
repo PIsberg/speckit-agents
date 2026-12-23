@@ -1002,6 +1002,19 @@ questions, each for an area. One marked all seven right. The other called the bu
 spent that question on the users: so the line is always there, and one mark in 14 was wrong. No run had more than 5 areas open, so
 the `open` mark has not been seen.
 
+### A stated area quotes its words (#642), 2026-12-23
+
+The same setup, 20 runs to the spec stop ($8.05), on two one-line epics. A stated mark now quotes the words it rests on.
+
+| Epic and module text | Runs | Business value called stated | All seven areas right |
+|---|---|---|---|
+| Invoices, as before (the two runs above and three more) | 5 | 3 | 2 |
+| Invoices, a stated mark quotes its words, and what is built says nothing of its value or its users | 5 | 0 | 0: all asked who the users are, which the request says, and 4 left the deadline `open` for it |
+| Invoices, as shipped: a user the request names is stated | 5 | 0 | 5: users and constraints quoted, the 5 others asked |
+| `Build a loyalty programme.`, 6 areas open | 7 (2 before, 4 on the second text, 1 as shipped) | 0 | 7: five asked, the sixth marked `open` |
+
+The wording was settled on the invoice epic and tried on one other. No run was made on an epic of several sentences with it.
+
 ### The Jira module, through the spec and plan stops (014 T015), 2026-12-15
 
 Claude Code 2.1.347, the default team on Sonnet in the main session (product-owner on Sonnet, architect on Opus, as

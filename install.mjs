@@ -947,8 +947,8 @@ function installHost() {
   // The team's entries updated where they stand, added where they are missing, or taken out; the user's own keep
   // their place, and a list is dropped only when taking ours out emptied it.
   const agyCommand = (role) => ({ type: 'command', command: role ? `node "${hookFile}" --host ${host} --role ${role} role` : command, timeout: HOOK_TIMEOUT_S });
-  // The always-on group: a launch, and the call that answers a typed command. Nothing that matches another tool (FR-017).
-  const alwaysOn = { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [agyCommand()] }], PreInvocation: [agyCommand()] };
+  // The always-on group: a launch and its return, and the call that answers a typed command. Nothing that matches another tool (FR-017).
+  const alwaysOn = { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [agyCommand()] }], PostToolUse: [{ matcher: 'invoke_subagent', hooks: [agyCommand()] }], PreInvocation: [agyCommand()] };
   const roleHooks = (role) => `${JSON.stringify({ [GROUP]: { SessionStart: [agyCommand(role)], PreToolUse: [{ matcher: '*', hooks: [agyCommand(role)] }], Stop: [agyCommand(role)] } }, null, 2)}\n`;
   const withEntries = (obj, add) => {
     const next = JSON.parse(JSON.stringify(obj));

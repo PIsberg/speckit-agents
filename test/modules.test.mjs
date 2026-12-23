@@ -90,12 +90,25 @@ test('#602 014 US2 scenario 1: the open checklist areas are asked before any oth
 test('#604: product-owner marks every checklist area as stated or asked in its report, before any other question', () => {
   const c = section('Clarifying the epic').replace(/\s+/g, ' ');
   const line = /`Areas: ([^`]+)`/.exec(c)?.[1] ?? '';
-  assert.deepEqual(line.split(', ').map((x) => Number(x.split(' ')[0])), [1, 2, 3, 4, 5, 6, 7], line);
-  assert.ok(line.split(', ').every((x) => /^\d (stated|Q\d)$/.test(x)) && /Q\d/.test(line), line);
+  const marks = [...line.matchAll(/(\d) (stated "[^"]+"|Q\d)(?:, |$)/g)];
+  assert.equal(marks.map((m) => m[0]).join(''), line, 'every mark is stated with the words it rests on, or a question');
+  assert.deepEqual(marks.map((m) => Number(m[1])), [1, 2, 3, 4, 5, 6, 7], line);
+  assert.ok(/stated/.test(line) && /Q\d/.test(line), line);
   assert.match(c, /report/i);
   assert.match(c, /would (only )?assume[^.]*"none"[^.]*open/i, 'an assumed "none" is an open area');
   // Seven areas, 5 questions: the areas left over have a mark of their own, so none has to be called stated.
   assert.match(c, /more than 5[^.]*`open`[^.]*never `stated`/i, 'an open area past the fifth question is marked open');
+});
+
+// #642: one of two runs on a one-line epic called the business value stated, which the request never says. A mark that quotes
+// the words it rests on has none to quote there.
+test('#642: an area counts as stated only with the words that say it, and what is built is no reason for it', () => {
+  const c = section('Clarifying the epic').replace(/\s+/g, ' ');
+  assert.match(c, /stated mark quotes the words/i);
+  assert.match(c, /no (such )?words[^.]*open/i, 'without words to quote the area is open');
+  assert.match(c, /what is built[^.]*(business value|why)/i);
+  // Without this, 5 of 5 runs asked who the users are though the request named them (docs/live-results.md).
+  assert.match(c, /a user it names is a user stated/i);
 });
 
 // #603: the line "When an answer comes back, write it under `## Clarifications`" may have led product-owner to write its

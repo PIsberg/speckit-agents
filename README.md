@@ -1279,7 +1279,7 @@ and to no other. Claude Code shows an agent the first 2 KB of a context of 10,00
 ([#626](https://github.com/PIsberg/speckit-agents/issues/626)), so blocks that do
 not fit together are given as one line each, the longest first: the agent is told to run
 `node hooks/speckit-team.mjs module <name>` (or `project <name>`; with `--host codex` before it on Codex) before anything else and read its whole output. The
-shipped `jira` module, 9.8 KB, always comes that way. A module deleted or grown past the limit between the launch and the start is named in a message,
+shipped `jira` module, about 10 KB, always comes that way. A module deleted or grown past the limit between the launch and the start is named in a message,
 and the agent starts without it. In `--team skill-agents`, in `--team hybrid` (the writer roles) and in
 `--team noagents` the session holds every module's block and follows a module only while acting as a role it names
 ([Known limits](#known-limits)).
@@ -1299,8 +1299,9 @@ and the agent starts without it. In `--team skill-agents`, in `--team hybrid` (t
 `jira` (roles: product-owner, architect, spec-auditor) treats a feature as an epic of 1 to 8 stories, each story a
 user story of the spec with 1 to 10 tasks. product-owner checks the epic against a 7-area checklist before writing,
 asks one question for each area it leaves open before any question of its own, at most 5 in all, never
-settles an open area as an assumption ([#602](https://github.com/PIsberg/speckit-agents/issues/602)), and marks each area as stated or asked on an
-`Areas:` line of its report ([#604](https://github.com/PIsberg/speckit-agents/issues/604)); it writes each story with a goal statement and at least 2
+settles an open area as an assumption ([#602](https://github.com/PIsberg/speckit-agents/issues/602)), and marks each area as stated, asked or open on an
+`Areas:` line of its report ([#604](https://github.com/PIsberg/speckit-agents/issues/604)), a stated one with the words that say it
+([#642](https://github.com/PIsberg/speckit-agents/issues/642)); it writes each story with a goal statement and at least 2
 Given/When/Then criteria, and puts the line `**Modules**: jira` under the spec's `**Status**`. The architect labels
 every task `[US<n>]` or `[SHARED]`. spec-auditor raises a missing line, a task without a story, more than 8 stories
 or more than 10 tasks a story. The board then draws the breakdown ([What it draws](#what-it-draws)).
@@ -1326,6 +1327,9 @@ commit it. A module never changes during a run: no role may edit it, so report w
 - **Live, eight more times (2026-12-23, Claude Code 2.1.357)**: the structure rules held in 4 of 4 runs to the plan stop. The question
   rule as reworded (#602) held in 2 of 4, and in 4 of 4 to the spec stop once the report had its `Areas:` line (#604). Two of those
   four, and one of the first, asked about dependencies only as where the currency data comes from.
+- **Live, on two one-line epics (2026-12-23, 22 runs)**: with the shipped wording, where a stated area quotes its words (#642), 5 of 5 runs
+  on the invoice epic marked all seven areas right and asked the 5 open ones. Before it 2 of 5 did, and 3 called a business value stated
+  that the request never gives; a first wording that also quoted got 0 of 5, asking for users the request names ([Live results](docs/live-results.md#modules)).
 - **On a board in a session, at $0**: `node tools/live-board.mjs breakdown` opens `/speckit-board` on a fixture feature
   with the `**Modules**: jira` line in a real Claude Code session against a fake API, and CI runs it on Linux
   and macOS (#604). The fixture is written by hand, so it says nothing about how often a model keeps the module's rules.
@@ -1453,10 +1457,14 @@ A `cd` counts only for the commands it reaches: not from one part of a pipeline 
 (`cd test && npm test & rm a`), and not when the folder is missing (`cd gone; rm a` names `a`), unless a command before it may have made it.
 The `)` of a `case` pattern closes no subshell and no `$(...)`, nor does one in a here-document there; a `$(` that never closes is refused. An unquoted `~` is the home folder. After `pwd`, `git` or `PWD` is given another meaning on the
 line (`pwd() { ...; }`, `read PWD`), what they print is a value only the run can tell. Every word of a `for` loop is tried in its body, not only the last (`for f in src/a.js test/b.js; do rm $f; done`), nested loops in every
-combination. Loops with more than 512 words or combinations between them pass when what they write does not depend on which, and are refused otherwise.
-Still misread: `a || cd b` and a `cd` in one arm of a `case` are read as if they ran, so a write after them is judged in that folder;
-a variable set again in an `if`, in `( )` or after `||` has its new value from there on; and a write one arm of a `case` or an `if` guards
-(`case $f in src/*) ;; *) echo x >> $f;; esac`) is judged for every word of the loop.
+combination, and so are two loops where one uses what the other left in a variable. A command that depends on more than 512 words or combinations passes when what it writes does not change with them, and is refused otherwise.
+Since [#640](https://github.com/PIsberg/speckit-agents/issues/640) a part of the line that may not run is read both ways: what follows `||`, an arm of an `if` or a `case`, and the body of a `while`.
+So `ls || cd test; rm a` names `a` as well as `test/a`, a variable set again in such a part may still have its old value, and what `( )` sets ends with it.
+Of a `case` on the loop's own variable only the arm its word takes counts (`case $f in src/*) ;; *) echo x >> $f;; esac`), when the pattern is plain text with `*`, `?` or `[abc]`.
+A `for` loop leaves its last word in its variable, or any of them when a `break` may have ended it early. These choices count toward the 512 of the commands that depend on them.
+Nothing after an arm that ends in `exit` or `return` counts in the reading that takes it (`if [ -d test ]; then cd test; else exit 1; fi; touch a` names `test/a` only), nor what follows a `break` or `continue` up to `done`; after `cd x || { mkdir x; cd x; }` the folder is `x` either way.
+The same condition asked twice on a line counts as two that may differ, so such a line may name a file it never writes.
+Still misread: what one pass of a loop leaves for the next (`for x in a b; do cd ..; done`), and what follows `&&`, which is read as if the command before it worked.
 The command `xargs` runs is read past its options, a value included (`xargs -n 1 rm`, `xargs -I {} rm {}`),
 and every `-exec` of a `find`, not only the first (#352).
 Some commands write files only the run can tell (#378): every `curl` and every `wget` (their options, `-K`
@@ -2088,11 +2096,11 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 377 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 379 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 90 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 44 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; what Antigravity's recorded payloads carry; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
-| [`test/modules.test.mjs`](test/modules.test.mjs) | 31 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |
-| [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 39 | `install.mjs --host antigravity` and `--host codex`, against throwaway homes. Antigravity: the agents with their own hooks files, the two-file skill within the host's byte limits, the hook group beside the user's, `check` on missing or changed files and on the release, and `check launch`. Codex: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, the user's own model names on the agents of both hosts (#634), that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
+| [`test/modules.test.mjs`](test/modules.test.mjs) | 32 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |
+| [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 40 | `install.mjs --host antigravity` and `--host codex`, against throwaway homes. Antigravity: the agents with their own hooks files, the two-file skill within the host's byte limits, the hook group beside the user's, `check` on missing or changed files and on the release, and `check launch`. Codex: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, the user's own model names on the agents of both hosts (#634), that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
 | [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 20 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), the model a role's requests name (#634), a team installed in the repository, trusted and not, and beside the user's own (#636), a launch that names a folder (#635), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 16 of the 20 fail on Windows (15 of 19 elsewhere, where the PowerShell case is skipped), and the other four, the skills loaded, a role's model, a launch that names a folder and the untrusted hooks, depend on no hook |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 189 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |

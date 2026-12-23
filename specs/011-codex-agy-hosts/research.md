@@ -75,6 +75,7 @@ owner had trusted before. A folder that is not trusted gets a question at the TU
 | R31 | `SessionStart`, `PreInvocation` and `PreToolUse` entries in the global `~/.gemini/config/hooks.json` fire, through a quoted path |
 | R32 | In the TUI as with `-p`: a typed `/<skill>` is cut at the same byte (markers 1,000 and 23,000 seen, 25,000 not), and `terminate` with an `errorMessage` stops a typed command before any model call, the reason on screen and the session open |
 | R33 | In the TUI an `allow` does not lift an `ask` rule either: the user is asked as without a hook |
+| R34 | A launch's return fires `PostToolUse` on `invoke_subagent` with the call's `id`; one the host refused has the reason in `error` and an empty `result`, an accepted one the reverse (1.6.3, 2026-12-23, `-p`; the refusals: an unknown agent, and `Workspace: "branch"` in a repository with no commit; the hook knows those two texts only, since what a timeout or a cancel sends is not measured) |
 
 Not measured: an edit tool that changes part of a file, what
 a `call_mcp_tool` payload holds, macOS and Linux.
