@@ -4295,7 +4295,7 @@ function braceLeads(c, cur) {
 }
 // pwd, git or PWD given another meaning on the line, so what they print is not known (#638); an alias is one of MOVES.
 const REDEFINES = new Set(['pwd', 'git']);
-// The key beside the names in `assigned` that holds each for-loop's variable and its words.
+// The key beside the names in `assigned` that holds each for-loop, by its variable and words, with those words.
 const LOOPS = Symbol('loops');
 const SETS_NAMES = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts', 'let', 'printf']);
 // printf sets only what follows its -v; the rest is text it prints.
@@ -4360,7 +4360,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   let list = 0; let part = 0; let piped = false; let joined = ''; let joinedAt = -1; let set = false; const blocks = []; const cases = [];
   const record = (name, value) => { vars[name] = value; if (assigned) (assigned[name] ??= new Set()).add(value); };
   // IFS unset is the shell's default, so an unquoted ${IFS} splits words (git${IFS}push).
-  const value = (name) => (pin?.values?.has(name) ? pin.values.get(name) : pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
+  const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
   const printed = (inner) => (vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner))
     || (!vars['#moved'] && !Object.keys(vars).some((k) => k.startsWith('GIT_')) && namedPath(inner)) || DYN;
   const push = () => {
@@ -4427,7 +4427,13 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     cur = [];
     if (curWrites.length) { done.writes = curWrites; curWrites = []; }
     const loop = unreserved(done);
-    if (loop[0] === 'for' && loop[2] === 'in') for (const v of loop.slice(3)) { record(loop[1], v); if (assigned) ((assigned[LOOPS] ??= new Map()).get(loop[1]) ?? assigned[LOOPS].set(loop[1], new Set()).get(loop[1])).add(v); }
+    if (loop[0] === 'for' && loop[2] === 'in') {
+      const words = loop.slice(3); for (const v of words) record(loop[1], v);
+      // One loop is its name and words: a reading may ask for one of them, and its body then has that.
+      const key = loop.slice(1).join('\0');
+      if (assigned) (assigned[LOOPS] ??= new Map()).set(key, new Set(words));
+      if (pin?.loops?.has(key)) vars[loop[1]] = pin.loops.get(key);
+    }
     if (done.some((w) => MOVES.has(w)) || (loop[0] === 'function' && REDEFINES.has(loop[1])) || (loop.some((w) => SETS_NAMES.has(w)) && setsPwd(unprefixed(loop)))) vars['#moved'] = '1';
     if (withWrites && done.some((w) => program(w) === 'git')) done.vars = { ...vars };
     if (done.length || done.writes) { cmds.push(done); for (const h of heredocs) h.cmd ??= done; }
@@ -5129,14 +5135,28 @@ function toolWrites(prog, a) {
 function bashWrites(command) {
   const assigned = {};
   const found = writesOf([...shellCommands(command, null, assigned, 0, {}, true)], command, assigned);
-  // That reading has each loop's last word. Read again for every other combination of the words, or, when those are more
-  // than 64, once with words only the run can tell, as a value from a substitution is.
-  const loops = [...assigned[LOOPS] ?? []].map(([name, values]) => [name, [...values]]).filter(([, v]) => v.length > 1);
+  // That reading has each loop's last word. Read again for every other one, from the outer loop in, since an inner loop's
+  // words may name the outer's variable (#638).
+  const loops = [...assigned[LOOPS] ?? []].filter(([, words]) => words.size > 1);
   if (!loops.length) return found;
-  const many = loops.reduce((n, [, v]) => n * v.length, 1) > 64;
-  const pins = loops.reduce((all, [name, v]) => all.flatMap((m) => (many ? [DYN] : v).map((x) => new Map([...m, [name, x]]))), [new Map()]);
-  for (const values of pins) {
-    const more = writesOf([...shellCommands(command, { values }, null, 0, {}, true)], command, assigned);
+  const read = (chosen, into = null) => shellCommands(command, { loops: chosen }, into, 0, {}, true);
+  let readings = [];
+  const walk = (chosen) => {
+    if (readings.length > 64) return;
+    const names = {}; const cmds = read(chosen, names);
+    const next = [...names[LOOPS] ?? []].find(([key, words]) => words.size > 1 && !chosen.has(key));
+    if (!next) readings.push(cmds); else for (const w of next[1]) walk(new Map([...chosen, [next[0], w]]));
+  };
+  walk(new Map());
+  // Past 64 combinations: those read so far, each word with the other loops at their last, and once with words only the
+  // run can tell.
+  if (readings.length > 64) {
+    const words = loops.flatMap(([key, all]) => [...all].map((w) => new Map([[key, w]])));
+    if (words.length > 512) throw new Error(`loops over ${words.length} words`);
+    readings.push(...[...words, new Map(loops.map(([key]) => [key, DYN]))].map((chosen) => read(chosen)));
+  }
+  for (const cmds of readings) {
+    const more = writesOf([...cmds], command, assigned);
     for (const k of Object.keys(found)) if (Array.isArray(found[k])) found[k].push(...more[k].filter((x) => !found[k].some((y) => JSON.stringify(y) === JSON.stringify(x))));
   }
   return found;

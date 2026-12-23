@@ -911,14 +911,19 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   for (const c of [`bash <<< 'echo $(ls'; ls`, `cat <<< 'rm x; echo $(' | bash`, `cat <<< 'a $(' && ls\n<<< 'echo $(' bash`, `cat <<< 'rm x; echo $(' |\nbash`]) assert.match(why(c), /too involved to read/, c);
   assert.doesNotMatch(why(`cat <<< 'it $(' | wc -l\nbash test/a.sh`), /too involved/);
   // From the second review: words that only look like the shell's own.
-  for (const command of [`read -p "PWD" x; rm "$PWD/${T}"`, `(case a\nin a) cd test;; esac); rm ${T}`, `x=; (cd test; case $x in "") ls;; esac; rm ../${T})`, `for f in ${T} test/a.js; do rm $f; done`, `for d in src/main test; do for f in App.java a.test.js; do rm $d/$f; done; done`, `for f in test/b.test.js ${T} test/b.test.js; do rm $f; done`, `for f in ${T} test/b.test.js ${T}; do rm $f; done`, `git commit -m "$(cat <<'EOF'\nfix: x (case 3 in the spec)\nEOF\n)"; rm ${T}`,
+  for (const command of [`read -p "PWD" x; rm "$PWD/${T}"`, `(case a\nin a) cd test;; esac); rm ${T}`, `x=; (cd test; case $x in "") ls;; esac; rm ../${T})`, `for f in ${T} test/a.js; do rm $f; done`, `for d in src/main test; do for f in App.java a.test.js; do rm $d/$f; done; done`, `for f in test/b.test.js ${T} test/b.test.js; do rm $f; done`, `for d in src/main test; do for f in $d/App.java $d/b.test.js; do rm $f; done; done`, `for f in ${T} test/b.test.js ${T}; do rm $f; done`, `git commit -m "$(cat <<'EOF'\nfix: x (case 3 in the spec)\nEOF\n)"; rm ${T}`,
     `env -C test bash <<EOF\n$(rm ${T})\nEOF`]) named(command);
   passes('for f in a b; do rm test/$f.test.js; done');
   // More words than are worth trying: only a write that names the variable needs them.
   const many = Array.from({ length: 70 }, (_, k) => `w${k}`).join(' ');
   passes(`for i in ${many}; do ls $i; done`); passes(`for i in ${many}; do echo $i >> test/out.test.js; done`);
   assert.match(why(`for i in ${many}; do rm src/$i; done`), /src\/w69 is production code/);
+  named(`for f in ${many.replaceAll('w', 'test/w')} ${T} test/z.test.js; do rm $f; done`.replace(/test\/w\d+/g, '$&.test.js'));
   passes(`f=${T}; for f in test/a.test.js test/b.test.js; do rm $f; done`);
+  // Two loops over one name, and a name given again in the body: each command has the word it runs with.
+  passes(`for f in ${T} src/main/B.java; do cat $f; done; for f in test/a.test.js test/b.test.js; do rm $f; done`);
+  passes(`for f in ${T} src/main/B.java; do f=test/a.test.js; rm $f; done`);
+  named(`for f in test/a.test.js test/b.test.js; do cat $f; done; for f in ${T} test/c.test.js; do rm $f; done`);
   // A quoted number is a word, and no file descriptor; what it left behind quotes nothing.
   for (const command of [`(cd test; case x in x) a=('b') ;; esac); rm ${T}`]) named(command);
   assert.match(why('rm "2">/dev/null'), /(^|\s)2 is production code/);
