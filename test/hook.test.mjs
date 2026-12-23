@@ -1026,6 +1026,12 @@ test('scope on Bash (#640): what an if, a case, || or a break leaves for the com
     assert.match(why(command.replaceAll('T', T).replaceAll('B', B)), /App\.java is production code/, command);
   }
   for (const command of ['f=T; f=B; rm $f', 'f=B; if ls; then f=test/c.test.js; fi; rm $f', 'f=T; if ls; then f=B; rm $f; fi', 'if ls; then f=B; fi; rm $f', 'f=T; if ls; then f=B; else f=B; fi; rm $f', 'f=T; { f=B; }; rm $f']) passes(command.replaceAll('T', T).replaceAll('B', B));
+  // A part that ends the shell leaves nothing; one that may not end it does.
+  for (const command of ['f=B; if ls; then f=T; exit 1; fi; rm $f', 'f=B; ls || { f=T; exit 1; }; rm $f', 'f=B; if ls; then f=T; echo x | cat; exit 1; fi; rm $f', 'ls || { cd src; exit 1; }; rm B']) passes(command.replaceAll('T', T).replaceAll('B', B));
+  for (const command of ['f=B; if ls; then f=T; ls && exit 1; fi; rm $f', 'f=B; if ls; then f=T; ls && { ls; exit 1; }; fi; rm $f', 'f=B; if ls; then f=T; exit | cat; fi; rm $f', 'f=B; if ls; then f=T; { exit; } & fi; rm $f', 'f=B; if ls; then f=T; ls || exit; fi; rm $f', 'f=B; if ls; then f=T; (exit 1); fi; rm $f',
+    'f=B; if ls; then f=T; g() { return; }; fi; rm $f', 'f=B; if ls; then f=T; function g { return; }; fi; rm $f',
+    // A here-document of a part left out moves nothing after it out of sight.
+    'if ls; then cat <<EOF; cd test; fi\n$(ls)\nEOF\nx=$(rm T)', 'ls || { bash <<EOF; cd test; }\nls; if ls; then ls; fi\nEOF\nx=$(ls; rm T)']) named(command.replaceAll('T', T).replaceAll('B', B));
   // A loop left early: what it leaves in its variable goes into the loop after it. One that runs to its end leaves its last word.
   for (const command of ['for d in src/main test; do [ -d $d ] && break; done; for f in App.java b.test.js; do rm $d/$f; done', 'for d in src/main test; do for x in 1 2; do ls && break 2; done; done; for f in App.java b.test.js; do rm $d/$f; done',
     'for d in src/main test; do if ls; then break; fi; done; for f in $d/App.java $d/b.test.js; do rm $f; done', 'for d in src/main test; do e=$d; done; for f in App.java b.test.js; do rm $e/$f; done', 'for d in src/main test; do ls && break; done; cd $d; for f in App.java b.test.js; do rm $f; done',

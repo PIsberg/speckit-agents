@@ -771,10 +771,10 @@ if (mode === 'role' && !inputProblem) {
   // that it was asked for, once nothing refused it; the role's own start leaves another. `check launch` compares them.
   if (hostEdge?.HOSTS[HOST].roleHooks && SESSION_ID.test(str(input.session_id) ?? '')) {
     const launching = event === 'PreToolUse' && !acting && input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
-    const noted = (name, role) => {
+    const noted = (name, role, more = {}) => {
       const f = path.join(commonDir, 'speckit-team', 'launched', input.session_id, `${name}.json`);
       fs.mkdirSync(path.dirname(f), { recursive: true });
-      fs.writeFileSync(f, JSON.stringify({ role, build: selfBuild, at: new Date().toISOString() }));
+      fs.writeFileSync(f, JSON.stringify({ role, build: selfBuild, at: new Date().toISOString(), ...more }));
     };
     if (launching && !teamAgents.includes(launching) && teamAgents.includes(launching.trim().toLowerCase())) {
       deny(`speckit-team: launch the agent by its own name, ${launching.trim().toLowerCase()}: under another spelling its start cannot be told from another role's.`);
@@ -782,7 +782,8 @@ if (mode === 'role' && !inputProblem) {
     if (teamAgents.includes(launching)) {
       const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
       if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (${reinstallHere()}) and run this again.`);
-      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}.${process.pid}`, launching); } catch { /* check launch then finds none it can use, and stops the run */ } } });
+      const ask = createHash('sha256').update(JSON.stringify([input.tool_input.prompt, input.tool_input.workspace ?? null])).digest('hex').slice(0, 16);
+      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}.${process.pid}`, launching, { ask }); } catch { /* check launch then finds none it can use, and stops the run */ } } });
     }
     if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
       try { noted(keyOf(agentId), acting); } catch { /* the same */ }
@@ -2312,7 +2313,10 @@ function checkLaunch(build) {
       const asks = recent.filter((a) => a.role === role); const own = starts.filter((r) => r.role === role).sort((a, b) => b.t - a.t);
       // Launched in one step (each within 15 s of the next, #635), each needs a start of its own; an earlier step is over.
       const step = asks.findIndex((a, i) => i > 0 && asks[i - 1].t - a.t >= 15_000);
-      return asks.slice(0, step < 0 ? undefined : step).some((a, i) => !(own[i]?.t >= a.t));
+      // The same launch again (its prompt and workspace, #641) is one the host refused and the model repeated: it loads the
+      // same hooks files, so a start since the last of them answers for all.
+      const now = asks.slice(0, step < 0 ? undefined : step); const each = now.filter((a, i) => !a.ask || !now.slice(0, i).some((b) => b.ask === a.ask));
+      return each.some((a, i) => !(own[i]?.t >= a.t));
     });
     if (!missing.length || Date.now() >= until) break;
     pause(200);
@@ -4403,7 +4407,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // #640: a part of the text that may not run (what follows ||, an arm of an if or a case, a while's body) is a choice read
   // like a loop's word: `parts` holds the ones open here. vars['#from'] has, for each variable and for the folder ('#dir'), the
   // loops and choices its value depends on; '#reads' those the words of the command being read do.
-  const parts = []; let groups = 0; let subs = 0; let count = 0; let headAt = 0; let patternAt = 0;
+  const parts = []; let groups = 0; const subs = new Map(); let bodyAt = null; let count = 0; let defines = false; let headAt = 0; let patternAt = 0;
   const here = vars['#path'] ?? ''; vars['#text'] ??= src;
   if (!vars['#word']) vars['#reads'] = new Set();
   const reads = vars['#reads']; const from = (name) => vars['#from']?.[name] ?? [];
@@ -4489,12 +4493,14 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // read as commands of its own, with the variables known at that point.
   const inLoops = () => [...new Set([...vars['#loops'] ?? [], ...blocks.flatMap((b) => b.loop ?? []), ...parts.map((p) => p.group.key)])];
   // `inSub`: the text of a $( ) or <( ), where bash ends a here-document at `EOF)` too.
-  const sub = (inner, own = true, inSub = false) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, { ...vars, '#sub': inSub ? '1' : undefined, '#loops': inLoops(), '#path': `${here}/${subs++}` }, withWrites)); if (own) edge(-1); };
+  const sub = (inner, own = true, inSub = false) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, { ...vars, '#sub': inSub ? '1' : undefined, '#loops': inLoops(), '#path': place() }, withWrites)); if (own) edge(-1); };
+  // A substitution's own name is where it stands, so leaving a part out renames none after it (#640).
+  const place = () => { const at = `${here}/${bodyAt ?? i}`; const n = subs.get(at) ?? 0; subs.set(at, n + 1); return `${at}.${n}`; };
   // Where a subshell starts (1) and ends (-1), as a command of no words: a cd inside it ends with it (#632).
   const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
   // The commands read since `from` ran in a shell of their own: a part of a pipeline, a list in the background (#638).
   const apart = (from) => { if (cmds.length > from) { cmds.splice(from, 0, Object.assign([], { subshell: 1 })); edge(-1); } };
-  const open = (kind) => { const group = /^(if|while|until|case)$/.test(kind) ? newGroup() : null; blocks.push({ list, part, piped, kind, group }); list = part = cmds.length; piped = false; };
+  const open = (kind) => { const group = /^(if|while|until|case)$/.test(kind) ? newGroup() : null; blocks.push({ list, part, piped, kind, group, guarded: joinedAt === cmds.length && joined === '&&' }); list = part = cmds.length; piped = false; };
   const leads = () => { for (const w of cur) { if (OPENS.has(w)) open(w); if (!RESERVED.has(w) && w !== 'time' && w !== '-p') break; } };
   const close = () => { if (piped) apart(part); if (blocks.length) { const b = blocks.pop(); ({ list, part, piped } = b); if (b.vars) back(b.vars); } };
   // The end of a command at an operator, or at a line's end, which ends nothing right after && || or |.
@@ -4506,6 +4512,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (only && cmds.at(-1)?.joined === '&&') cmds.at(-1).joined = op;
     if (cmds.length) cmds.at(-1).joined ??= op;
     const pipe = op === '|' || op === '|&';
+    if ((pipe || piped || op === '&') && parts.length) parts.at(-1).exits = false; // it ended a shell of its own
     if (pipe || piped) apart(part);
     if (!pipe) while (parts.at(-1)?.or && parts.at(-1).depth >= blocks.length) { const { group } = parts.at(-1); if (!leave() && cmds.length) cmds.at(-1).joined = op; finish(group); }
     if (op === '&') apart(list);
@@ -4565,7 +4572,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if (FOLDER_MOVES.has(prog)) movesFolder();
       if (done.includes('break') || done.includes('eval')) for (const b of blocks) b.broke = true;
       // A part that ends the shell leaves nothing to what follows it.
-      if (/^(exit|return)$/.test(prog) && parts.length && !blocks.slice(parts.at(-1).depth).some((b) => b.vars)) parts.at(-1).exits = true;
+      if (/^(exit|return)$/.test(prog) && parts.length && !(joined === '&&' && joinedAt === cmds.length - 1) && !blocks.slice(parts.at(-1).depth).some((b) => b.vars || b.guarded || b.kind === 'function')) parts.at(-1).exits = true;
     }
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[A-Za-z]*c[A-Za-z]*$/.test(done[k + 1] ?? ''));
     if (shellAt >= 0 && done[shellAt + 2] !== undefined) { sub(done[shellAt + 2]); done.script = cmds.at(-1); }
@@ -4647,7 +4654,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     if (!/^\|/.test(joined)) unread = null; // after a | the shell that reads it may be on the next line
     for (const h of heredocs) {
       const { end: bodyEnd, next } = hereEnd(src, j, h, Boolean(vars['#sub']));
-      const body = src.slice(j, bodyEnd); const n = cmds.length;
+      const body = src.slice(j, bodyEnd); const n = cmds.length; bodyAt = j;
       j = next;
       if (h.cmd && !cmds.includes(h.cmd)) continue; // in a part not run in this reading
       const own = toShell && h.cmd && SHELLS.has(program(unprefixed(h.cmd)[0] ?? ''));
@@ -4665,7 +4672,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       if (joinedAt >= at) joinedAt += size;
       for (const p of parts) if (p.from >= at) p.from += size;
     }
-    heredocs = [];
+    heredocs = []; bodyAt = null;
     return j;
   };
   // Past a line's end, with the here-documents opened on that line.
@@ -4775,7 +4782,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       }
       continue;
     }
-    if (c === '(' && /^\([ \t]*\)/.test(src.slice(i, i + 9))) { const [name, ...more] = unreserved(word === null ? cur : [...cur, word]); if (!more.length && REDEFINES.has(name)) vars['#moved'] = '1'; }
+    if (c === '(' && /^\([ \t]*\)/.test(src.slice(i, i + 9))) { const [name, ...more] = unreserved(word === null ? cur : [...cur, word]); if (!more.length && REDEFINES.has(name)) vars['#moved'] = '1'; defines = !more.length; }
     if (withWrites && c === '(') { end(); edge(1); open('('); blocks.at(-1).vars = { ...vars }; i++; continue; }
     if (withWrites && c === ')') { end(); leaveTo(blocks.length); close(); edge(-1); i++; continue; }
     if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); i++; continue; }
@@ -4783,7 +4790,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     // As a command's argument a brace is a word like any other.
     const lead = !withWrites || (/[{}]/.test(c) && braceLeads(c, cur));
     if (withWrites && !lead && word === null && (c === '{' || c === '}') && ends.test(src[i + 1] ?? ' ')) { add(c); i++; continue; }
-    if ((c === '{' || c === '}') && word === null && (withWrites && c === '}' ? /[\s;&|()<>]/ : /[\s;]/).test(src[i + 1] ?? ' ')) { end(); if (withWrites) { if (c === '{') open('{'); else close(); } i++; continue; }
+    if ((c === '{' || c === '}') && word === null && (withWrites && c === '}' ? /[\s;&|()<>]/ : /[\s;]/).test(src[i + 1] ?? ' ')) { if (c === '{' && unreserved(cur)[0] === 'function') defines = true; end(); if (withWrites) { if (c === '{') open(defines ? 'function' : '{'); else close(); } defines = false; i++; continue; }
     if (c === '{') { braces++; add(BRACE_OPEN); i++; continue; }
     if (c === ',' && braces > 0) { add(BRACE_COMMA); i++; continue; }
     if (c === '}' && braces > 0) { braces--; add(BRACE_CLOSE); i++; continue; }
@@ -5320,6 +5327,9 @@ function bashWrites(command) {
   };
   reading(new Map());
   for (const [site, chosen] of sites) walk(site, chosen); // and the ones a reading adds
+  // A command no reading judged is judged as the first one has it.
+  const base = reading(new Map()); const judgedIn = new Set([...kept.values()].flatMap((s) => [...s]));
+  for (const site of base.sites.keys()) if (!judgedIn.has(site)) { if (!kept.has(base)) kept.set(base, new Set()); kept.get(base).add(site); }
   let out = { targets: [], unknown: [], tree: [], finds: [] };
   // More than are worth trying: fine where no write depends on a choice, which a word only the run can tell shows.
   if (kept.size > MOST) {
@@ -5485,11 +5495,11 @@ function writesOf(cmds, command, assigned, only = null) {
         if (made !== undefined) at(path.posix.join(made, '*'), base);
       }
       if (sub.includes(DYN)) found.unknown.push(`git ${shown(sub)}`);
-      else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base, sub === 'rm' && lastSays(optionWords(ga), (o) => longIs(o, '--cached', 5), (o) => longIs(o, '--no-cached', 8)) && 'index'));
+      else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base, sub === 'rm' && lastSays(optionWords(ga), (o) => longIs(o, '--cached', 5), (o) => longIs(o, '--no-cached', 6)) && 'index'));
       else if (sub === 'restore') {
         if (ga.some((w) => longIs(w, '--pathspec-from-file', 13))) found.unknown.push('git restore --pathspec-from-file');
         const opts = optionWords(ga, { valued: ['-s', '--source'] });
-        const index = lastSays(opts, (w) => /^-[mpqSW]*S/.test(w) || longIs(w, '--staged', 5), (w) => longIs(w, '--no-staged', 8)) && !lastSays(opts, (w) => /^-[mpqSW]*W/.test(w) || longIs(w, '--worktree', 3), (w) => longIs(w, '--no-worktree', 6));
+        const index = lastSays(opts, (w) => /^-[mpqSW]*S/.test(w) || longIs(w, '--staged', 5), (w) => longIs(w, '--no-staged', 6)) && !lastSays(opts, (w) => /^-[mpqSW]*W/.test(w) || longIs(w, '--worktree', 3), (w) => longIs(w, '--no-worktree', 6));
         positionals(ga, ['-s', '--source']).forEach((w) => at(w, base, index && 'index'));
       } else if (sub === 'checkout' && !ga.some((w) => /^(-b|-B|--orphan|--detach)$/.test(w))) {
         const sep = ga.indexOf('--');

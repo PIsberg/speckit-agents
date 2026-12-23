@@ -79,7 +79,8 @@ and says nothing, so:
 - `check`, the first step, exits 1 when an agent, its hooks file or the `speckit-agents` group is missing or not as
   installed, or when `agy` is older than the release the hooks were checked on.
 - `check launch`, run straight after each launch, exits 1 unless that role's own hooks left a record since the launch.
-  Two launched in one turn need a record each. It waits up to 20 seconds for it. A role that started without its hooks is running by then: the skill stops the
+  Two launched in one turn need a record each, unless the second repeats the first word for word in the same workspace: that is a
+  launch the host refused and the model tried again, which loads the same hooks files (#641; read in the code, not seen in a session). It waits up to 20 seconds for it. A role that started without its hooks is running by then: the skill stops the
   run and takes none of its work. Two sessions that launch in one repository within 10 minutes cannot be told
   apart, so `check launch` refuses both.
 

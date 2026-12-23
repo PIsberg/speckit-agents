@@ -211,7 +211,7 @@ function agyTool(raw, parent, platform) {
     return text(args.Path) ? out : { ...out, host_unreadable: `the path of a ${name} call` };
   }
   if (name === 'invoke_subagent') {
-    const out = { ...id, tool_name: 'Agent', tool_input: { subagent_type: args.TypeName, prompt: typeof args.Prompt === 'string' ? args.Prompt : '', description: args.Role } };
+    const out = { ...id, tool_name: 'Agent', tool_input: { subagent_type: args.TypeName, prompt: typeof args.Prompt === 'string' ? args.Prompt : '', description: args.Role, ...(text(args.Workspace) ? { workspace: args.Workspace } : {}) } };
     return text(args.TypeName) ? out : { ...out, tool_input: { raw: JSON.stringify(args) }, host_unreadable: 'the agent an invoke_subagent call names' };
   }
   // A message to the conversation that launched the role is its report, before the parent has it (R26).
