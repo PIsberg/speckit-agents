@@ -109,10 +109,10 @@ node install.mjs --host antigravity --antigravity-dir <repo>/.agents
   was not measured; `trust_level = "trusted"` for the project in `config.toml` was). In one it does not trust, the hooks do not
   run and the roles are unknown, but the typed skill is still there; its first step, `check`, then stops the run and says so. The hooks need their own trust as well, as after any install. In a project that is trusted while the
   hooks are not, a role starts and nothing holds it until `check` is run.
-- **An install in `<repo>/.agents` shuts Codex out of that repository.** Codex reads the skills there too, so without a team of
-  its own it runs Antigravity's copy of the skill with no guardrail, and with one it gives the model neither copy. The hook stops
-  the typed command, `check` exits 1 and both installers say so. Where both assistants are used, install Antigravity's team for
-  the user.
+- **An install in `<repo>/.agents` shuts Codex out of that repository.** Codex reads the skills there too. With a team of its own as
+  well it gives the model neither copy: the hook stops the typed command, `check` exits 1, and the installer that writes the second
+  one says so. Without one it runs Antigravity's copy of the skill with no guardrail, and nothing stops that, since Codex then has
+  no hook of the team; only the install into `.agents` warns of it. Where both assistants are used, install Antigravity's team for the user.
 - **Keep one install.** With the team in the user's folder and in the repository's, Codex puts neither copy of a typed
   `$speckit-team` in the request. The hook stops the command at the prompt, wherever in it the name stands, and `check` exits 1, each naming both
   folders and the command that removes one. On Antigravity which copy wins is not measured: `check` stops the run when the two
@@ -120,7 +120,8 @@ node install.mjs --host antigravity --antigravity-dir <repo>/.agents
 - **The hook command holds the folder's absolute path**, so an install committed to git works only in a clone at the same path.
   Each of you runs the installer instead.
 - **No role may write the installed files**, by a tool or in a shell command the hook can read: the hook's folder, the files that
-  register it, and every agent and skill the installer wrote. Your own agents and skills beside them stay the implementer's to change.
+  register it, and every agent and skill the installer wrote. Your own agents and skills beside them stay the implementer's to change,
+  and `mkdir -p .agents/skills` or `git restore --staged` on such a folder passes.
 - Files under `.codex/` and `.agents/` count as an assistant's setup, like `.claude/`: left uncommitted they do not refuse
   `APPROVED`, and a commit of them is no production code to the Test-First check.
 

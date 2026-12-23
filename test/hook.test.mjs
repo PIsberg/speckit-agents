@@ -920,6 +920,20 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   assert.match(why(`for i in ${many}; do rm src/$i; done`), /src\/w69 is production code/);
   named(`for f in ${many.replaceAll('w', 'test/w')} ${T} test/z.test.js; do rm $f; done`.replace(/test\/w\d+/g, '$&.test.js'));
   passes(`f=${T}; for f in test/a.test.js test/b.test.js; do rm $f; done`);
+  // Past 512 combinations a loop that writes nothing it names passes, and one that does is refused rather than half read.
+  const lots = Array.from({ length: 300 }, (_, k) => `test/w${k}`).join(' ');
+  for (const command of [`for d in ${lots}; do for f in a b; do echo $d/$f; done; done`, `for d in ${lots}; do for f in $d/a $d/b; do cat $f >> test/out.test.js; done; done`]) passes(command);
+  for (const command of [`for d in ${lots} src/main test; do for f in $d/App.java $d/b.test.js; do rm $f; done; done`, `for d in ${lots} src/main test; do for f in App.java b.test.js; do rm $d/$f; done; done`]) {
+    assert.match(why(command), /too involved to read \(a loop over more than 512/);
+  }
+  // Bash ends a here-document in $( ) at a line that goes on with the ) too.
+  for (const command of ["git commit -m \"$(cat <<'EOF'\nfeat: it's x\nEOF)\"", 'echo "$(cat <<-EOF\n\thi\n\tEOF)"', 'x=$(cat <<EOF\nhi\nEOF )']) { passes(command); named(`${command}; rm ${T}`); }
+  // What each of these leaves behind: the list after a here-document, a << in (( )), a word after a redirection, CRLF.
+  passes('cd test/gone && bash <<EOF &&\nls\nEOF\n\nrm a.java');
+  for (const command of [`x=$(ls; ((a<<2))\n); rm ${T}`, `x=$(< case cat in y); rm ${T}`, `cat <<EOF\r\nit's\r\nEOF\r\nrm ${T}`]) named(command);
+  // A here-string that is no command matters only to a shell that reads it.
+  for (const command of ["node <<< 'console.log(\"$(\")' && bash -c 'ls'", "bash -c 'ls'; cat <<< 'it $('", "cat <<< 'it $(' | wc -l; bash test/a.sh"]) passes(command);
+  for (const command of ["ls && bash <<< 'rm x; echo $('", "bash <<< 'echo $('\nls", "cat <<< 'rm x; echo $(' | tee a.test.js | bash", "env -C test bash <<< 'echo $('"]) assert.match(why(command), /too involved to read/, command);
   // Two loops over one name, and a name given again in the body: each command has the word it runs with.
   passes(`for f in ${T} src/main/B.java; do cat $f; done; for f in test/a.test.js test/b.test.js; do rm $f; done`);
   passes(`for f in ${T} src/main/B.java; do f=test/a.test.js; rm $f; done`);
@@ -1041,6 +1055,9 @@ test('scope on Bash (#632): git commands that write outside the old list, and a 
     assert.match(whyDenied(none(command, { tool_shell: 'powershell' })) ?? 'allowed', /what the method call Delete\(\) changes/, command);
   }
   for (const command of ['$h.File.Name', '$h.items[0]', 'Get-Content a.txt']) assert.equal(none(command, { tool_shell: 'powershell' }), null, command);
+  for (const command of ['Start-Transcript a.txt', 'New-ModuleManifest a.psd1', 'Save-Module x -Path .', 'Save-Script x -Path .', 'Save-Help .', 'Export-Alias a.txt', 'epal a.txt', 'Export-FormatData -Path a', 'Export-PSSession x', 'epsn x']) {
+    assert.ok(denied(none(command, { tool_shell: 'powershell' })), command);
+  }
 });
 
 // #352: xargs options that take a value (-n 1, -I {}) were read as the command, so `xargs -n 1 rm` looked

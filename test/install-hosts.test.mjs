@@ -317,7 +317,8 @@ test('011 T018 FR-015 US2-1 SC-005: on Codex, check stops the run unless the tea
 const PROJECT = { codex: '.codex', antigravity: '.agents' };
 function projectTeam(host) {
   if (host === 'antigravity') agyVersion(PINNED);
-  const r = repo(); const home = tmp('skih-home-');
+  // By its real path: macOS and the Windows runner have a second name for the temp folder, and the messages use the real one.
+  const r = repo(); r.dir = fs.realpathSync.native(r.dir); const home = fs.realpathSync.native(tmp('skih-home-'));
   const user = host === 'codex' ? path.join(home, '.codex') : path.join(home, '.gemini', 'config');
   const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: '', PATH: `${BIN}${path.delimiter}${process.env.PATH}` }; if (env.Path !== undefined) env.Path = env.PATH;
   const dir = path.join(r.dir, PROJECT[host]);
@@ -467,11 +468,14 @@ test('#636: no role writes the files of a team installed in the repository, by a
     }
     const sh = (command) => ask(dir, ['no-tests'], 'implementer', { tool_name: 'Bash', tool_input: { command } });
     // A folder that holds them, a pattern in it, and a file of them that git ignores.
-    for (const c of [`rm -rf ${d}`, `rm -rf ${d}/hooks`, `rm -r ${d}/skills/speckit-team`, `mv ${d}/agents old`, `rm ${d}/hooks/*`, `rm ${d}/agents/impl*`, `rm ${d}/skills/*/SKILL.md`, `rm ${d}/hooks/*/a1.json`, `rm ${d}/hooks/[]s]peckit-team.mjs`, `rm ${d}/hooks/[[:alpha:]]peckit-team.mjs`, `echo {} > ${d}/hooks/speckit-agents.starts/a1.json`]) assert.match(sh(c), /belongs to the installed agent team/, c);
+    fs.mkdirSync(path.join(dir, 'hooks/speckit-agents.starts'), { recursive: true }); fs.writeFileSync(path.join(dir, 'hooks/speckit-agents.starts/a1.json'), '{}');
+    for (const c of [`rm -rf ${d}`, `rm -rf ${d}/hooks`, `rm -r ${d}/skills/speckit-team`, `mv ${d}/agents old`, `rm ${d}/hooks/*`, `rm ${d}/agents/impl*`, `rm ${d}/skills/*/SKILL.md`, `rm ${d}/hooks/*/a1.json`, `rm -rf ${d}/speckit-modules`, `rm ${d}/hooks/[]s]peckit-team.mjs`, `rm ${d}/hooks/[[:alpha:]]peckit-team.mjs`, `echo {} > ${d}/hooks/speckit-agents.starts/a1.json`]) assert.match(sh(c), /belongs to the installed agent team/, c);
     fs.writeFileSync(path.join(r.dir, '.gitignore'), `${d}/\n`);
     assert.match(sh(`rm ${d}/hooks/speckit-team.mjs`), /belongs to the installed agent team/, `${d} ignored by git`);
     fs.rmSync(path.join(r.dir, '.gitignore'));
-    for (const c of [`rm -rf ${d}/commands`, `rm -rf ${d}/skills/mine`, 'rm -rf build', 'rm *.log', 'rm */notes.log', `rm ${d}/*/notes.md`, 'mkdir -p .', 'cp -r lib/. .', 'git restore .', `mkdir -p ${d}/skills/mine`]) assert.equal(sh(c), '', c);
+    for (const c of [`rm -rf ${d}/commands`, `rm -rf ${d}/skills/mine`, 'rm -rf build', 'rm *.log', 'rm */notes.log', 'rm -r */hooks', `rm ${d}/*/notes.md`, 'mkdir -p .', 'cp -r lib/. .', 'git restore .', `mkdir -p ${d}/skills/mine`, `mkdir -p ${d}/skills ${d}/agents ${d}/commands`, `mkdir -p ${d}/skills && cp -r docs/s ${d}/skills/s`,
+      `rm ${d}/skills/*/notes.md`, `git restore --staged ${d}/skills`]) assert.equal(sh(c), '', c);
+    for (const c of [`mkdir -p ${d}/skills/speckit-team/x`, `rm -rf ${d}/skills/`, `git restore ${d}/skills`, `git restore --staged --worktree ${d}/skills`, `git restore -SW ${d}/skills`]) assert.match(sh(c), /belongs to the installed agent team/, c);
     if (d === '.codex') assert.match(sh(`echo x > ${d}/config.toml`), /belongs to the installed agent team/);
     for (const f of ['skills/mine/SKILL.md', 'agents/mine.md', 'agents/mine-hooks.json', 'commands/x.md']) assert.equal(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), '', `${d}/${f}`);
   }
@@ -492,9 +496,11 @@ test('#636: the fast track may not write the hooks file of the installed team, w
   const dir = path.join(tmp(), 'codex-home');
   assert.equal(codex(dir).status, 0);
   const r = repo();
-  const out = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), 'scope', 'protected'], { encoding: 'utf8',
-    input: JSON.stringify({ cwd: r.dir, session_id: 's1', hook_event_name: 'PreToolUse', agent_type: 'patcher', agent_id: 'p1', tool_name: 'Write', tool_input: { file_path: path.join(dir, 'hooks.json'), content: '{}' } }) }).stdout;
-  assert.match(out, /belongs to the installed agent team/);
+  for (const f of ['hooks.json', 'config.toml']) {
+    const out = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), 'scope', 'protected'], { encoding: 'utf8',
+      input: JSON.stringify({ cwd: r.dir, session_id: 's1', hook_event_name: 'PreToolUse', agent_type: 'patcher', agent_id: 'p1', tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: '{}' } }) }).stdout;
+    assert.match(out, /belongs to the installed agent team/, f);
+  }
 });
 
 test('011 T018 FR-016 US2-5: on Codex, check names every rule that is weaker there and warns of a newer Codex; on Claude Code it prints neither', async () => {
@@ -884,6 +890,10 @@ test('#635: on Antigravity, two launches of one role in one message need a recor
   const c = agyTeam(); const ago = (s) => { for (const n of fs.readdirSync(path.join(c.launched, 'root1'))) { const f = path.join(c.launched, 'root1', n); const o = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...o, at: new Date(Date.parse(o.at) - s * 1000).toISOString() })); } };
   c.launch('product-owner'); ago(10); c.launch('product-owner'); c.start('product-owner', 'v1'); ago(10); c.launch('product-owner'); c.start('product-owner', 'v2');
   assert.equal(c.check('launch').status, 1, 'three launches, two starts');
+  // A launch of an earlier step that left no start is over, and says nothing of this one.
+  const e = agyTeam(); const back = (s) => { for (const n of fs.readdirSync(path.join(e.launched, 'root1'))) { const f = path.join(e.launched, 'root1', n); const o = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...o, at: new Date(Date.parse(o.at) - s * 1000).toISOString() })); } };
+  e.launch('product-owner'); back(60); e.launch('product-owner'); e.start('product-owner', 'v1');
+  assert.equal(e.check('launch').status, 0, 'one start for the launch of this step');
 });
 test('#635: Antigravity builds [P] slices side by side in workspaces of their own, and Codex says it cannot', () => {
   const dir = path.join(tmp(), 'agy side'); assert.equal(agyInstall(dir).status, 0);
