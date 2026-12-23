@@ -13,13 +13,14 @@
 //                                    --models NAME puts that model of the host's own on every agent, NAME,NAME2 the
 //                                    second one on architect and spec-auditor, and default none, so that they run
 //                                    on the session's; later reruns keep it (#634)
-//   node install.mjs --host codex --codex-dir D   target D instead
+//   node install.mjs --host codex --codex-dir D   target D instead; <repo>/.codex installs for that repository alone,
+//                                    which Codex loads once it trusts the project (#636)
 //   node install.mjs --host antigravity
 //                                    install for Antigravity CLI instead (experimental, feature 011): nine agents as
 //                                    agents/<role>.md with a hooks file beside each, the three skills, the hook
 //                                    scripts and one group in hooks.json, into ~/.gemini/config. The same options
 //                                    as for codex
-//   node install.mjs --host antigravity --antigravity-dir D   target D instead
+//   node install.mjs --host antigravity --antigravity-dir D   target D instead; <repo>/.agents for that repository alone
 //   node install.mjs --board         also install the speckit-board mod; later reruns keep it
 //   node install.mjs --no-board      remove the speckit-board mod (only if this installer installed it), keep the team
 //   node install.mjs --no-fork       turn Claude Code's fork subagents off for every project, so
@@ -146,7 +147,7 @@ if (modelsAt >= 0 && host === 'claude' && !MODEL_TIERS.includes(argv[modelsAt + 
 // #634: another host's models are named by the user, not mapped from the tiers here, which would go stale with its
 // list: one for every role, or two, the second for the roles that run on opus in Claude Code. Antigravity's agent file
 // takes three names (research.md R14); Codex takes any its provider has, so a wrong one is found at the role's launch.
-const HOST_MODEL = { codex: /^[A-Za-z0-9][\w.:/-]*$/, antigravity: /^(inherit|flash|pro)$/ };
+const HOST_MODEL = { codex: /^[A-Za-z0-9@][\w.:/@+-]*$/, antigravity: /^(inherit|flash|pro)$/ };
 const STRONG_ROLES = ['architect', 'spec-auditor'];
 const hostModels = (value) => (value === 'default' ? [] : value.split(','));
 const goodHostModels = (value) => typeof value === 'string' && hostModels(value).length <= 2
@@ -728,7 +729,7 @@ for (const [cmd, why] of missing) console.log(`WARNING: \`${cmd}\` not found on 
 // #507: a project install beside a personal one: both settings.json files register the gates, so in that project
 // every settings hook runs twice and SubagentStart's block reaches each agent twice.
 const personalDir = path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
-const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+function samePath(a, b) { return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b; }
 if (!samePath(personalDir, claudeDir)) {
   const personalSettings = path.join(personalDir, 'settings.json');
   let other = null;
@@ -889,8 +890,11 @@ function tomlAgent(role, text, hookFile, model) {
 }
 function installHost() {
   const agy = host === 'antigravity';
-  const dir = path.resolve(hostDirAt[host] >= 0 ? argv[hostDirAt[host] + 1]
-    : agy ? path.join(os.homedir(), '.gemini', 'config') : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
+  const userDir = path.resolve(agy ? path.join(os.homedir(), '.gemini', 'config') : process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
+  const dir = hostDirAt[host] >= 0 ? path.resolve(argv[hostDirAt[host] + 1]) : userDir;
+  // #636: a repository's own folder, which the host reads beside the user's.
+  const slash = (p) => p.split(path.sep).join('/');
+  const inRepo = !samePath(dir, userDir) && path.basename(dir) === (agy ? '.agents' : '.codex') && fs.existsSync(path.join(path.dirname(dir), '.git'));
   const at = (...r) => path.join(dir, ...r);
   const relOf = (f) => path.relative(dir, f).split(path.sep).join('/');
   const hookFile = at('hooks', HOOK_FILE).split(path.sep).join('/');
@@ -1120,6 +1124,11 @@ function installHost() {
     log('verified', 'installed hook runs');
   }
   for (const [cmd, why] of [['git', 'required by every hook'], agy ? ['agy', 'Antigravity CLI itself'] : ['codex', 'Codex CLI itself']].filter(([cmd]) => !have(cmd))) console.log(`WARNING: \`${cmd}\` not found on PATH (${why}).`);
+  if (inRepo && !agy) console.log(`NOTE: this is one repository's install: Codex loads its agents and hooks only once it trusts the project, and asks when codex starts there.`);
+  if (inRepo && (read(path.join(userDir, 'skills', 'speckit-team', 'SKILL.md')) ?? '').includes(MARKER)) {
+    console.log(`NOTE: ${slash(userDir)} also holds the team, so this repository has two (#636). ${agy ? 'Of two different builds, the first step stops the run.' : 'Codex then gives the model neither copy of a typed team command, and the hook stops it.'} `
+      + `Keep one: node install.mjs --host ${host} --${host}-dir "${slash(dir)}" --uninstall, or the same with "${slash(userDir)}".`);
+  }
   if (agy) {
     console.log(`
 Done. Next:

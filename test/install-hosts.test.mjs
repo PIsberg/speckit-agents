@@ -83,7 +83,7 @@ test('011 T016 FR-001 FR-002 FR-005 US1-1: --host codex writes the nine agents, 
 // #634: the user names the host's own models, one for every role and one more for the two that judge and plan. A plain
 // install still writes none (FR-005, the case above), and none is checked against the host's list.
 test('#634: --models names the host\'s own models on the installed agents, a plain rerun keeps them, and default takes them out', () => {
-  for (const [host, ext, line, a, b] of [['codex', 'toml', (m) => `model = "${m}"`, 'gpt-x.1', 'org/gpt-y:high'], ['antigravity', 'md', (m) => `model: ${m}`, 'flash', 'pro']]) {
+  for (const [host, ext, line, a, b] of [['codex', 'toml', (m) => `model = "${m}"`, '@cf/meta/gpt-x.1', 'org/gpt-y+z@2025:high'], ['antigravity', 'md', (m) => `model: ${m}`, 'flash', 'pro']]) {
     const dir = path.join(tmp(), 'home');
     const run = (...more) => { const r = install(['--host', host, `--${host}-dir`, dir, ...more]); assert.equal(r.status, 0, r.out); return r.out; };
     const models = () => Object.fromEntries(AGENTS.map((r) => [r, read(dir, `agents/${r}.${ext}`).split(/\r?\n/).filter((l) => /^model\b/.test(l)).join()]));
@@ -310,6 +310,138 @@ test('011 T018 FR-015 US2-1 SC-005: on Codex, check stops the run unless the tea
   fs.writeFileSync(file, '{ not json');
   assert.equal(t.check().status, 1, 'unreadable');
 });
+// ---- #636: the team in one repository ----------------------------------------------------------------------
+// Measured on Codex 0.166.0 (test/e2e-codex.test.mjs): the folder a project install goes to loads its agents and hooks only
+// when the project is trusted, its skills always, and a skill of one name in both the user's folder and the project's is
+// put in no request.
+const PROJECT = { codex: '.codex', antigravity: '.agents' };
+function projectTeam(host) {
+  if (host === 'antigravity') agyVersion(PINNED);
+  const r = repo(); const home = tmp('skih-home-');
+  const user = host === 'codex' ? path.join(home, '.codex') : path.join(home, '.gemini', 'config');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: '', PATH: `${BIN}${path.delimiter}${process.env.PATH}` }; if (env.Path !== undefined) env.Path = env.PATH;
+  const dir = path.join(r.dir, PROJECT[host]);
+  const put = (d) => { const i = install(['--host', host, `--${host}-dir`, d]); assert.equal(i.status, 0, i.out); };
+  put(dir);
+  const hook = path.join(dir, 'hooks', 'speckit-team.mjs');
+  const run = (args, input) => spawnSync(process.execPath, [hook, '--host', host, ...args], { cwd: r.dir, encoding: 'utf8', env, input: input && JSON.stringify({ cwd: r.dir, session_id: 's1', ...input }) });
+  const check = () => { run(['role'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `node "${fwd(hook)}" --host ${host} check team` } }); return run(['check', 'team']); };
+  return { repo: r, dir, user, env, put, hook, run, check };
+}
+const restampAll = (dir) => { for (const [rel, text] of Object.entries(tree(dir))) if (STAMP.test(text)) fs.writeFileSync(path.join(dir, rel), text.replace(STAMP, (m, b) => m.replace(b, '000000000000'))); };
+test('#636: check passes for an install in the repository, and on Codex names the project\'s trust when its hooks did not run', () => {
+  for (const host of ['codex', 'antigravity']) {
+    const t = projectTeam(host);
+    if (host === 'codex') {
+      const cold = t.run(['check', 'team']);
+      assert.equal(cold.status, 1, cold.stdout);
+      assert.match(cold.stdout, /hooks are not in force[^]*\/hooks[^]*trust(s|ed) the project/, cold.stdout);
+    }
+    const ok = t.check();
+    assert.equal(ok.status, 0, `${host}: ${ok.stdout}`);
+    assert.doesNotMatch(ok.stdout, /two installs/, host);
+    // What a repair tells the user to run goes to this folder, not to the user's.
+    fs.appendFileSync(path.join(t.dir, 'agents', host === 'codex' ? 'architect.toml' : 'architect.md'), '');
+    fs.writeFileSync(path.join(t.dir, 'agents', host === 'codex' ? 'architect.toml' : 'architect.md'), fs.readFileSync(path.join(t.dir, 'agents', host === 'codex' ? 'architect.toml' : 'architect.md'), 'utf8').replace(STAMP, (m, b) => m.replace(b, '000000000000')));
+    const mixed = t.check();
+    assert.equal(mixed.status, 1, mixed.stdout);
+    for (const line of mixed.stdout.split('\n').filter((l) => /node install\.mjs --host/.test(l))) assert.ok(line.includes(`--${host}-dir "${fwd(t.dir)}"`), `${host}: ${line}`);
+  }
+});
+test('#636: a second install in the user\'s folder stops the check, from either side; of one build Codex still cannot type the skill', () => {
+  for (const host of ['codex', 'antigravity']) {
+    const t = projectTeam(host);
+    t.put(t.user);
+    const same = t.check();
+    if (host === 'codex') { assert.equal(same.status, 1, same.stdout); assert.match(same.stdout, /two installs of the team[^]*neither copy/); }
+    else { assert.equal(same.status, 0, same.stdout); assert.match(same.stdout, /note: two installs of the team/); }
+    for (const d of [t.dir, t.user]) assert.ok(same.stdout.includes(fwd(d)), `${host} names ${d}: ${same.stdout}`);
+    restampAll(t.user);
+    const other = t.check();
+    assert.equal(other.status, 1, other.stdout);
+    assert.match(other.stdout, /two installs of the team[^]*--uninstall/);
+    // From the user's install, the project's is the other one.
+    const from = spawnSync(process.execPath, [path.join(t.user, 'hooks', 'speckit-team.mjs'), '--host', host, 'check', 'team'], { cwd: t.repo.dir, encoding: 'utf8', env: { ...process.env, HOME: path.dirname(host === 'codex' ? t.user : path.dirname(t.user)), USERPROFILE: path.dirname(host === 'codex' ? t.user : path.dirname(t.user)), CODEX_HOME: '' } });
+    assert.equal(from.status, 1); assert.match(from.stdout, /two installs of the team/);
+  }
+});
+test('#636: an install into a repository says so when the user\'s folder holds a team too, and what Codex wants before it loads it', () => {
+  for (const host of ['codex', 'antigravity']) {
+    const t = projectTeam(host);
+    const again = () => { const r = spawnSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', host, `--${host}-dir`, t.dir], { encoding: 'utf8', env: t.env }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+    const alone = again();
+    assert.doesNotMatch(alone, /also holds the team/, host);
+    if (host === 'codex') assert.match(alone, /only once it trusts the project/); else assert.doesNotMatch(alone, /trusts the project/);
+    t.put(t.user);
+    const both = again();
+    assert.match(both, /NOTE: .*also holds the team[^]*--uninstall/, host);
+    assert.ok(both.includes(fwd(t.user)), both);
+    const home = spawnSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', host], { encoding: 'utf8', env: t.env });
+    assert.equal(home.status, 0, home.stderr); assert.doesNotMatch(home.stdout, /also holds the team|trusts the project/, `${host}: the user's own install`);
+  }
+});
+test('#636: on Codex, a typed team command is stopped at the prompt while the team is installed twice', () => {
+  const t = projectTeam('codex');
+  const type = (prompt) => t.run(['role'], { hook_event_name: 'UserPromptSubmit', prompt }).stdout;
+  assert.equal(type('$speckit-team add a sum'), '');
+  t.put(t.user);
+  for (const c of ['$speckit-team add a sum', '$speckit-patch fix it', '  $speckit-triage 12']) { const o = JSON.parse(type(c)); assert.equal(o.decision, 'block', c); assert.match(o.reason, /two installs of the team/); }
+  for (const c of ['add a sum', 'what does $speckit-team do?', '$speckit-teams x']) assert.equal(type(c), '', c);
+});
+test('#636: what the hook notes beside itself in a repository\'s install is no file of the repository, and uninstall takes it', () => {
+  const t = projectTeam('codex');
+  spawnSync('git', ['add', '-A'], { cwd: t.repo.dir }); spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'team'], { cwd: t.repo.dir });
+  t.run(['role'], { hook_event_name: 'SubagentStart', agent_type: 'architect', agent_id: 'ar-1' });
+  assert.ok(fs.existsSync(path.join(t.dir, 'hooks', 'speckit-agents.starts', 'ar-1.json')), 'the start was noted');
+  assert.equal(spawnSync('git', ['status', '--short'], { cwd: t.repo.dir, encoding: 'utf8' }).stdout, '');
+  assert.equal(install(['--host', 'codex', '--codex-dir', t.dir, '--uninstall']).status, 0);
+  assert.ok(!fs.existsSync(t.dir), Object.keys(fs.existsSync(t.dir) ? tree(t.dir) : {}).join());
+});
+test('on Windows the hooks run git from PATH, never a git.exe that lies in the repository', { skip: process.platform !== 'win32' }, () => {
+  const { dir } = repo();
+  // Stands in for a planted program: it leaves a trace wherever it is started, whatever its arguments.
+  const trace = path.join(tmp(), 'ran.txt');
+  const source = 'class P { static void Main(string[] a) { System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("TRACE"), string.Join(" ", a) + "\\n"); } }';
+  const built = spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -OutputType ConsoleApplication -OutputAssembly '${path.join(dir, 'git.exe')}' -TypeDefinition '${source}'`], { encoding: 'utf8' });
+  // Claude Code sets the variable for the hooks it starts; another host need not.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^NoDefaultCurrentDirectoryInExePath$/i.test(k))), TRACE: trace };
+  spawnSync(path.join(dir, 'git.exe'), ['-c', 'x'], { env });
+  assert.ok(fs.existsSync(trace), `the stand-in leaves its trace: ${built.stdout}${built.stderr}`);
+  fs.rmSync(trace);
+  const input = JSON.stringify({ cwd: dir, session_id: 's1', hook_event_name: 'PreToolUse', agent_type: 'test-writer', agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'rm "$(git rev-parse --show-toplevel)/src/main/App.java"' } });
+  const said = spawnSync(process.execPath, [path.join(ROOT, 'hooks', 'speckit-team.mjs'), 'scope', 'tests'], { cwd: dir, encoding: 'utf8', env, input }).stdout;
+  assert.ok(!fs.existsSync(trace), `the hook ran it: ${fs.existsSync(trace) && fs.readFileSync(trace, 'utf8')}`);
+  assert.match(said, /is production code/);
+  fs.mkdirSync(path.join(dir, 'specs/001-demo'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs/001-demo/tasks.md'), '- [X] T001 Test FR-001 in `test/gone.test.js`\n');
+  spawnSync(process.execPath, [path.join(ROOT, 'tools', 'drift.mjs'), dir], { cwd: dir, encoding: 'utf8', env });
+  assert.ok(!fs.existsSync(trace), `the drift check ran it: ${fs.existsSync(trace) && fs.readFileSync(trace, 'utf8')}`);
+});
+test('#636: no role writes the files of a team installed in the repository, by a tool or through the shell; the folder\'s other files stay the project\'s', () => {
+  const r = repo();
+  const claudeDir = path.join(r.dir, '.claude');
+  assert.equal(install(['--claude-dir', claudeDir]).status, 0);
+  assert.equal(codex(path.join(r.dir, '.codex')).status, 0);
+  const ask = (dir, rule, role, tool) => spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), 'scope', ...rule], { encoding: 'utf8',
+    input: JSON.stringify({ cwd: r.dir, session_id: 's1', hook_event_name: 'PreToolUse', agent_type: role, agent_id: 'a1', ...tool }) }).stdout;
+  for (const [d, files] of [['.claude', ['hooks/speckit-team.mjs', 'settings.json', 'agents/implementer.md', 'skills/speckit-team/SKILL.md']], ['.codex', ['hooks/speckit-team.mjs', 'hooks.json', 'agents/implementer.toml', 'hooks/speckit-roles.json']]]) {
+    const dir = path.join(r.dir, d);
+    for (const f of files) {
+      for (const [rule, role] of [[['no-tests'], 'implementer'], [['only', 'specs/', `${d}/`], 'architect']]) assert.match(ask(dir, rule, role, { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), /belongs to the installed agent team/, `${role} ${d}/${f}`);
+      assert.match(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Bash', tool_input: { command: `rm ${d}/${f}` } }), /belongs to the installed agent team/, `rm ${d}/${f}`);
+    }
+    for (const f of ['skills/mine/SKILL.md', 'agents/mine.md', 'commands/x.md']) assert.equal(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), '', `${d}/${f}`);
+  }
+});
+test('#636: the fast track may not write the hooks file of the installed team, wherever it is', () => {
+  const dir = path.join(tmp(), 'codex-home');
+  assert.equal(codex(dir).status, 0);
+  const r = repo();
+  const out = spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), 'scope', 'protected'], { encoding: 'utf8',
+    input: JSON.stringify({ cwd: r.dir, session_id: 's1', hook_event_name: 'PreToolUse', agent_type: 'patcher', agent_id: 'p1', tool_name: 'Write', tool_input: { file_path: path.join(dir, 'hooks.json'), content: '{}' } }) }).stdout;
+  assert.match(out, /belongs to the installed agent team/);
+});
+
 test('011 T018 FR-016 US2-5: on Codex, check names every rule that is weaker there and warns of a newer Codex; on Claude Code it prints neither', async () => {
   const t = codexTeam();
   t.fire();

@@ -59,6 +59,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Windows looks for a program in the current folder before PATH, so a git.exe in the repository would run as git.
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const TEST_PATTERNS = [
   /(^|\/)(test|tests|__tests__|testing|testdata|test-data|fixtures|e2e|spec)\//i,
   /(^|\/)src\/(it|integrationTest|testFixtures)\//,
@@ -191,7 +194,8 @@ if (HOST_ROLE !== null && !inputProblem && ![...TEAM_ROLES, 'patcher'].includes(
 // 011, security review 2026-11-29: Codex puts the folder a call names for itself (its workdir) in the payload's
 // `cwd` (measured on 0.166.0, test/e2e-codex.test.mjs), and the hook finds its repository from `cwd`. A role could so
 // pick the repository it is judged in: a nested one with no audit record and no lane, or a folder that is none. So
-// `role` notes the folder a team agent starts in, beside the hook and outside every repository, and judges each
+// `role` notes the folder a team agent starts in, beside the hook (no file of a repository the team is installed in,
+// #636), and judges each
 // later call of that agent from it. A patch's relative paths are resolved against the folder the call named first; a
 // shell command from another folder is marked unreadable, since its relative paths are the shell's to resolve. A
 // team role with no note that can be read (the hooks were not in force when it started, or the note is gone) has
@@ -207,8 +211,10 @@ if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].i
       if (sent) {
         fs.mkdirSync(starts, { recursive: true });
         fs.writeFileSync(mine, JSON.stringify({ cwd: sent, at: new Date().toISOString() }));
+        const ignore = path.join(starts, '.gitignore');
+        if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
         // Notes no call has touched for two days belong to sessions long over.
-        for (const f of fs.readdirSync(starts)) {
+        for (const f of fs.readdirSync(starts).filter((n) => n.endsWith('.json'))) {
           const old = path.join(starts, f);
           try { if (Date.now() - fs.statSync(old).mtimeMs > 2 * 86_400_000) fs.rmSync(old, { force: true }); } catch { /* gone already */ }
         }
@@ -534,7 +540,7 @@ const driftRefusal = (name, problems) => {
   ].filter(Boolean).join('\n\n');
 };
 // #573: the code spec-gatekeeper's gates ran on but no commit holds: files changed in the tree it started on (its
-// start record) and still uncommitted now. Not Markdown, specs/, .specify/ or .claude/, which no gate runs as code. An
+// start record) and still uncommitted now. Not Markdown, specs/, .specify/ or an assistant's folder (.claude/, .codex/, .agents/), which no gate runs as code. An
 // untracked file counts unless it is build or test output (coverage/, dist/, junit*.xml), editor or OS state (.vscode/,
 // .idea/, .DS_Store) or a log: a missed `git add` counts. A lockfile an earlier gatekeeper run of the feature wrote is
 // kept with its hash in gate-output/ and does not count while it is as that run left it, hashed at this start; nor does
@@ -543,7 +549,7 @@ const driftRefusal = (name, problems) => {
 // shared one.
 const gateStartFile = (key) => path.join(stateDir, 'agents', `${key}.gate-start.json`);
 const gateOutputFile = (feat) => path.join(stateDir, 'gate-output', `${path.basename(feat)}.json`);
-const NOT_GATED = (rel) => /\.(md|markdown)$/i.test(rel) || /^(specs|\.specify|\.claude)\//.test(rel);
+const NOT_GATED = (rel) => /\.(md|markdown)$/i.test(rel) || /^(specs|\.specify|\.claude|\.codex|\.agents)\//.test(rel);
 const OUTPUT_PATH = /(^|\/)(coverage|\.nyc_output|htmlcov|test-results|\.pytest_cache|__pycache__|\.tox|\.gradle|\.cache|dist|build|target)\/|(^|\/)(junit[^/]*|TEST-[^/]*)\.xml$|\.(tsbuildinfo|lcov)$|(^|\/)\.coverage$/;
 const NOT_CODE_UNTRACKED = (rel) => OUTPUT_PATH.test(rel) || /(^|\/)(\.vscode|\.idea|\.vs|\.fleet|\.history|\.venv|venv|node_modules)\//.test(rel)
   || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(rel) || /\.(log|tmp|swp|swo|bak|orig|rej)$/i.test(rel);
@@ -775,7 +781,7 @@ if (mode === 'role' && !inputProblem) {
     }
     if (teamAgents.includes(launching)) {
       const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
-      if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
+      if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (${reinstallHere()}) and run this again.`);
       process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}`, launching); } catch { /* check launch then finds none it can use, and stops the run */ } } });
     }
     if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
@@ -838,13 +844,19 @@ if (mode === 'role' && !inputProblem) {
       }
     }
   }
+  // #636: with the team in the user's folder and the project's, Codex puts neither copy of a typed skill in the request
+  // (measured on 0.166.0), so the model would answer the bare words. Stopped here, since the skill's own check never runs.
+  if (HOST === 'codex' && !acting && event.startsWith('UserPrompt') && /^\s*[$/]speckit-(team|patch|triage)(?=\s|$)/.test(str(input.prompt) ?? '')) {
+    const [a, b] = hostTeamDirs();
+    if (hasTeamSkill(a) && hasTeamSkill(b) && canonical(a) !== canonical(b)) block(`speckit-team: ${twoOnCodex(a, b)}`);
+  }
   if (!usable) {
     // Without the manifest a team role would run with no rule at all: its calls and its launch are refused.
     const launched = input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
     const named = teamAgents.includes(acting) ? acting : teamAgents.includes(launched) ? launched : null;
     if (named && event === 'PreToolUse') {
       deny(`speckit-team: ${manifestFile.split(path.sep).join('/')} is missing, unreadable or of another build than the hook, so ${named}'s rules cannot be applied. `
-        + `Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
+        + `Reinstall the team (${reinstallHere()}) and run this again.`);
     }
     process.exit(0);
   }
@@ -966,7 +978,33 @@ function repoRel(file) {
 const TEAM_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function isTeamFile(abs) {
   const c = canonical(abs); const t = canonical(TEAM_DIR);
-  return ['/agents/', '/hooks/', '/skills/', '/speckit-modules/'].some((d) => c.startsWith(t + d)) || c === `${t}/settings.json` || c === `${t}/settings.local.json`;
+  return ['/agents/', '/hooks/', '/skills/', '/speckit-modules/'].some((d) => c.startsWith(t + d)) || ['settings.json', 'settings.local.json', 'hooks.json'].some((f) => c === `${t}/${f}`);
+}
+// #636: the files of it the installer wrote, for every other role. Installed in a repository, the team shares agents/ and
+// skills/ with the project's own, which stay the implementer's to change; the hook's folder and the files that register it do not.
+function isInstalledFile(abs) {
+  if (!isTeamFile(abs)) return false;
+  const rel = canonical(abs).slice(canonical(TEAM_DIR).length + 1);
+  return !rel.includes('/') || /^hooks\/speckit-/.test(rel) || /^agents\/[\w-]+-hooks\.json$/.test(rel) || readOr(abs, '').includes('speckit-agents: managed by install.mjs');
+}
+
+// #636: the folders another host reads a team from, the user's and this repository's. Function declarations, since the
+// role dispatcher above runs before the constants below are set.
+function hostTeamDirs() {
+  const h = hostEdge.HOSTS[HOST];
+  return [(h.userEnv && process.env[h.userEnv]) || path.join(os.homedir(), h.userDir), path.join(root, h.projectDir)];
+}
+// The command that repairs this very install, whichever folder it is in.
+function reinstallHere() {
+  return `node install.mjs --host ${HOST} --${HOST}-dir "${path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..').split(path.sep).join('/')}"`;
+}
+function hasTeamSkill(dir) {
+  try { return fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8').includes('speckit-agents: managed by install.mjs'); } catch { return false; }
+}
+function twoOnCodex(a, b) {
+  const [x, y] = [a, b].map((d) => d.split(path.sep).join('/'));
+  return `two installs of the team: ${x} and ${y}. Codex then gives the model neither copy of a typed team command. `
+    + `Remove one: node install.mjs --host codex --codex-dir "${x}" --uninstall, or the same with "${y}".`;
 }
 
 // Modules (feature 014, specs/014-context-modules-jira/contracts/module.md): a way of working the user names for a
@@ -2076,9 +2114,9 @@ function laneProblem(actor, ruleArgs, abs, shown, viaBash) {
   if (canonical(abs).startsWith(`${canonical(TEAM_DIR)}/speckit-modules/`)) {
     return `${actor} may not write ${shown}: it is a module the team ships. Report what should change instead.`;
   }
-  if (ruleArgs[0] === 'protected' && isTeamFile(abs)) {
+  if (ruleArgs[0] === 'protected' ? isTeamFile(abs) : isInstalledFile(abs)) {
     return `${actor} may not write ${shown}: it belongs to the installed agent team (its hook, agents, skills or settings). `
-      + 'Stop and report ESCALATE; the developer uses /speckit-team.';
+      + (ruleArgs[0] === 'protected' ? 'Stop and report ESCALATE; the developer uses /speckit-team.' : 'Its installer writes it. Report what should change instead.');
   }
   if (ruleArgs[0] === 'none' && !viaBash) return `${actor} is a read-only role and writes no files. Report what should change instead.`;
   const rel = repoRel(abs);
@@ -2268,15 +2306,19 @@ if (mode === 'check') {
     problems.push(`${here} mixes builds: its hook is build ${build}, but ${other.map((f) => `${f.rel} is ${f.build ? `build ${f.build}` : 'unstamped'}`).join(', ')}. `
       + `Reinstall from one checkout: node install.mjs ${HOST === 'claude' ? '--claude-dir' : `--host ${HOST} --${HOST}-dir`} "${here}".`);
   }
-  // A second install in Claude Code's personal or project folder, and that folder's trust, are Claude Code's own.
-  const personal = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-  const project = path.join(root, '.claude');
-  for (const dir of HOST !== 'claude' ? [] : [personal, project].filter((d) => canonical(d) !== canonical(TEAM_DIR))) {
+  // A second install, in the host's folder for the user or for this repository.
+  const [personal, project] = HOST === 'claude' ? [process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), path.join(root, '.claude')] : hostTeamDirs();
+  for (const dir of [personal, project].filter((d) => canonical(d) !== canonical(TEAM_DIR))) {
     const files = installAt(dir);
     if (!files.length) continue;
     const builds = [...new Set(files.map((f) => f.build ?? 'unstamped'))];
     const two = `two installs of the team: ${here} (build ${build}) and ${fwdPath(dir)} (${builds.map((b) => (b === 'unstamped' ? b : `build ${b}`)).join(', ')})`;
-    if (builds.length === 1 && builds[0] === build) notes.push(`note: ${two}, the same build; a personal skill is the one Claude Code runs.`);
+    if (HOST === 'codex') problems.push(twoOnCodex(TEAM_DIR, dir));
+    else if (HOST !== 'claude') {
+      // Which of the two Antigravity takes is not measured, so only two of one build may run.
+      if (builds.length === 1 && builds[0] === build) notes.push(`note: ${two}, the same build.`);
+      else problems.push(`${two}, so a run can take its skill from one and its agents from the other. Remove one (node install.mjs --host ${HOST} --${HOST}-dir "${fwdPath(dir)}" --uninstall), or install the same checkout into both.`);
+    } else if (builds.length === 1 && builds[0] === build) notes.push(`note: ${two}, the same build; a personal skill is the one Claude Code runs.`);
     else {
       problems.push(`${two}. Claude Code takes a personal skill over a project one of the same name (#175), so a run can take its skill `
         + `from one and its agents from the other. Remove one (node install.mjs --claude-dir "${fwdPath(dir)}" --uninstall), or install the same checkout into both.`);
@@ -2311,10 +2353,11 @@ if (mode === 'check') {
       if (!armed) {
         problems.push("the team's hooks are not in force: Codex did not run them for this call, so no guardrail would hold. "
           + 'Start codex, type /hooks and trust the speckit-agents entries: Codex runs no hook you have not trusted, and says nothing when it skips one. '
+          + (canonical(project) === canonical(TEAM_DIR) ? `The team is installed in this repository (${here}), whose hooks and agents Codex loads only once it trusts the project: accept that when codex asks. ` : '')
           + 'If they are trusted, see that codex features list shows hooks as true. Then run this again.');
       }
     }
-    const again = `Reinstall the team: node install.mjs --host ${HOST}.`;
+    const again = `Reinstall the team: ${reinstallHere()}.`;
     if (hostEdge.HOSTS[HOST].roleHooks) {
       hostLines.push(`experimental: the team on ${HOST} is experimental; docs/hosts.md of the speckit-agents repo says what holds there.`);
       const bad = roleFilesProblem(TEAM_DIR, build, [...TEAM_ROLES, 'patcher']);

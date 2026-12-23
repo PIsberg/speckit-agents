@@ -19,6 +19,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+// Windows looks for a program in the current folder before PATH, so a git.exe in the repository would run as git.
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 // The hook's test lanes decide what a test file is with these and .specify/test-paths; held equal to
 // the hook's by test/drift.test.mjs.
 const TEST_PATTERNS = [
@@ -180,7 +183,7 @@ export function drift(repo, { feature: only = null, spec = false, testFirst = fa
 
 // #486: Constitutional Principle I (Test-First) in git history: when the feature's commits (#580: from the commit that
 // added its spec.md) modify production files, a test-only commit must precede the first non-stub production commit.
-const NON_PROD = /^(\.specify|specs|\.claude|\.github)\/|\.(md|mdx|markdown|rst|adoc|asciidoc)$|^docs\/.*\.txt$|(?:^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|LICENSE|NOTICE|AUTHORS|CONTRIBUTING|COPYING)\.txt$|^\.(gitattributes|gitignore|pre-commit-config\.yaml|gitlab-ci\.yml)$/i;
+const NON_PROD = /^(\.specify|specs|\.claude|\.codex|\.agents|\.github)\/|\.(md|mdx|markdown|rst|adoc|asciidoc)$|^docs\/.*\.txt$|(?:^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|LICENSE|NOTICE|AUTHORS|CONTRIBUTING|COPYING)\.txt$|^\.(gitattributes|gitignore|pre-commit-config\.yaml|gitlab-ci\.yml)$/i;
 // A stub: commit is no production code when every code line it adds is a not-implemented signal, an opening or closing
 // brace, or a declaration with no runtime body. In a TypeScript file that is a type or interface, a declare line, or a
 // property or method signature (#581): a stub pass that only declares types cannot carry the signal, as feature 013's
@@ -727,10 +730,10 @@ function commitOrder(repo, label, isTest) {
   // its spec (main, for a fix), or the feature merged into main, brings commits that do not, and they are left out; a
   // branch cut from the feature, as an implementer's worktree is, descends from it and counts. One git call, however
   // many merges; --ancestry-path=<commit> needs git 2.38.
-  const r = spawnSync('git', [...PLAIN_PATHS, 'log', '--reverse', '--no-merges', '--name-only', '--format=@@%H%n%s', `--ancestry-path=${start}`, range], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync('git', [...PLAIN_PATHS, 'log', '--reverse', '--no-merges', '--name-only', '--format=%x00%H%n%s', `--ancestry-path=${start}`, range], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) return cantTell(`git log failed (${(r.stderr ?? r.error?.message ?? '').trim().split(/\r?\n/)[0]}); --ancestry-path=<commit> needs git 2.38`);
   const isProd = (f) => !isTest(f) && !NON_PROD.test(f);
-  const commits = (r.stdout ?? '').split('@@').filter(Boolean).map((c) => {
+  const commits = (r.stdout ?? '').split('\0').filter(Boolean).map((c) => {
     const [hash, subject, ...files] = c.split(/\r?\n/).filter(Boolean);
     const why = /^stub:/i.test(subject ?? '') && files.some(isProd) ? notStub(repo, hash, files.filter(isProd)) : undefined;
     return { hash, subject: subject ?? '', why, files: why === null ? files.filter((f) => !isProd(f)) : files };
@@ -755,9 +758,9 @@ function commitOrder(repo, label, isTest) {
 // file of the tree, so every test file would count. Three git calls at most, made only for an ID the named files lack.
 function tickedWith(repo, tasksFile, id, isTest) {
   const opts = { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
-  const log = spawnSync('git', [...PLAIN_PATHS, 'log', '--reverse', '--full-diff', '--pickaxe-all', '--relative', '--name-only', '--format=@@%H', '-G', `\\[[xX]\\][[:space:]]+${id}([^0-9A-Za-z_]|$)`, '--', tasksFile], opts);
+  const log = spawnSync('git', [...PLAIN_PATHS, 'log', '--reverse', '--full-diff', '--pickaxe-all', '--relative', '--name-only', '--format=%x00%H', '-G', `\\[[xX]\\][[:space:]]+${id}([^0-9A-Za-z_]|$)`, '--', tasksFile], opts);
   if (log.status !== 0) return { files: [], committed: false };
-  const [hash, ...inCommit] = (log.stdout ?? '').split('@@').filter(Boolean)[0]?.split(/\r?\n/).filter(Boolean) ?? [];
+  const [hash, ...inCommit] = (log.stdout ?? '').split('\0').filter(Boolean)[0]?.split(/\r?\n/).filter(Boolean) ?? [];
   let files = inCommit;
   if (hash) {
     if (boundaryOf(repo)?.has(hash)) return { files: [], shallow: true };

@@ -93,6 +93,30 @@ and says nothing, so:
 - **Every model call of every session starts one hook process**, since `PreInvocation` has no matcher; outside a Spec Kit
   repository it ends at once.
 
+## One repository's own install
+
+The folder options take a repository's own folder, so the team is there for that repository alone ([#636](https://github.com/PIsberg/speckit-agents/issues/636)):
+
+```sh
+node install.mjs --host codex --codex-dir <repo>/.codex
+node install.mjs --host antigravity --antigravity-dir <repo>/.agents
+```
+
+- **Codex loads such a team only in a project it trusts**: accept its question when `codex` starts there (the question itself
+  was not measured; `trust_level = "trusted"` for the project in `config.toml` was). In one it does not trust, the hooks do not
+  run and the roles are unknown, but the typed skill is still there; its first step, `check`, then stops the run and says so. The hooks need their own trust as well, as after any install. In a project that is trusted while the
+  hooks are not, a role starts and nothing holds it until `check` is run.
+- **Keep one install.** With the team in the user's folder and in the repository's, Codex puts neither copy of a typed
+  `$speckit-team` in the request. The hook stops the typed command at the prompt, and `check` exits 1, each naming both
+  folders and the command that removes one. On Antigravity which copy wins is not measured: `check` stops the run when the two
+  are of different builds and prints a `note:` when they are the same. The installer says so too when it writes the second.
+- **The hook command holds the folder's absolute path**, so an install committed to git works only in a clone at the same path.
+  Each of you runs the installer instead.
+- **No role may write the installed files**, by a tool or in a shell command the hook can read: the hook's folder, the files that
+  register it, and every agent and skill the installer wrote. Your own agents and skills beside them stay the implementer's to change.
+- Files under `.codex/` and `.agents/` count as an assistant's setup, like `.claude/`: left uncommitted they do not refuse
+  `APPROVED`, and a commit of them is no production code to the Test-First check.
+
 ## Models on Codex and Antigravity
 
 An installed role names no model and runs on the session's. `--models` ([#634](https://github.com/PIsberg/speckit-agents/issues/634))
@@ -198,7 +222,7 @@ reason. `test/hosts.test.mjs` fails when this table, the data, README's rows or 
 
 Antigravity has no fake API, so its facts come from real prompts. Last run 2026-12-20 on Antigravity CLI 1.6.1, Windows 11,
 `gemini-4-hydrogen-low`, 13 prompts that reached the model, 11 with `agy -p` and 2 in the TUI (a third typed command was stopped before any model call), about 2% of a week's Gemini quota. It checks what the host does,
-not the team: a run of the installed team there is still owed (T036 of feature 011). Run it again when `config.antigravity` in `package.json` moves.
+and in step 12 one role of the installed team: a whole run of the team there is still owed (T036 of feature 011). Run it again when `config.antigravity` in `package.json` moves.
 
 In a scratch git repository, put a hook in `.agents/hooks.json` that writes its stdin to a file and answers as the step says,
 and run `agy -p "<prompt>"` there:
@@ -221,6 +245,9 @@ and run `agy -p "<prompt>"` there:
 11. Three agents, with `model: pro`, `model: flash` and no `model:`, launched from one session. Each one's record,
     `~/.gemini/antigravity-cli/conversations/<id>.db`, lists every model once and names the one it ran on once more. Last run
     2026-12-23, one prompt.
+12. The team installed in a scratch repository's `.agents/`, a feature with a recorded `PASS`, and a prompt that runs `check team`,
+    launches test-writer to write a production file, and runs `check launch`. Last run 2026-12-23 on 1.6.3, one prompt, with
+    `check launch` run by hand after it.
 
 Not covered: macOS and Linux.
 
@@ -244,6 +271,8 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Codex CLI 0.166.0 | A `model` line in an agent's file is the model its requests ask for; without one they ask for the session's | measured 2026-12-23, fake API | test/e2e-codex.test.mjs: #634: on Codex, a role installed with --models sends its requests on the model named for it |
 | Codex CLI 0.166.0 | A role's shell (PowerShell on Windows) runs `node "<hook>" --host codex phase analyze`, and its output is in the role's next request | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T022 FR-025: on Codex, a role's shell runs the hook's phase command and gets Spec Kit's skill from .agents/skills |
 | Codex CLI 0.166.0 | The folder a shell call names for itself (`workdir`) arrives as the hook payload's `cwd` | measured 2026-11-29, fake API | test/e2e-codex.test.mjs: 011 T038: on Codex, a role's shell command that names another folder to run in is refused before it runs |
+| Codex CLI 0.166.0 | Agents and hooks in a repository's `.codex/` load when `config.toml` marks the project trusted, and neither loads when it is marked untrusted; the skill there loads either way | measured 2026-12-23, fake API | test/e2e-codex.test.mjs: #636: on Codex, a team installed in the repository holds its roles when the project is trusted, and none of it runs when it is not |
+| Codex CLI 0.166.0 | With a skill of one name in `CODEX_HOME` and in the repository's `.codex/`, a prompt that starts with `$<name>` puts neither in the request | measured 2026-12-23, fake API | test/e2e-codex.test.mjs: #636: on Codex, with the team in the home folder and in the repository, a typed command is stopped before any request to the model |
 | Spec Kit 1.2.5 | `specify init --integration codex` lays the phase skills in `.agents/skills/<name>/SKILL.md`, the text of Claude Code's but for the `$` prefix and three frontmatter lines | measured 2026-11-29 | test/hook-phase.test.mjs: 011 FR-025: with --host codex, phase reads the skills Spec Kit laid for Codex, then Claude Code's, and names the Codex integration when neither is there |
 | Antigravity CLI 1.6.1 | A hook that exits 1, or answers nothing or `{}`, lets the tool call through, and one before the model call lets the turn go on; only the log file says so. 1.4.12 refused the call (measured 2026-11-03) | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | `decision: "deny"` stops a call and the model gets the reason; `overwrite` changes the command; `allow` does not lift an `ask` rule of the user's own, with `-p` or in the TUI | measured 2026-12-20, real model | live: Antigravity live check |
@@ -253,6 +282,7 @@ measure, is in [research.md](../specs/011-codex-agy-hosts/research.md).
 | Antigravity CLI 1.6.1 | A role's report reaches its parent as the `Message` of `send_message`, and its last text when it goes idle, the second also when a hook denied the first | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A role had no file tool its `tools:` list left out; it named `call_mcp_tool` among its tools, which the list did not hold | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A `model:` line in an agent's file is followed: `flash` and `pro` each ran on a model and effort of their own, and no line on the session's | measured 2026-12-23, real model | live: Antigravity live check |
+| Antigravity CLI 1.6.3 | The team installed in a workspace's `.agents/` is in force there: `check` and `check launch` pass, and a role's `write_file` outside its lane is refused with the hook's reason | measured 2026-12-23, real model, one run | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A quoted absolute hook path works on Windows, with a space in it too | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A typed `/<skill-name>` is inlined and cut after 24,000 bytes, with `-p` and in the TUI | measured 2026-12-20, real model | live: Antigravity live check |
 | Antigravity CLI 1.6.1 | A `PreInvocation` answer of `terminate` with an `errorMessage` stops a typed command before any model call, with `-p` and in the TUI; the hook runs before every model call, not once a prompt | measured 2026-12-20, real model | live: Antigravity live check |

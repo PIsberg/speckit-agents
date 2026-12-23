@@ -406,6 +406,14 @@ test('#486: drift with testFirst checks that a test-only commit precedes the fir
   const withStub = mk([['stub: T002', { 'src/math.js': STUB_BODY }], ['test: failing tests', { 'test/sum.test.js': TEST_BODY }], ['feat: sum', { 'src/math.js': PROD_BODY }]]);
   assert.deepEqual(drift(withStub, { feature: 'specs/001-sum', spec: true, testFirst: true }).problems, [], 'stub commit before test commit is allowed');
 
+  // A subject may hold any text, the @@ of a diff hunk too: the commit keeps its files.
+  const marks = mk([['feat: read @@ hunks', { 'src/math.js': PROD_BODY }], ['test: after code', { 'test/sum.test.js': TEST_BODY }]]);
+  assert.match(drift(marks, { feature: 'specs/001-sum', spec: true, testFirst: true }).problems.join(), /before the first test commit.*"feat: read @@ hunks" \(src\/math\.js\)/);
+
+  // #636: a commit of another assistant's project folder is no production code.
+  const tooling = mk([['chore: the team', { '.codex/hooks/x.mjs': 'export const x = 1;\n', '.agents/hooks.json': '{}\n' }], ['test: failing tests', { 'test/sum.test.js': TEST_BODY }], ['feat: sum', { 'src/math.js': PROD_BODY }]]);
+  assert.deepEqual(drift(tooling, { feature: 'specs/001-sum', spec: true, testFirst: true }).problems, [], 'an assistant\'s folder first');
+
   const codeFirst = mk([['feat: sum', { 'src/math.js': PROD_BODY }], ['test: after code', { 'test/sum.test.js': TEST_BODY }]]);
   const p1 = drift(codeFirst, { feature: 'specs/001-sum', spec: true, testFirst: true }).problems;
   assert.equal(p1.length, 1, JSON.stringify(p1));

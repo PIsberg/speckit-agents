@@ -163,7 +163,10 @@ instead, and no guardrail holds until you have trusted its hooks with `/hooks` i
 [docs/hosts.md](docs/hosts.md#codex-install-and-first-run) has the steps and what is weaker there.
 
 For Antigravity CLI (experimental), `node install.mjs --host antigravity` writes the team into `~/.gemini/config`:
-[docs/hosts.md](docs/hosts.md#antigravity-install-and-first-run). No run of the team inside Antigravity is recorded yet.
+[docs/hosts.md](docs/hosts.md#antigravity-install-and-first-run). No whole run of the team inside Antigravity is recorded yet.
+
+Either host can also have the team in one repository alone (`--codex-dir <repo>/.codex`, `--antigravity-dir <repo>/.agents`):
+[docs/hosts.md](docs/hosts.md#one-repositorys-own-install) says what each wants before it loads it.
 
 The Claude config directory's path may hold spaces, but not `'`, `"`, `$` or a backtick: the hook
 command is written inside YAML quotes and run through a shell, so the installer refuses such a path
@@ -1390,7 +1393,9 @@ are not the rule's business. The resolution happens when the hook runs, before t
 appears in between (made by a background job the session started earlier) is not seen, for any target. A
 write through such a link into the repo is still a changed file, which every agent's lane check counts at its
 Stop ([#404](https://github.com/PIsberg/speckit-agents/issues/404)); one through a link that leads elsewhere
-is outside the repo, and no rule's business. Until
+is outside the repo, and no rule's business. The files the installer wrote are refused to every role, in the repo or outside it
+(the hook's folder, the settings that register it, the team's agents and skills), so a team installed in a repository cannot be
+switched off by one ([#636](https://github.com/PIsberg/speckit-agents/issues/636)). Until
 2026-10-08 the comparison used the path as given, so a repo
 reached by another name (macOS's `/var` is `/private/var`, a short-named Windows profile such as
 `C:\Users\RUNNER~1`) made every file look outside it, and every lane let the write through.
@@ -2074,16 +2079,16 @@ The record: [Live results, The board](docs/live-results.md#the-board).
 
 ### Test suite
 
-`npm test` runs 1058 tests:
+`npm test` runs 1107 tests:
 
 | Suite | Tests | What it runs |
 |---|--:|---|
-| [`test/hook.test.mjs`](test/hook.test.mjs) | 373 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
+| [`test/hook.test.mjs`](test/hook.test.mjs) | 376 | the hook, fed hook JSON on stdin, against throwaway git repos: every mode but `patch`; a shell command marked as PowerShell's read with PowerShell's words (#541) |
 | [`test/hook-patch.test.mjs`](test/hook-patch.test.mjs) | 90 | the same for the fast track's `patch` mode |
 | [`test/hosts.test.mjs`](test/hosts.test.mjs) | 44 | the host edge of feature 011: every mode answers alike with no host flag and with `--host claude`, from a copy of `hooks/` that has no hosts module; the hook's answers as Claude Code, Codex and Antigravity read them, with an explicit allow for Antigravity on every path the hook has no objection on; an unknown host; Codex's recorded payloads translated in (a launch, a patch by either route, a typed command) and the `role` mode that runs a role's own commands on them, each deciding as it does on Claude Code; what Antigravity's recorded payloads carry; a role held to its tools line, a launch that hands over the conversation, a patch command in a form the reader does not take, a call run from another folder, a role judged in the folder it started in, a tool named like an agent tool, the fast track's budget, a team mode Codex cannot hold, and a Codex shell command marked as PowerShell's on Windows only (#541); and `GUARDRAILS` against README's guardrail table, [docs/hosts.md](docs/hosts.md) and the tests it names |
-| [`test/modules.test.mjs`](test/modules.test.mjs) | 30 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |
-| [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 26 | `install.mjs --host antigravity` and `--host codex`, against throwaway homes. Antigravity: the agents with their own hooks files, the two-file skill within the host's byte limits, the hook group beside the user's, `check` on missing or changed files and on the release, and `check launch`. Codex: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, the user's own model names on the agents of both hosts (#634), that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
-| [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 17 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), the model a role's requests name (#634), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 13 of the 16 fail on Windows (12 of 15 elsewhere, where the PowerShell case is skipped), and the other three, the skills loaded, a role's model and the untrusted hooks, depend on no hook |
+| [`test/modules.test.mjs`](test/modules.test.mjs) | 31 | feature 014's modules: the shipped Jira module's text, the `module` mode and its refusals, the install of `speckit-modules/`, `check --module`, the `Module:` line's session record and the blocks at `SubagentStart`, and the write guard on the shipped modules (one symlink test needs a symlink, skipped where the OS account cannot make one) |
+| [`test/install-hosts.test.mjs`](test/install-hosts.test.mjs) | 34 | `install.mjs --host antigravity` and `--host codex`, against throwaway homes. Antigravity: the agents with their own hooks files, the two-file skill within the host's byte limits, the hook group beside the user's, `check` on missing or changed files and on the release, and `check launch`. Codex: the agents as `.toml`, the skills as Codex reads them, the roles manifest against each agent's frontmatter, the user's `hooks.json` entries kept in place and restored by `--uninstall`, what is refused with nothing written, the user's own model names on the agents of both hosts (#634), that no Claude Code folder is read or touched, and `check` stopping a run whose hooks are not in force |
+| [`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs) | 19 | the real Codex CLI against a fake Responses API, with the team installed by `--host codex`: a refused patch, the audit gate, the verdict, a read-only role, a forked launch, context at a role's start, a report sent back, the skills loaded, the phase text through a role's own shell, a shell command from another folder, the fast track's budget, a team mode stopped at the prompt, a PowerShell write refused before it runs (Windows only, #541), a hook past its timeout (#571), the model a role's requests name (#634), a team installed in the repository, trusted and not, and beside the user's own (#636), and that untrusted hooks run nothing. Every session runs with Codex's plugins off and fails if Codex started its curated plugin sync from github.com (#571). Skipped without `codex` on `PATH` unless `SPECKIT_REQUIRE_CODEX=1`; with `SPECKIT_E2E_NO_HOOK=1` 16 of the 19 fail on Windows (15 of 18 elsewhere, where the PowerShell case is skipped), and the other three, the skills loaded, a role's model and the untrusted hooks, depend on no hook |
 | [`test/hook-phase.test.mjs`](test/hook-phase.test.mjs) | 18 | the hook's `phase` command, run from a shell as product-owner and architect run it: on stand-in skills and setup scripts (PowerShell on Windows, bash elsewhere), then on the Spec Kit skills, scripts, templates and extension hooks this repository has installed, which run under PowerShell where there is one and otherwise assert that the Setup step is left to the agent ([#461](https://github.com/PIsberg/speckit-agents/issues/461)); with `--host codex`, the skills Spec Kit laid for Codex in `.agents/skills` |
 | [`test/install.test.mjs`](test/install.test.mjs) | 189 | the installer, against throwaway config dirs, and the rules the installed skill and agents must state to each other; the build stamp and the `check` mode (#230) |
 | [`test/board-mod.test.mjs`](test/board-mod.test.mjs) | 12 | the board mod: its fingerprint, retry-limit, role-color and report-word twins, its descriptions, then `claude plugin validate` and its own 289 tests under `claude plugin test` |
@@ -2694,7 +2699,8 @@ entries, so restart the session. Then run `claude --debug hooks` for the hook's 
 The first step of `$speckit-team` and `$speckit-patch` on Codex stopped the run: the team's hook did not see
 that very command, so no guardrail would hold. Codex runs no hook you have not trusted and says nothing when
 it skips one. Start `codex`, type `/hooks`, trust the speckit-agents entries, and check that
-`codex features list` shows `hooks` and `multi_agent` as true; then type the request again.
+`codex features list` shows `hooks` and `multi_agent` as true; then type the request again. For a team installed in the repository's
+`.codex/`, Codex must trust the project too ([docs/hosts.md](docs/hosts.md#one-repositorys-own-install)).
 ([docs/hosts.md](docs/hosts.md#codex-install-and-first-run)). Whether Codex asks for the trust again after an update of
 the team was not measured: if a run stops here after one, trust the entries again.
 
@@ -2942,8 +2948,8 @@ In an interactive session, Claude Code may prompt to confirm running the hook to
   against a fake API ([`test/e2e-codex.test.mjs`](test/e2e-codex.test.mjs)). 9 of the 33 guardrails are weaker there
   and 2 are not available, each with its reason in [docs/hosts.md](docs/hosts.md#guardrails-by-host); the costs in
   [docs/measurements.md](docs/measurements.md) are Claude Code's alone.
-- **Antigravity is experimental, and the team has not been run inside it.** What is tested is the installed files and the
-  hook's decisions on the payloads the pinned release sent; what the host does with them was measured by hand on Windows
+- **Antigravity is experimental, and no whole run of the team has been made in it.** One role was, whose write outside its lane
+  was refused (2026-12-23). What is tested is the installed files and the hook's decisions on the payloads the pinned release sent; what the host does with them was measured by hand on Windows
   only ([the live check](docs/hosts.md#antigravity-live-check)).
 - **A hook past its timeout.** On Codex, and on Claude Code without `onFailure: block` on the entry, a hook that does
   not answer within its timeout lets the tool call through, and the agent sees the tool's own result, not a refusal

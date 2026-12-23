@@ -2591,6 +2591,8 @@ test('#573: which uncommitted files refuse APPROVED: tracked code, deletions and
   pass1((r) => r.write(`${FEAT}/tasks.md`, '- [X] T001 Test FR-001 in `test/a.test.mjs`\n- [X] T002 Implement `src/a.mjs`\n- [X] T003 more\n'), 'a tracked file under specs/');
   pass1((r) => r.write('.specify/feature.json', JSON.stringify({ feature_directory: FEAT, x: 1 })), 'a tracked file under .specify/');
   pass1((r) => { tracked(r, { '.claude/settings.json': '{}\n' }); r.write('.claude/settings.json', '{"a":1}\n'); }, 'a tracked file under .claude/');
+  // #636: another assistant's project folder, where the team can be installed.
+  for (const d of ['.codex', '.agents']) pass1((r) => { tracked(r, { [`${d}/hooks.json`]: '{}\n' }); r.write(`${d}/hooks.json`, '{"a":1}\n'); r.write(`${d}/hooks/speckit-team.mjs`, '1;\n'); }, `files under ${d}/`);
   const refuse = (change, names, why) => {
     const r = cleanFeature();
     change(r);
