@@ -385,8 +385,40 @@ test('#636: on Codex, a typed team command is stopped at the prompt while the te
   const type = (prompt) => t.run(['role'], { hook_event_name: 'UserPromptSubmit', prompt }).stdout;
   assert.equal(type('$speckit-team add a sum'), '');
   t.put(t.user);
-  for (const c of ['$speckit-team add a sum', '$speckit-patch fix it', '  $speckit-triage 12']) { const o = JSON.parse(type(c)); assert.equal(o.decision, 'block', c); assert.match(o.reason, /two installs of the team/); }
-  for (const c of ['add a sum', 'what does $speckit-team do?', '$speckit-teams x']) assert.equal(type(c), '', c);
+  for (const c of ['$speckit-team add a sum', '$speckit-patch fix it', '  $speckit-triage 12', 'please run $speckit-team add a sum']) { const o = JSON.parse(type(c)); assert.equal(o.decision, 'block', c); assert.match(o.reason, /two installs of the team/); }
+  for (const c of ['add a sum', '$speckit-teams x', 'the /speckit-team command', 'a$speckit-team']) assert.equal(type(c), '', c);
+  // The user's folder is the one CODEX_HOME names, and a second name for one folder is one install.
+  const at = (home, prompt = '$speckit-team add a sum') => spawnSync(process.execPath, [t.hook, '--host', 'codex', 'role'], { cwd: t.repo.dir, encoding: 'utf8', env: { ...t.env, CODEX_HOME: home }, input: JSON.stringify({ cwd: t.repo.dir, session_id: 's1', hook_event_name: 'UserPromptSubmit', prompt }) }).stdout;
+  assert.equal(at(tmp()), '', 'the default folder is not read then'); assert.equal(at(t.dir), '');
+  const named = tmp('skih-codexhome-'); t.put(named);
+  assert.match(at(named), /two installs of the team/); assert.ok(at(named).includes(fwd(named)));
+});
+test('#636: Codex reads the skills in .agents too, so a team installed there for Antigravity is a second one on Codex', () => {
+  const agyInto = (t) => { const i = spawnSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'antigravity', '--antigravity-dir', path.join(t.repo.dir, '.agents')], { encoding: 'utf8', env: t.env }); assert.equal(i.status, 0, i.stderr); return i.stdout; };
+  const t = projectTeam('codex');
+  assert.match(agyInto(t), /NOTE: [^\n]*Codex reads [^\n]*\.agents/);
+  const said = t.run(['role'], { hook_event_name: 'UserPromptSubmit', prompt: '$speckit-team add a sum' }).stdout;
+  assert.match(said, /two installs of the team/); assert.ok(said.includes(`--host antigravity --antigravity-dir \\"${fwd(path.join(t.repo.dir, '.agents'))}\\" --uninstall`), said);
+  const c = t.check();
+  assert.equal(c.status, 1, c.stdout); assert.match(c.stdout, /two installs of the team/);
+  const again = spawnSync(process.execPath, [path.join(ROOT, 'install.mjs'), '--host', 'codex', '--codex-dir', t.dir], { encoding: 'utf8', env: t.env });
+  assert.match(again.stdout, /NOTE: [^\n]*\.agents[^\n]*also holds the team/);
+  // Antigravity reads no .codex.
+  const a = projectTeam('antigravity'); a.put(a.dir);
+  assert.equal(install(['--host', 'codex', '--codex-dir', path.join(a.repo.dir, '.codex')]).status, 0);
+  assert.doesNotMatch(a.check().stdout, /two installs/);
+});
+test('#636: in a linked worktree the committed copy of the running install is no second one', () => {
+  for (const host of ['codex', 'antigravity']) {
+    const t = projectTeam(host);
+    const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { cwd: t.repo.dir, encoding: 'utf8' });
+    g('add', '-A'); g('commit', '-qm', 'team');
+    const wt = path.join(tmp(), 'wt'); assert.equal(g('worktree', 'add', '-q', '-b', 'x', wt).status, 0);
+    const inWt = (args, input) => spawnSync(process.execPath, [t.hook, '--host', host, ...args], { cwd: wt, encoding: 'utf8', env: t.env, input: input && JSON.stringify({ cwd: wt, session_id: 's1', ...input }) });
+    inWt(['role'], { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `node "${fwd(t.hook)}" --host ${host} check team` } });
+    const c = inWt(['check', 'team']);
+    assert.equal(c.status, 0, c.stdout); assert.doesNotMatch(c.stdout, /two installs/);
+  }
 });
 test('#636: what the hook notes beside itself in a repository\'s install is no file of the repository, and uninstall takes it', () => {
   const t = projectTeam('codex');
@@ -424,7 +456,8 @@ test('#636: no role writes the files of a team installed in the repository, by a
   assert.equal(codex(path.join(r.dir, '.codex')).status, 0);
   const ask = (dir, rule, role, tool) => spawnSync(process.execPath, [path.join(dir, 'hooks', 'speckit-team.mjs'), 'scope', ...rule], { encoding: 'utf8',
     input: JSON.stringify({ cwd: r.dir, session_id: 's1', hook_event_name: 'PreToolUse', agent_type: role, agent_id: 'a1', ...tool }) }).stdout;
-  for (const [d, files] of [['.claude', ['hooks/speckit-team.mjs', 'settings.json', 'agents/implementer.md', 'skills/speckit-team/SKILL.md']], ['.codex', ['hooks/speckit-team.mjs', 'hooks.json', 'agents/implementer.toml', 'hooks/speckit-roles.json']]]) {
+  assert.equal(agyInstall(path.join(r.dir, '.agents')).status, 0);
+  for (const [d, files] of [['.agents', ['hooks/speckit-team.mjs', 'hooks.json', 'agents/implementer.md', 'agents/implementer-hooks.json', 'skills/speckit-team/FULL.md']], ['.claude', ['hooks/speckit-team.mjs', 'settings.json', 'agents/implementer.md', 'skills/speckit-team/SKILL.md']], ['.codex', ['hooks/speckit-team.mjs', 'hooks.json', 'agents/implementer.toml', 'hooks/speckit-roles.json']]]) {
     const dir = path.join(r.dir, d);
     for (const f of files) {
       for (const [rule, role] of [[['no-tests'], 'implementer'], [['only', 'specs/', `${d}/`], 'architect']]) assert.match(ask(dir, rule, role, { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), /belongs to the installed agent team/, `${role} ${d}/${f}`);
@@ -432,13 +465,13 @@ test('#636: no role writes the files of a team installed in the repository, by a
     }
     const sh = (command) => ask(dir, ['no-tests'], 'implementer', { tool_name: 'Bash', tool_input: { command } });
     // A folder that holds them, a pattern in it, and a file of them that git ignores.
-    for (const c of [`rm -rf ${d}`, `rm -rf ${d}/hooks`, `rm -r ${d}/skills/speckit-team`, `mv ${d}/agents old`, `rm ${d}/hooks/*`, `rm ${d}/agents/impl*`, `echo {} > ${d}/hooks/speckit-agents.starts/a1.json`]) assert.match(sh(c), /belongs to the installed agent team/, c);
+    for (const c of [`rm -rf ${d}`, `rm -rf ${d}/hooks`, `rm -r ${d}/skills/speckit-team`, `mv ${d}/agents old`, `rm ${d}/hooks/*`, `rm ${d}/agents/impl*`, `rm ${d}/skills/*/SKILL.md`, `rm ${d}/hooks/*/a1.json`, `rm ${d}/hooks/[]s]peckit-team.mjs`, `rm ${d}/hooks/[[:alpha:]]peckit-team.mjs`, `echo {} > ${d}/hooks/speckit-agents.starts/a1.json`]) assert.match(sh(c), /belongs to the installed agent team/, c);
     fs.writeFileSync(path.join(r.dir, '.gitignore'), `${d}/\n`);
     assert.match(sh(`rm ${d}/hooks/speckit-team.mjs`), /belongs to the installed agent team/, `${d} ignored by git`);
     fs.rmSync(path.join(r.dir, '.gitignore'));
-    for (const c of [`rm -rf ${d}/commands`, `rm -rf ${d}/skills/mine`, 'rm -rf build', 'rm *.log', `mkdir -p ${d}/skills/mine`]) assert.equal(sh(c), '', c);
+    for (const c of [`rm -rf ${d}/commands`, `rm -rf ${d}/skills/mine`, 'rm -rf build', 'rm *.log', 'rm */notes.log', `rm ${d}/*/notes.md`, 'mkdir -p .', 'cp -r lib/. .', 'git restore .', `mkdir -p ${d}/skills/mine`]) assert.equal(sh(c), '', c);
     if (d === '.codex') assert.match(sh(`echo x > ${d}/config.toml`), /belongs to the installed agent team/);
-    for (const f of ['skills/mine/SKILL.md', 'agents/mine.md', 'commands/x.md']) assert.equal(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), '', `${d}/${f}`);
+    for (const f of ['skills/mine/SKILL.md', 'agents/mine.md', 'agents/mine-hooks.json', 'commands/x.md']) assert.equal(ask(dir, ['no-tests'], 'implementer', { tool_name: 'Write', tool_input: { file_path: path.join(dir, f), content: 'x' } }), '', `${d}/${f}`);
   }
 });
 test('#636: a role that changed the installed team by a way the hook could not read is sent back at its stop', () => {
@@ -814,14 +847,16 @@ test('011 T033 FR-020: on Antigravity, check launch passes only when the launche
   assert.equal(t.launch('security-reviewer', noPhase).decision, 'deny');
   assert.equal(t.check('launch').status, 0);
   // A launch whose note was never laid (the always-on hook did not run) is not vouched for by an earlier one's.
-  const f1 = path.join(t.launched, 'root1', 'asked-product-owner.json'); const fresh1 = fs.readFileSync(f1, 'utf8');
+  const askedAt = (at) => { for (const n of fs.readdirSync(path.join(t.launched, 'root1')).filter((f) => f.startsWith('asked-'))) {
+    const f = path.join(t.launched, 'root1', n); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), at: new Date(at).toISOString() }));
+  } };
   for (const at of [Date.now() - 3 * 60_000, Date.now() + 60_000]) {
-    fs.writeFileSync(f1, JSON.stringify({ ...JSON.parse(fresh1), at: new Date(at).toISOString() }));
+    askedAt(at);
     const stale = t.check('launch');
     assert.equal(stale.status, 1, stale.out);
     assert.match(stale.out, /no launch of a team role in the last 2 minutes/);
   }
-  fs.writeFileSync(f1, fresh1);
+  t.launch('product-owner'); t.start('product-owner', 'c5');
   // Two sessions that launched just now cannot be told apart by a command with no payload.
   t.launch('product-owner', { conversationId: 'root2', rootConversationId: 'root2' });
   t.start('product-owner', 'c4', { rootConversationId: 'root2' });
@@ -829,12 +864,32 @@ test('011 T033 FR-020: on Antigravity, check launch passes only when the launche
   assert.equal(two.status, 1);
   assert.match(two.out, /two sessions/);
   // An older one is over.
-  const old = new Date(Date.now() - 11 * 60_000).toISOString();
-  const asked = path.join(t.launched, 'root1', 'asked-product-owner.json');
-  fs.writeFileSync(asked, JSON.stringify({ ...JSON.parse(fs.readFileSync(asked, 'utf8')), at: old }));
+  askedAt(Date.now() - 11 * 60_000);
   assert.equal(t.check('launch').status, 0);
 });
 
+test('#635: on Antigravity, two launches of one role in one message need a record each, and the launch prompt says it runs in a worktree', () => {
+  const t = agyTeam();
+  t.launch('product-owner'); t.launch('product-owner');
+  t.start('product-owner', 'w1');
+  const one = t.check('launch');
+  assert.equal(one.status, 1, 'the second one runs with no hooks');
+  assert.match(one.out, /product-owner/);
+  t.start('product-owner', 'w2');
+  const both = t.check('launch');
+  assert.equal(both.status, 0, both.out);
+});
+test('#635: Antigravity builds [P] slices side by side in workspaces of their own, and Codex says it cannot', () => {
+  const dir = path.join(tmp(), 'agy side'); assert.equal(agyInstall(dir).status, 0);
+  const agy = read(dir, 'skills/speckit-team/SKILL.md'); const note = agy.slice(agy.indexOf('## On Antigravity'));
+  assert.match(note, /`--side-by-side`[^\n]*`Workspace: "branch"`/);
+  assert.match(note, /git worktree list/);
+  assert.match(note, /until every one of them has reported/);
+  assert.match(note, /test-writers of those slices one after another/, 'seen 2026-12-23: two in one folder lost a tick');
+  assert.doesNotMatch(note, /`--side-by-side` was typed, say in one line that it is not available/);
+  const cdir = path.join(tmp(), 'codex side'); assert.equal(codex(cdir).status, 0);
+  assert.match(read(cdir, 'skills/speckit-team/SKILL.md'), /`--side-by-side` was typed, say in one line that it is not available on Codex/);
+});
 test('011 T033: check launch is Antigravity\'s, and the records of a session long over are cleared', () => {
   const c = codexTeam();
   const r = spawnSync(process.execPath, [c.hook, '--host', 'codex', 'check', 'launch'], { cwd: c.repo.dir, encoding: 'utf8' });

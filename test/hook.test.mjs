@@ -908,7 +908,13 @@ test('scope on Bash (#638): a process id before a quote, a case in a subshell, a
   for (const command of ["git commit -m \"$(cat <<'EOF'\nfix: it's done :)\n\nEOF\n)\"", "echo \"$(cat <<EOF\nan apostrophe's (\nEOF\n)\""]) assert.doesNotMatch(why(command), /too involved/, command);
   // One that never closes is unread, and so is a case with no esac.
   for (const command of [`echo $(ls; rm ${T}`, `cat <(ls; rm ${T}`, 'case x in a) ls']) assert.match(why(command), /too involved to read/, command);
-  assert.match(why(`bash <<< 'echo $(ls'; ls`), /too involved to read/);
+  for (const c of [`bash <<< 'echo $(ls'; ls`, `cat <<< 'rm x; echo $(' | bash`, `cat <<< 'a $(' && ls\n<<< 'echo $(' bash`]) assert.match(why(c), /too involved to read/, c);
+  assert.doesNotMatch(why(`cat <<< 'it $(' | wc -l\nbash test/a.sh`), /too involved/);
+  // From the second review: words that only look like the shell's own.
+  for (const command of [`read -p "PWD" x; rm "$PWD/${T}"`, `(case a\nin a) cd test;; esac); rm ${T}`, `x=; (cd test; case $x in "") ls;; esac; rm ../${T})`, `for f in ${T} test/a.js; do rm $f; done`, `for d in src/main test; do for f in x App.java; do rm $d/$f; done; done`, `git commit -m "$(cat <<'EOF'\nfix: x (case 3 in the spec)\nEOF\n)"; rm ${T}`,
+    `env -C test bash <<EOF\n$(rm ${T})\nEOF`]) named(command);
+  passes('for f in a b; do rm test/$f.test.js; done');
+  passes(`f=${T}; for f in test/a.test.js test/b.test.js; do rm $f; done`);
   // A quoted number is a word, and no file descriptor; what it left behind quotes nothing.
   for (const command of [`(cd test; case x in x) a=('b') ;; esac); rm ${T}`]) named(command);
   assert.match(why('rm "2">/dev/null'), /(^|\s)2 is production code/);
@@ -1307,6 +1313,18 @@ test('a PASS on files edited during the audit does not open the gate', () => {
   assert.ok(gateOpen(dir));
 });
 
+// The real run on Antigravity, 2026-12-23: a role there writes a whole file back, and its tick of the stub task came
+// without the file's last newline. The audit was void, both test-writers were refused, and spec-auditor ran again.
+test('a last newline lost or doubled when a task is ticked keeps the audit valid; a changed line does not', () => {
+  const { dir } = repo();
+  const f = path.join(dir, FEAT, 'tasks.md'); const was = fs.readFileSync(f, 'utf8').replace(/\n*$/, '');
+  fs.writeFileSync(f, `${was}\n`);
+  assert.match(pass(dir).systemMessage, /PASS/);
+  const tool = { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: {} };
+  for (const end of ['', '\n\n', '\r\n']) { fs.writeFileSync(f, was.replace('- [ ]', '- [x]') + end); assert.equal(run(dir, ['gate'], tool), null, JSON.stringify(end)); }
+  fs.writeFileSync(f, `${was} more\n`);
+  assert.ok(run(dir, ['gate'], tool), 'a changed line is a change');
+});
 test('ticking a task during the audit does not make its verdict stale', () => {
   const { dir, write: w } = repo();
   readAs(dir, 'aud1');

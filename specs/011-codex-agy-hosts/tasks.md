@@ -314,7 +314,7 @@ Antigravity payloads, in CI; the written live check on a real login.
   FR-024 (No test: docs)): README.md as in T026, with Antigravity called experimental; `docs/hosts.md`
   "Antigravity live check" with its steps (quickstart.md) and the measured cost of a role's wait (US4-6);
   CLAUDE.md; `install.mjs --help`.
-- [ ] T036 [US4] Run the live check and one real-model `$speckit-team` run on Antigravity, after the
+- [x] T036 [US4] Run the live check and one real-model `$speckit-team` run on Antigravity, after the
   owner confirms the cost; record the version, the date and the result in `docs/hosts.md` and
   `docs/live-results.md` (FR-021 (No test: a recorded run), SC-007 (No test: a recorded run)).
 

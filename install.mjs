@@ -799,7 +799,8 @@ This skill was written for Claude Code. On Antigravity, read it with these diffe
 - \`$ARGUMENTS\` is what the user typed after the command.
 - Launch a role with \`invoke_subagent\`: \`TypeName\` is the role's name (\`product-owner\`, \`architect\` and so on) and \`Prompt\` is the launch prompt the step describes, its \`Team:\`, \`Unbuilt:\`, \`Project:\` and \`Module:\` lines included. Your next call, in the same turn, is \`node "${hookFile}" --host antigravity check launch\`: if it exits 1, the role runs with no guardrail, so stop it, show the output and end the run.
 - After that check, say in one line which role runs and end your turn: its report comes as a message that wakes you. Do not poll it, and do nothing else while it runs. When it goes idle the host sends its last text once more: a report you have already acted on is not a second one.
-- One role at a time, also where a step launches two in one message. \`--side-by-side\`, worktree isolation, \`run_in_background\`, fork subagents and \`SubagentHandback\` are Claude Code's: skip the sentences about them, and if \`--side-by-side\` was typed, say in one line that it is not available on Antigravity and build one slice at a time.
+- One role at a time, also where a step launches two in one message, except for \`--side-by-side\` below. \`run_in_background\`, fork subagents and \`SubagentHandback\` are Claude Code's: skip the sentences about them.
+- With \`--side-by-side\`, launch the test-writers of those slices one after another: they share one folder, \`write_file\` replaces a whole file, and two at once lose each other's ticks in \`tasks.md\`. Launch the implementers in one turn, each with \`Workspace: "branch"\` where the step says \`isolation: "worktree"\`, then \`check launch\` once for all of them, and wait until every one of them has reported before you go on. No result names \`worktreePath\` or \`worktreeBranch\`: \`git worktree list\` shows both, with the agent's \`Role\` in the name, so give each slice's agent a \`Role\` of its own. These worktrees are outside the repository. Remove only those of this round.
 - \`--team skill-agents\` and \`--team hybrid\` are not available on Antigravity: say so in one line and stop.
 - Where a step says AskUserQuestion, ask in plain text: each question with its options as a numbered list, the recommended one first; then end your turn and wait for the answer.
 - The first step's \`check\` also says whether the team's files on Antigravity are the installed ones. If it exits 1, show its output and stop: nothing may be launched. Show its \`weaker:\` and \`newer:\` lines to the user once, before the first launch.
@@ -1125,7 +1126,12 @@ function installHost() {
   }
   for (const [cmd, why] of [['git', 'required by every hook'], agy ? ['agy', 'Antigravity CLI itself'] : ['codex', 'Codex CLI itself']].filter(([cmd]) => !have(cmd))) console.log(`WARNING: \`${cmd}\` not found on PATH (${why}).`);
   if (inRepo && !agy) console.log(`NOTE: this is one repository's install: Codex loads its agents and hooks only once it trusts the project, and asks when codex starts there.`);
-  if (inRepo && (read(path.join(userDir, 'skills', 'speckit-team', 'SKILL.md')) ?? '').includes(MARKER)) {
+  const holdsTeam = (d) => (read(path.join(d, 'skills', 'speckit-team', 'SKILL.md')) ?? '').includes(MARKER);
+  // Codex reads the skills in a repository's .agents too, which is where Antigravity's install goes.
+  const agents = path.join(path.dirname(dir), '.agents');
+  if (inRepo && agy) console.log(`NOTE: Codex reads the skills in ${slash(dir)} too. In this repository it then has this team's skill without its guardrails, or, with a team of its own installed, gives the model neither copy. Use Codex here only without this install: Antigravity's own folder, ${slash(userDir)}, is not read by it.`);
+  if (inRepo && !agy && holdsTeam(agents)) console.log(`NOTE: ${slash(agents)} also holds the team, for Antigravity, and Codex reads its skills: a typed team command then gets neither copy, and the hook stops it. Take one out: node install.mjs --host antigravity --antigravity-dir "${slash(agents)}" --uninstall.`);
+  if (inRepo && holdsTeam(userDir)) {
     console.log(`NOTE: ${slash(userDir)} also holds the team, so this repository has two (#636). ${agy ? 'Of two different builds, the first step stops the run.' : 'Codex then gives the model neither copy of a typed team command, and the hook stops it.'} `
       + `Keep one: node install.mjs --host ${host} --${host}-dir "${slash(dir)}" --uninstall, or the same with "${slash(userDir)}".`);
   }

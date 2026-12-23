@@ -275,6 +275,18 @@ test('#634: on Codex, a role installed with --models sends its requests on the m
   }
 });
 
+// #635: slices built side by side need a folder per implementer. When this fails because Codex learned to take one,
+// --side-by-side can be offered there.
+test('#635: on Codex, a launch that names a folder starts the role in the session\'s folder all the same', { skip: noCodex, timeout: 240_000 }, async () => {
+  const s = setup(); recordPass(s);
+  const other = path.join(path.dirname(s.repo), 'slice');
+  git(s.repo, 'worktree', 'add', '-q', '-b', 'slice', other);
+  const { requests } = await session(s, { [MAIN]: [launch('implementer', 'e2e folder', { cwd: other, workdir: other }), waitFor(), say('done')], 'e2e folder': [shell('node -p "process.cwd()"'), say('RESULT: RED')] });
+  const spawn = JSON.stringify(requests[MAIN][0].tools.find((x) => x.name === 'multi_agent_v1').tools.find((x) => x.name === 'spawn_agent').parameters.properties);
+  assert.doesNotMatch(spawn, /"(cwd|workdir|working_directory|isolation|workspace)":/i);
+  const said = JSON.stringify(requests['e2e folder'][1].input.at(-1).output);
+  assert.match(said, /repo\\\\n|repo\\n/); assert.doesNotMatch(said, /slice/);
+});
 // #636: a team installed in the repository. Codex loads its agents and hooks when the project is trusted, and neither when
 // it is not, though the skill is there either way: its first step, `check`, is what stops such a run.
 test('#636: on Codex, a team installed in the repository holds its roles when the project is trusted, and none of it runs when it is not', { skip: noCodex, timeout: 330_000 }, async () => {

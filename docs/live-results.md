@@ -94,6 +94,23 @@ Setup: a scratch Spec Kit repo with `.specify/projects/demo/` holding `instructi
 
 ## The team and the fast track
 
+### The whole team on Antigravity, side by side (011 T036, #635), 2026-12-23
+
+One run, Antigravity CLI 1.6.3 on Windows 11, `gemini-4-hydrogen-low`, on the plan of the Google account signed in to `agy`: 333 s,
+96,079 input, 919,284 cached and 8,011 output tokens as `agy` reports them for the main session. Headless
+(`agy -p "/speckit-team --yes --side-by-side <request>"`), in the full-run fixture's repository with the team installed in its
+`.agents/`; the request was `sum()` in `src/math.js` and `capitalize()` in a new `src/text.js`. No recorded price.
+
+| Check | Result |
+|---|---|
+| The pipeline | Every role of the full team ran: spec, plan, audit `PASS`, stub, both test-writers `RED`, both implementers `GREEN`, spec-gatekeeper `APPROVED`. All 5 tasks ticked; `npm test`, run again by hand, 10 of 10 |
+| Side by side | The two implementers ran at once, each in a worktree under `~/.gemini/antigravity-cli/worktrees/` with a commit on its own branch; the main session merged both and removed worktrees and branches |
+| #596, tests not committed | Seen refusing with a real model for the first time: both implementer launches were denied, the main session committed the two test files and launched again |
+| **A second audit for nothing** | The stub implementer ticked its task by writing `tasks.md` whole, without its last newline. The audit went void and both test-writers were refused; spec-auditor passed it again. Fixed: a last newline counts for nothing in the audit's fingerprint |
+| **A tick lost** | Both test-writers wrote `tasks.md` at once, and the second write took T002's tick back; the main session ticked it at the merge. Fixed: on Antigravity the test-writers of a side-by-side round go one after another. Not run again with a model |
+
+One run, so it shows that the path works and not how often.
+
 <details>
 <summary><b>2026-12-23</b>: Claude Code 2.1.357, Windows 11: what a session does after the hook refuses implementer over uncommitted tests (#596), and `--security` with spec questions (#625)</summary>
 
