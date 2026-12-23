@@ -617,7 +617,7 @@ test('011 T031 FR-001 FR-002 FR-005 US4-1: --host antigravity writes the nine ag
     assert.deepEqual(agyJson(dir, `agents/${role}-hooks.json`), { 'speckit-agents': { SessionStart: [one], PreToolUse: [{ matcher: '*', hooks: [one] }], Stop: [one] } }, role);
   }
   const always = { type: 'command', command: `node "${hook}" --host antigravity role`, timeout: 120 };
-  assert.deepEqual(agyJson(dir, 'hooks.json'), { 'speckit-agents': { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [always] }], PreInvocation: [always] } }, 'FR-017: nothing that matches another tool');
+  assert.deepEqual(agyJson(dir, 'hooks.json'), { 'speckit-agents': { PreToolUse: [{ matcher: 'invoke_subagent', hooks: [always] }], PostToolUse: [{ matcher: 'invoke_subagent', hooks: [always] }], PreInvocation: [always] } }, 'FR-017: nothing that matches another tool');
   for (const f of ['speckit-team.mjs', 'speckit-drift.mjs', 'speckit-hosts.mjs']) assert.match(read(dir, `hooks/${f}`), STAMP, f);
   assert.deepEqual(agyJson(dir, 'hooks/speckit-roles.json').roles, m.roles);
   const rec = agyJson(dir, 'hooks/speckit-agents.install.json');
@@ -895,23 +895,36 @@ test('#635: on Antigravity, two launches of one role in one message need a recor
   e.launch('product-owner'); back(60); e.launch('product-owner'); e.start('product-owner', 'v1');
   assert.equal(e.check('launch').status, 0, 'one start for the launch of this step');
 });
-test('#641: on Antigravity, a launch the host refused and the model repeated at once needs one start, not two', () => {
-  const launch = (t, more = {}) => t.launch('product-owner', { toolCall: { name: 'invoke_subagent', args: { TypeName: 'product-owner', Prompt: 'Idea: x', Role: 'r', ...more } } });
+test('#641: on Antigravity, a launch the host refused needs no start, and one it accepted needs its own', () => {
+  const call = (id, more = {}) => ({ toolCall: { id, name: 'invoke_subagent', args: { TypeName: 'product-owner', Prompt: 'Idea: x', Role: 'r', ...more } } });
+  const launch = (t, id, more) => t.launch('product-owner', call(id, more));
+  // What agy 1.6.3 sends when a launch returns: a refused one has its reason in `error` and no result.
+  const back = (t, id, p) => t.fire(null, { hookEventName: 'PostToolUse', error: '', result: '', ...call(id), ...p });
+  const refused = { error: 'subagent "product-owner" not found or not allowed to be invoked' }; const accepted = { result: 'Created the following subagent:\n{}' };
   const t = agyTeam();
-  launch(t); launch(t, { Role: 'again' });
-  assert.equal(t.check('launch').status, 1, 'no start at all');
+  launch(t, 'call_1'); assert.deepEqual(back(t, 'call_1', refused), {});
+  const none = t.check('launch');
+  assert.equal(none.status, 1, 'the only launch was refused');
+  assert.match(none.out, /the launch was refused/);
+  launch(t, 'call_2', { Workspace: 'branch' }); back(t, 'call_2', accepted);
+  assert.equal(t.check('launch').status, 1, 'accepted, and no start');
   t.start('product-owner', 'c1');
   const once = t.check('launch');
   assert.equal(once.status, 0, once.out);
-  // Launched again after a start, it is another run and needs its own.
-  launch(t);
-  assert.equal(t.check('launch').status, 1, 'the start is older than the launch');
-  // In another workspace it is another launch: a worktree may hold no team.
+  // Launched again after its start and refused: the start before it still stands.
+  launch(t, 'call_3'); back(t, 'call_3', refused);
+  assert.equal(t.check('launch').status, 0, 'the refused one is over');
+  // The same launch twice, both accepted: one of them runs with no hooks.
   const w = agyTeam();
-  launch(w); launch(w, { Workspace: 'branch' }); w.start('product-owner', 'c1');
-  assert.equal(w.check('launch').status, 1, 'one of the two has no start');
+  launch(w, 'call_1'); back(w, 'call_1', accepted); launch(w, 'call_2'); back(w, 'call_2', accepted); w.start('product-owner', 'c1');
+  assert.equal(w.check('launch').status, 1, 'two accepted, one start');
   w.start('product-owner', 'c2');
   assert.equal(w.check('launch').status, 0);
+  // With no word of a refusal, or with one beside a result, each launch counts.
+  for (const p of [null, { ...refused, ...accepted }]) { const u = agyTeam(); launch(u, 'call_1'); if (p) back(u, 'call_1', p); launch(u, 'call_2'); u.start('product-owner', 'c1'); assert.equal(u.check('launch').status, 1, JSON.stringify(p)); }
+  // An id that is no file name still leaves a note, and takes no other file.
+  const o = agyTeam(); launch(o, '../../x'); back(o, '../../x', refused);
+  assert.equal(fs.readdirSync(path.join(o.launched, 'root1')).length, 1);
 });
 test('#635: Antigravity builds [P] slices side by side in workspaces of their own, and Codex says it cannot', () => {
   const dir = path.join(tmp(), 'agy side'); assert.equal(agyInstall(dir).status, 0);

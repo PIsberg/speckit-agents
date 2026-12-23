@@ -66,12 +66,10 @@ cannot be read is judged as typed. Steps a hook injected (`SYSTEM_SDK`) after th
 
 ## Launch records (Antigravity): `.git/speckit-team/launched/<root conversation id>/`
 
-`asked-<role>.json`, written by the always-on `invoke_subagent` entry, and `<conversation id>.json`, written by that role's own
+`asked-<role>.<call id>.<pid>.json`, written by the always-on `invoke_subagent` entry and removed when that call returns refused by the host (R34, #641), and `<conversation id>.json`, written by that role's own
 `SessionStart` hook; both `{ "role": "<role>", "build": "<build>", "at": "<ISO time>" }`. `check launch` passes only when every
 role asked for has a record of its own hooks, of this build and not older than the asking: a hook that fails there fails
-without a sign (R21), so the always-on entry's record alone proves nothing about the role's. The asking also has `ask`, a hash of
-the launch's prompt and workspace: of the same one asked for again within 15 s only the last needs a record (#641).
-The asking is written only for a launch no gate refused, and one older than 2 minutes, or of another build, is no launch.
+without a sign (R21), so the always-on entry's record alone proves nothing about the role's.The asking is written only for a launch no gate refused, and one older than 2 minutes, or of another build, is no launch.
 `check launch` is a shell command with no payload: it reads the folder with the newest `asked-*` record, and when two folders
 have one from the last 10 minutes (two sessions in one repository) it exits 1 and says why, the safe reading. The skill
 runs it straight after each launch, in the same turn, and it waits up to 20 s for the role's record. A role whose hooks

@@ -211,7 +211,7 @@ function agyTool(raw, parent, platform) {
     return text(args.Path) ? out : { ...out, host_unreadable: `the path of a ${name} call` };
   }
   if (name === 'invoke_subagent') {
-    const out = { ...id, tool_name: 'Agent', tool_input: { subagent_type: args.TypeName, prompt: typeof args.Prompt === 'string' ? args.Prompt : '', description: args.Role, ...(text(args.Workspace) ? { workspace: args.Workspace } : {}) } };
+    const out = { ...id, tool_name: 'Agent', tool_input: { subagent_type: args.TypeName, prompt: typeof args.Prompt === 'string' ? args.Prompt : '', description: args.Role } };
     return text(args.TypeName) ? out : { ...out, tool_input: { raw: JSON.stringify(args) }, host_unreadable: 'the agent an invoke_subagent call names' };
   }
   // A message to the conversation that launched the role is its report, before the parent has it (R26).
@@ -251,6 +251,12 @@ function fromAntigravity(raw, platform, role) {
   }
   if (event === 'PreToolUse' || event === 'PostToolUse') {
     const tool = agyTool(raw, role ? session : null, platform);
+    // A launch's return is not where the role's work comes back (that is `relay` below), so it is no Agent call. One the
+    // host refused has its reason in `error` and no result (R34): `host_refused` takes back the note that it was asked for.
+    if (event === 'PostToolUse' && tool.tool_name === 'Agent') {
+      const refused = typeof raw.error === 'string' && raw.error !== '' && !raw.result;
+      return { ...base, tool_name: 'invoke_subagent', tool_input: tool.tool_input, tool_use_id: tool.tool_use_id, ...(refused ? { host_refused: true } : {}) };
+    }
     return { ...base, ...tool, ...(!role && tool.tool_name === 'Agent' ? turnOf(stepsOf(raw.transcriptPath)) : {}) };
   }
   if (!role && event === 'PreInvocation') {

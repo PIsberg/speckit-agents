@@ -111,7 +111,7 @@ versions pinned in one place (`package.json` `config`, `test/versions.test.mjs`)
   `--codex-dir` and `--antigravity-dir` for tests, as `--claude-dir`. One writer per host
   (contracts/hosts.md section 1), one install record per host, so uninstalling one leaves the others.
   Hook entries are merged into the host's hooks file by the entries' own text, the user's entries keeping
-  their bytes and order. On Antigravity the always-on group holds `PreToolUse` on `invoke_subagent` and
+  their bytes and order. On Antigravity the always-on group holds `PreToolUse` and `PostToolUse` on `invoke_subagent` and
   `PreInvocation`, nothing else (FR-017). A skill over 24,000 bytes is written as `FULL.md` beside a short `SKILL.md` (D5).
 - **Phase text and start context** (FR-025, FR-026). A role on a new host runs the `phase` command from its
   shell, and its note for that host says to stop and report when the command cannot run. The command reads

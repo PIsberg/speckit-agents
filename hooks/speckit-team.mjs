@@ -771,19 +771,28 @@ if (mode === 'role' && !inputProblem) {
   // that it was asked for, once nothing refused it; the role's own start leaves another. `check launch` compares them.
   if (hostEdge?.HOSTS[HOST].roleHooks && SESSION_ID.test(str(input.session_id) ?? '')) {
     const launching = event === 'PreToolUse' && !acting && input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
-    const noted = (name, role, more = {}) => {
-      const f = path.join(commonDir, 'speckit-team', 'launched', input.session_id, `${name}.json`);
-      fs.mkdirSync(path.dirname(f), { recursive: true });
-      fs.writeFileSync(f, JSON.stringify({ role, build: selfBuild, at: new Date().toISOString(), ...more }));
+    const notes = path.join(commonDir, 'speckit-team', 'launched', input.session_id);
+    const noted = (name, role) => {
+      fs.mkdirSync(notes, { recursive: true });
+      fs.writeFileSync(path.join(notes, `${name}.json`), JSON.stringify({ role, build: selfBuild, at: new Date().toISOString() }));
     };
+    // The launch by its call's id, so a return that says the host refused it takes back that note and no other (#641).
+    const callId = /^[\w-]{1,80}$/.test(str(input.tool_use_id) ?? '') ? input.tool_use_id : null;
+    const askedName = (role) => `asked-${role}.${callId ?? 'call'}.`;
+    if (event === 'PostToolUse' && !acting && input.host_refused === true && callId && teamAgents.includes(str(input.tool_input?.subagent_type))) {
+      try {
+        const mine = fs.readdirSync(notes).filter((n) => n.startsWith(askedName(input.tool_input.subagent_type))).map((n) => path.join(notes, n));
+        const [newest] = mine.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+        if (newest) fs.rmSync(newest);
+      } catch { /* the note stays, and check launch stops the run */ }
+    }
     if (launching && !teamAgents.includes(launching) && teamAgents.includes(launching.trim().toLowerCase())) {
       deny(`speckit-team: launch the agent by its own name, ${launching.trim().toLowerCase()}: under another spelling its start cannot be told from another role's.`);
     }
     if (teamAgents.includes(launching)) {
       const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
       if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (${reinstallHere()}) and run this again.`);
-      const ask = createHash('sha256').update(JSON.stringify([input.tool_input.prompt, input.tool_input.workspace ?? null])).digest('hex').slice(0, 16);
-      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}.${process.pid}`, launching, { ask }); } catch { /* check launch then finds none it can use, and stops the run */ } } });
+      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`${askedName(launching)}${process.pid}`, launching); } catch { /* check launch then finds none it can use, and stops the run */ } } });
     }
     if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
       try { noted(keyOf(agentId), acting); } catch { /* the same */ }
@@ -2313,10 +2322,7 @@ function checkLaunch(build) {
       const asks = recent.filter((a) => a.role === role); const own = starts.filter((r) => r.role === role).sort((a, b) => b.t - a.t);
       // Launched in one step (each within 15 s of the next, #635), each needs a start of its own; an earlier step is over.
       const step = asks.findIndex((a, i) => i > 0 && asks[i - 1].t - a.t >= 15_000);
-      // The same launch again (its prompt and workspace, #641) is one the host refused and the model repeated: it loads the
-      // same hooks files, so a start since the last of them answers for all.
-      const now = asks.slice(0, step < 0 ? undefined : step); const each = now.filter((a, i) => !a.ask || !now.slice(0, i).some((b) => b.ask === a.ask));
-      return each.some((a, i) => !(own[i]?.t >= a.t));
+      return asks.slice(0, step < 0 ? undefined : step).some((a, i) => !(own[i]?.t >= a.t));
     });
     if (!missing.length || Date.now() >= until) break;
     pause(200);
