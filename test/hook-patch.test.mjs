@@ -518,12 +518,40 @@ test('patch: other forges, obfuscated git words, aliases, publishing and its own
     'echo "it" "push"', 'X=1 npm test', 'npm run build', 'grep -rn publish src', 'cat package.json',
     'git log $(git rev-parse HEAD) --oneline', 'git diff `git merge-base HEAD main`',
     // Input the shell reading cannot make sense of gets no deny and, above all, no crash.
-    '/usr/bin/g[ push', "echo 'unterminated", 'echo $(( 1 + 2 )) ${', 'echo {{,}']) {
+    '/usr/bin/g[ push', "echo 'unterminated", 'echo {{,}']) {
     const out = bash(dir, command);
     assert.equal(out, null, `${command}: expected null, got ${JSON.stringify(out)}`);
   }
   for (const command of ['git branch x', 'git branch -D x', 'git branch -m y', 'git branch --show-current && git branch x']) {
     assert.match(why(bash(dir, command)), /may not run git branch/, command);
+  }
+});
+
+// A command that is not read to its end is refused, as scope refuses it, not let through.
+test('patch (#632): a command the hook cannot read to its end is refused', () => {
+  const { dir } = cmdRepo();
+  assert.match(why(bash(dir, 'echo ${; rm -rf .g*')) ?? 'allowed', /may not run a command the hook could not read/);
+});
+
+// #632: the run's record was protected by its path in the command's text, and git's options as they are spelled out.
+test('patch (#632): the git directory is protected however a command reaches it, and git resets by their short forms', () => {
+  const { dir } = cmdRepo();
+  for (const command of ['cd .git && rm -rf speckit-team', 'rm -rf .git/speck*', 'rm -rf .git', 'rm -rf .gi?', 'rm -rf .*', 'find .git -name "speckit*" -exec rm -r {} +',
+    'D=.git; rm -rf $D/hooks', 'rm -rf $PWD/.git/speckit-team', 'echo x > "$PWD/.git/config"', 'echo x > .git/config', 'git config -f .git/config a.b c',
+    'find . -name "speckit-team" -exec rm -rf {} +', 'find . -delete', 'find . -name "*.json" -delete', 'find . -path "*speckit*" -print0 | xargs -0 rm -rf', 'find . -iname "SPECKIT*" -exec rm -r {} +', 'find . -name "*.tmp" -o -type f -delete',
+    'find . -not -path "./.git/hooks/*" -delete', 'find . -not -name .git -delete', 'find . -not -path "./.git/*" -o -delete', 'find . -name "*.sample" -delete', 'find . -name "*.tmp" -delete', 'find . -not -path "./.git/*" -name x -delete', 'find -delete', 'a=(x \\\n# it\'s\n); rm -rf .g*; echo \')\'', 'git config --c -f core.hooksPath x', 'git config --global --no-global core.hooksPath x', 'git config -f a.ini --no-file core.hooksPath x',
+    "a=($'it\\'s' b); rm -rf .g*; echo 'x'", 'a=(${x:- #} b); rm -rf .g*\n)', '(cd src; ls)# )\nrm -rf .g*', 'cd src && find .. -name x -delete', 'find -L . -name x -delete', 'rm -rf "$(git rev-parse --git-dir)/speckit-team"', 'cd $(git rev-parse --git-common-dir); rm -rf speckit-team', 'git rev-parse --git-dir | xargs rm -rf', 'cd "$(git rev-parse --show-toplevel)" && rm -rf .g*/speckit-team', 'a=(x\\ #); rm -rf .g*\n b)',
+    'git config --comment -f .git/config a.b c', 'git config -zf .git/config a.b c', 'git config core.hooksPath -f', "a=( # it's\n b ); rm -rf .g*", 'git config core.hooksPath x', 'if true; then rm -rf .git; fi', 'cd src; rm -rf ../.git/*']) {
+    assert.match(why(bash(dir, command)) ?? 'allowed', /may not run (a command (that writes in the git directory|on the fast track's state)|a find that starts above the git directory)/, command);
+  }
+  for (const [command, name] of [['git reset --har HEAD~1', 'git reset --hard'], ['git reset --h', 'git reset --hard'], ['X=--hard; git reset $X', 'git reset --hard'], ['git reset --merge', 'git reset --merge'],
+    ['git reset $(echo --hard)', 'git reset with a word known only at run time'], ['git checkout-index -f -a', 'git checkout-index'],
+    ['git read-tree -u --reset HEAD', 'git read-tree'], ['git restore --pathspec-fro=x', 'git restore --pathspec-from-file'],
+    ['git checkout --pathspec-from-file=x --', 'git checkout --pathspec-from-file'], ['P=.; git restore $P', 'git restore .'], ['git restore $(git diff --name-only)', 'git restore']]) {
+    assert.match(why(bash(dir, command)) ?? 'allowed', new RegExp('may not run ' + esc(name)), command);
+  }
+  for (const command of ['cat .git/HEAD', 'git config --get user.name', 'echo x > .gitignore', 'rm -f src/x*', 'find src -name "*.tmp" -delete', 'find ./src test -name "*.orig" -delete', 'find . -type f | xargs grep -l TODO', 'cd src && find . -name "*.orig" -delete', 'cd "$(git rev-parse --show-toplevel)" && rm -f src/a.orig', 'cd "$(git rev-parse --show-toplevel)/src" && find . -name "*.orig" -delete', 'git config -f settings.ini a.b c', "a=( # it's\n b ); echo ok", 'mkdir -p src/new && cp src/a.js src/new/']) {
+    assert.equal(bash(dir, command), null, command);
   }
 });
 

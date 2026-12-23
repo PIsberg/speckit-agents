@@ -813,6 +813,88 @@ test('scope none on Bash (#209): a read-only agent runs checks but writes nothin
   assert.match(msg(run(dir, ro, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: ['rm', 'x'] } })), /tool_input\.command is (an array|object)/);
 });
 
+// #632: the command after a word of the shell's own (then, do, !) was read as an argument of that word; $(( and ((
+// were skipped unread, also where the shell runs them as commands; an apostrophe in double quotes hid the rest.
+test('scope on Bash (#632): a write is read after then, do and !, in (( )) and ${ }, and past an apostrophe in double quotes', () => {
+  const { dir } = repo();
+  const tests = ['scope', 'tests'];
+  const who = { agent_type: 'test-writer' };
+  const T = 'src/main/App.java';
+  for (const command of [
+    `if true; then cp a.txt ${T}; fi`, `if cp a.txt ${T}; then echo x; fi`, `if false; then :; elif true; then rm ${T}; else :; fi`,
+    `if false; then :; else rm ${T}; fi`, `for x in 1; do sed -i s/a/b/ ${T}; done`, `while true; do rm ${T}; break; done`,
+    `! cp a.txt ${T}`, `if true; then ! env A=1 cp a.txt ${T}; fi`, `if true; then f=${T}; cp a.txt $f; fi`,
+    `if true; then for f in ${T}; do rm $f; done; fi`, `if true; then bash <<EOF\nrm ${T}\nEOF\nfi`,
+    `((cp a.txt ${T}) )`, `echo $((cp a.txt ${T}) )`, `echo $(( $(rm ${T}; echo 1) + 1 ))`, `(( x = $(rm ${T}; echo 1) ))`,
+    `echo $(( \`rm ${T}\` + 1 ))`, `cat <<EOF\n$(( $(rm ${T}) + 1 ))\nEOF`,
+    `echo \${x:-$(rm ${T})}`, `echo "\${x:-$(rm ${T})}"`, `cat <<< "$(rm ${T})"`,
+    `echo \${x:-"it's"}; cp a.txt '${T}'`, `a=("it's" b); cp a.txt '${T}'`, `echo "\${x:-it's}"; cp a.txt '${T}'`,
+    `echo $(echo "it's"); cp a.txt '${T}'`,
+  ]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
+  }
+  for (const command of ['if [[ a > b ]]; then echo x; fi', 'if ((2 > 1)); then echo x; fi', 'for ((i=9; i>1; i--)); do echo $i; done',
+    'while (( n > 1 )); do n=$((n-1)); done', 'if npm test; then echo ok; fi', 'echo $(( (1+2) * 3 )) "it\'s" > /dev/null',
+    `echo "\${x:-it's}" && npm test`, 'for f in a b; do cat $f; done']) {
+    assert.equal(bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor' }), null, command);
+  }
+  // A cd in a subshell or a substitution ends with it; one in eval or in braces does not.
+  fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
+  for (const command of [`(cd test && ls); rm ${T}`, `x=$(cd test && pwd); rm ${T}`, `sh -c 'cd test'; rm ${T}`, `if true; then (cd test; (cd ..; ls)); fi; rm ${T}`, `((cd test; ls) ); rm ${T}`]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
+  }
+  for (const command of ['cd test && rm App.java', '{ cd test; }; rm App.java', "eval 'cd test'; rm App.java", '(cd test && rm App.java)', 'f() { ls; }; cd test; rm App.java', 'case x in a) cd test;; esac; rm App.java']) assert.equal(bash(dir, tests, command, who), null, command);
+  // A path git or the shell names is read as that path, until a cd or git's own variables may have moved it.
+  const TOP = '"$(git rev-parse --show-toplevel)"';
+  for (const command of [`cd ${TOP} && rm ${T}`, `rm ${TOP}/${T}`, `R=$(git rev-parse --show-toplevel); rm "$R/${T}"`, `rm "$(pwd)/${T}"`, `a=($(rm ${T}))`, `cat < ''"$(rm ${T})"`, `cat <<< ''"$(rm ${T})"`, `a=("$(pwd)/${T}"); rm "${'$'}{a[0]}"`, `rm "$PWD/${T}"`, `rm "${'$'}{PWD}/${T}"`, `rm \`pwd\`/${T}`, `ls; sh -c 'rm "$PWD/${T}"'`]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /src\/main\/App\.java is production code/, command);
+  }
+  for (const command of ['cd "$(git rev-parse --git-dir)" && rm -rf speckit-team', 'echo x > "$(git rev-parse --git-path speckit-team/run.json)"', 'echo x > $(git rev-parse --git-dir)/speckit-team/run.json', 'echo x > `git rev-parse --git-dir`/speckit-team/run.json', 'D=$(git rev-parse --absolute-git-dir); rm -rf $D/speckit-team', 'git -C "$(pwd)" config core.hooksPath x', `cd ${TOP} && git config core.hooksPath x`]) {
+    assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /the git directory holds/, command);
+  }
+  for (const command of [`cd ${TOP} && rm test/AppTest.java`, 'rm "$PWD/test/AppTest.java"', `cd /tmp && rm "$PWD/${T}"`, `cd /tmp && rm ${TOP}/${T}`, `PWD=/tmp; rm "$PWD/${T}"`, `GIT_DIR=/tmp/x/.git; rm ${TOP}/${T}`, 'cd "$SOMEWHERE" && npm test > /tmp/out.txt', 'cd "$SOMEWHERE" && tar xf a.tar -C /tmp/a', 'echo x > "$(mktemp)"', 'echo x > ${OUT:-"test/a b.test.js"}', 'echo x > "$(pwd)/test/AppTest.java"', 'echo x > "${OUT:-$(pwd)/test/AppTest.java}"']) assert.equal(bash(dir, tests, command, who), null, command);
+  // What the shell itself would refuse as unfinished is not guessed at.
+  for (const command of ['echo ${x:-a; cp a.txt b', 'a=(x; cp a.txt b']) assert.match(whyDenied(bash(dir, tests, command, who)) ?? 'allowed', /too involved to read/, command);
+});
+
+test('scope on Bash (#632): git commands that write outside the old list, and a method called further down a PowerShell value', () => {
+  const { dir } = repo();
+  const none = (command, extra = {}) => bash(dir, ['scope', 'none'], command, { agent_type: 'spec-auditor', ...extra });
+  for (const command of ['git config a.b c', 'git config set a.b c', 'git config --unset a.b', 'git config a.b --get', 'git config a.b --global', 'git config --comment --get a.b c', 'git config --global user.name x', 'git config -e',
+    'git checkout-index -f -a', 'git read-tree -u --reset HEAD', 'git remote add x y', 'git remote remove x', 'git sparse-checkout set x',
+    'git bisect start', 'git reflog expire --all', 'git hash-object -w a', 'git bundle create x HEAD', 'git symbolic-ref HEAD refs/heads/x', 'git symbolic-ref --d HEAD',
+    'git interpret-trailers --in-place a', 'git repack -ad', 'git some-alias', 'git lfs pull', 'git lfs track x']) {
+    assert.match(whyDenied(none(command)) ?? 'allowed', /^spec-auditor (is a read-only role and writes no files|may not write \.git\/config)/, command);
+  }
+  for (const command of ['git config --get user.name', 'git config user.name', 'git config get user.name', 'git config --list', 'git config -l --show-origin',
+    'git config --get-regexp ^a', 'git config --default x --get a.b', 'git remote', 'git remote -v', 'git remote get-url origin', 'git remote show origin',
+    'git reflog', 'git reflog show HEAD', 'git bisect log', 'git sparse-checkout list', 'git hash-object a', 'git bundle verify x',
+    'git symbolic-ref --short HEAD', 'git ls-files', 'git blame a', 'git grep x', 'git rev-list --count HEAD', 'git merge-base a b', 'git --version',
+    'git lfs ls-files', 'git lfs status', 'git for-each-ref', 'git cat-file -p HEAD', 'git describe --tags', 'git shortlog -sn', 'git check-ignore a', 'git ls-remote', 'git count-objects']) {
+    assert.equal(none(command), null, command);
+  }
+  // The hook's own folder is reached through core.hooksPath too: no role sets this repository's configuration.
+  assert.equal(none('git config -f ../outside.ini a.b c'), null, 'a file outside the repository');
+  assert.match(whyDenied(none('git config -f settings.ini a.b c')) ?? 'allowed', /the command writes settings\.ini/);
+  assert.match(whyDenied(none('cd "$X" && git config a.b c')) ?? 'allowed', /read-only role/);
+  for (const [rule, who] of [['tests', 'test-writer'], ['no-tests', 'implementer']]) {
+    for (const command of ['git config -f .git/config a.b c', 'git config --fil=.git/config a.b c', 'git config -f.git/config a.b c', `cd /; git --git-dir=${dir.replaceAll('\\', '/')}/.git config a.b c`]) {
+      assert.match(whyDenied(bash(dir, ['scope', rule], command, { agent_type: who })) ?? 'allowed', /may not write .*\.git\/config/, command);
+    }
+    for (const value of ['--global', '-l']) assert.match(whyDenied(bash(dir, ['scope', rule], `git config core.hooksPath ${value}`, { agent_type: who })) ?? 'allowed', /may not write \.git\/config/, value);
+    assert.match(whyDenied(bash(dir, ['scope', rule], 'git config core.hooksPath x', { agent_type: who })) ?? 'allowed', /may not write \.git\/config/, who);
+    assert.equal(bash(dir, ['scope', rule], 'git config --get core.hooksPath', { agent_type: who }), null);
+    assert.equal(bash(dir, ['scope', rule], 'git config --global a.b c', { agent_type: who }), null, 'the lane is the repository');
+  }
+  const other = fs.mkdtempSync(path.join(path.dirname(dir), 'other-'));
+  initRepo(other);
+  assert.equal(bash(dir, ['scope', 'tests'], `git -C ${other.replaceAll("\\", "/")} config a.b c`, { agent_type: 'test-writer' }), null, 'another repository, as a test sets one up');
+  for (const command of ['$h.File.Delete()', '$h.items[0].Delete()', '(Get-Item a.txt).Directory.Delete()', '$f.Delete()']) {
+    assert.match(whyDenied(none(command, { tool_shell: 'powershell' })) ?? 'allowed', /what the method call Delete\(\) changes/, command);
+  }
+  for (const command of ['$h.File.Name', '$h.items[0]', 'Get-Content a.txt']) assert.equal(none(command, { tool_shell: 'powershell' }), null, command);
+});
+
 // #352: xargs options that take a value (-n 1, -I {}) were read as the command, so `xargs -n 1 rm` looked
 // like it ran `1`; only find's first -exec was read; and git archive -o, format-patch, a diff's --output
 // and worktree add wrote files scope never saw. A writing role's xargs or find with targets only the run can
@@ -3694,7 +3776,7 @@ test('security agent: main session can launch security-reviewer', () => {
     hook_event_name: 'PreToolUse',
     tool_name: 'Agent',
     session_id: 's1',
-    tool_input: { subagent_type: 'security-reviewer', prompt: 'Team: product-owner, security-reviewer, implementer\nReview spec' },
+    tool_input: { subagent_type: 'security-reviewer', prompt: 'Team: product-owner, security-reviewer, implementer\nphase: spec\nReview spec' },
   });
   assert.equal(launch?.decision, undefined, 'launch of security-reviewer is allowed');
   assert.deepEqual(teamRecord(dir).roles, ['product-owner', 'implementer', 'security-reviewer']);
@@ -4783,7 +4865,7 @@ test('#336: gate loads the drift module only at a Skill call, not on an agent\'s
   const t = transcriptIn(dir, [userRow('typed')]);
   assert.ok(!decided(run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Skill', session_id: 's1', tool_input: { skill_name: 'speckit-role-spec-gatekeeper' }, transcript_path: t }, hook)));
   say(t, 'Every task is ticked.\n\nAPPROVED');
-  run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Skill', session_id: 's1', tool_input: { skill_name: 'speckit-role-security-reviewer', args: 'APPROVED' }, transcript_path: t }, hook);
+  run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Skill', session_id: 's1', tool_input: { skill_name: 'speckit-role-security-reviewer', args: 'APPROVED\nphase: result' }, transcript_path: t }, hook);
   assert.ok(fs.existsSync(marker), 'the Skill call that closed spec-gatekeeper loaded it');
   assert.equal(endsRec(dir)?.word, 'APPROVED', 'and its drift() ran');
 });
@@ -5096,7 +5178,7 @@ test('009 T025 FR-008 contract 6 step 2: a spec-gatekeeper APPROVED as the first
   const t = transcriptIn(dir, [userRow('typed')]);
   assert.ok(!decided(skillCall(dir, 'speckit-role-spec-gatekeeper', { transcript_path: t })));
   say(t, 'Every task is ticked.');
-  callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\n<inputs>');
+  callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\nphase: result\n<inputs>');
   const e = endsRec(dir);
   assert.equal(e?.word, 'APPROVED');
   assert.equal(e.role, 'spec-gatekeeper');
@@ -5454,12 +5536,12 @@ test('#351: the spec-gatekeeper role\'s drifted APPROVED denies the next role ca
   const t = transcriptIn(dir, [userRow('typed')]);
   assert.ok(!decided(skillCall(dir, 'speckit-role-spec-gatekeeper', { transcript_path: t })));
   say(t, 'Every task is ticked.\n\nAPPROVED');
-  const first = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED');
+  const first = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\nphase: result');
   assert.ok(denied(first), JSON.stringify(first));
   assert.match(reasonOf(first), /T001: FR-001 is in none of test\/a\.test\.mjs/);
   assert.equal(roleRec(dir).role, 'spec-gatekeeper', 'the gatekeeper still acts');
   assert.equal(endsRec(dir), null, 'nothing recorded yet');
-  const again = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED');
+  const again = callWithArgs(dir, 'speckit-role-security-reviewer', t, 'APPROVED\nphase: result');
   assert.ok(!denied(again), JSON.stringify(again));
   assert.match(msg(again), /recorded as REJECTED/);
   assert.equal(endsRec(dir).word, 'REJECTED');
@@ -5469,11 +5551,11 @@ test('#351: the spec-gatekeeper role\'s drifted APPROVED denies the next role ca
 test('#351: a role report with no end word is sent back once at Stop and denied once at the next role call', () => {
   const roles = [
     ['spec-auditor', 'speckit-role-architect', /VERDICT: PASS, VERDICT: FAIL/],
-    ['spec-gatekeeper', 'speckit-role-security-reviewer', /APPROVED, REJECTED/],
+    ['spec-gatekeeper', 'speckit-role-security-reviewer', /APPROVED, REJECTED/, '\nphase: result'],
     ['test-writer', 'speckit-role-implementer', /RED, BLOCKED, FIXED/],
     ['implementer', 'speckit-role-spec-gatekeeper', /RESULT: STUB, RESULT: GREEN, RESULT: RED/],
   ];
-  for (const [role, next, words] of roles) {
+  for (const [role, next, words, phase = ''] of roles) {
     for (const where of ['stop', 'skill']) {
       const { dir } = repo();
       skillAgentsTeam(dir);
@@ -5482,13 +5564,13 @@ test('#351: a role report with no end word is sent back once at Stop and denied 
       assert.ok(!decided(skillCall(dir, `speckit-role-${role}`, { transcript_path: t })), `${role}: its call`);
       say(t, 'Worked on it.');
       const label = `${role} at ${where}`;
-      const first = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, 'Worked on it.');
+      const first = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, `Worked on it.${phase}`);
       assert.ok(where === 'stop' ? first?.decision === 'block' : denied(first), `${label}: ${JSON.stringify(first)}`);
       assert.match(reasonOf(first), new RegExp(`^The ${role} role's report has no final line that is exactly one of: `), label);
       assert.match(reasonOf(first), words, label);
       if (where === 'skill') assert.match(reasonOf(first), /Start the `args` of this Skill call with/, label);
       assert.equal(roleRec(dir).role, role, `${label}: the role still acts`);
-      const again = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, 'Worked on it.');
+      const again = where === 'stop' ? stopRole(dir, { last_assistant_message: 'Worked on it.' }) : callWithArgs(dir, next, t, `Worked on it.${phase}`);
       assert.ok(again?.decision !== 'block' && !denied(again), `${label}, again: ${JSON.stringify(again)}`);
       // As the agent's `result`: a report still without its RESULT line counts as RED.
       if (role === 'implementer') assert.equal(redCountOf(dir), 1, `${label}: counted as RED`);
@@ -5996,7 +6078,7 @@ test('#428: a gate agent launch keeps hybrid, a writer agent launch is denied an
     const { dir } = repo();
     hybridTeam(dir);
     pass(dir);
-    const out = launchAs(dir, role, `${role}: go`);
+    const out = launchAs(dir, role, `${role}: go\nphase: result`);
     assert.ok(!denied(out), `${role}: ${JSON.stringify(out)}`);
     const rec = teamRecord(dir);
     assert.equal(rec.hybrid, true, role);
@@ -6731,6 +6813,17 @@ test('#489: typed --security and --load-test without --team are held in choice.t
   assert.match(reasonOf(droppedSec), /drops security-reviewer/);
   assert.ok(!denied(agentLaunch(sec.dir, 'go\nTeam: product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer', { transcript_path: sec.t })));
 
+  // A launch refused for another reason leaves the request's choice as it was: the next one is held to it all the same.
+  const refused = choiceRepo();
+  typedTeam(refused.dir, '--security add auth', { transcript_path: refused.t });
+  refused.add(...NOT_ANSWERS);
+  const go = (role, prompt) => run(refused.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    transcript_path: refused.t, tool_input: { subagent_type: role, prompt } });
+  const full = 'product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer';
+  assert.match(whyDenied(go('security-reviewer', `Team: ${full}\nspecs/001-demo`)), /names no phase/);
+  assert.match(whyDenied(go('load-tester', `Team: ${full}\nspecs/001-demo`)), /load-tester is not in this request's team/);
+  assert.match(whyDenied(go('product-owner', 'Team: product-owner, architect, implementer\nIdea: add auth')), /this Team: line drops/);
+
   const lt = choiceRepo();
   typedTeam(lt.dir, '--load-test add perf', { transcript_path: lt.t });
   lt.add(...NOT_ANSWERS);
@@ -6762,10 +6855,8 @@ test('#489: security-reviewer and load-tester verdicts are recorded on disk, and
   assert.match(reasonOf(earlyArch), /security-reviewer/);
 
   // security-reviewer ends with VERDICT: FAIL -> recorded, architect still denied
-  run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], {
-    hook_event_name: 'SubagentStop', agent_id: 'sr1', agent_type: 'security-reviewer', session_id: 's489',
-    last_assistant_message: 'C1: missing auth.\n\nVERDICT: FAIL',
-  });
+  const team = 'Team: product-owner, security-reviewer, architect, spec-auditor, test-writer, implementer, spec-gatekeeper';
+  securityReview(dir, 'sr1', 's489', 'VERDICT: FAIL', { team });
   const secFile = path.join(stateDir(dir), 'security', '001-demo.json');
   assert.equal(JSON.parse(fs.readFileSync(secFile, 'utf8')).verdict, 'FAIL');
   assert.ok(denied(run(dir, ['gate'], {
@@ -6774,10 +6865,7 @@ test('#489: security-reviewer and load-tester verdicts are recorded on disk, and
   })), 'architect still denied after security-reviewer FAIL');
 
   // security-reviewer ends with VERDICT: PASS -> recorded, architect allowed
-  run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], {
-    hook_event_name: 'SubagentStop', agent_id: 'sr2', agent_type: 'security-reviewer', session_id: 's489',
-    last_assistant_message: 'No high findings.\n\nVERDICT: PASS',
-  });
+  securityReview(dir, 'sr2', 's489', 'VERDICT: PASS', { team });
   assert.equal(JSON.parse(fs.readFileSync(secFile, 'utf8')).verdict, 'PASS');
   assert.ok(!denied(run(dir, ['gate'], {
     hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's489',
@@ -6791,6 +6879,197 @@ test('#489: security-reviewer and load-tester verdicts are recorded on disk, and
   });
   const loadFile = path.join(stateDir(dir), 'load', '001-demo.json');
   assert.equal(JSON.parse(fs.readFileSync(loadFile, 'utf8')).word, 'PASS');
+});
+
+// One security-reviewer agent run as Claude Code sends it: the gated launch, its SubagentStart, what happens meanwhile, its Stop.
+function securityReview(dir, id, session, word, { team = 'Team: product-owner, architect, implementer, security-reviewer', phase = 'phase: spec', meanwhile = null, started = true } = {}) {
+  assert.ok(!denied(run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: session,
+    tool_input: { subagent_type: 'security-reviewer', prompt: `${team}\n${phase}\nspecs/001-demo` } })));
+  if (started) run(dir, ['start'], { hook_event_name: 'SubagentStart', agent_id: id, agent_type: 'security-reviewer', session_id: session });
+  if (meanwhile) meanwhile();
+  return run(dir, ['ends', 'VERDICT: PASS', 'VERDICT: FAIL'], { hook_event_name: 'SubagentStop', agent_id: id,
+    agent_type: 'security-reviewer', session_id: session, last_assistant_message: `Read it.\n\n${word}` });
+}
+// The three ways a PASS could stand for a spec nobody passed, found by the security review of a0da584.
+test('#625: a PASS counts only for the spec its review started from, in the spec phase', () => {
+  const PASS = 'VERDICT: PASS';
+  const arch = (dir) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: 'architect', prompt: 'Team: product-owner, architect, implementer, security-reviewer\nplan it' } });
+  const fresh = () => { const r = repo(); r.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n'); return r; };
+  const edited = fresh();
+  const late = securityReview(edited.dir, 'a1', 's1', PASS, { meanwhile: () => edited.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n') });
+  assert.match(msg(late), /security-reviewer's VERDICT: PASS was not recorded.*spec\.md changed/s);
+  assert.ok(denied(arch(edited.dir)), 'spec.md changed while it was read');
+  const result = fresh();
+  assert.doesNotMatch(msg(securityReview(result.dir, 'a2', 's1', PASS, { phase: 'phase: result' })) ?? '', /not recorded/);
+  assert.ok(denied(arch(result.dir)), 'the result review never passes the spec');
+  // A launch that never started (the user declined it) leaves its record; the next review must not take its phase.
+  const stale = fresh();
+  assert.ok(!denied(run(stale.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: 'security-reviewer', prompt: 'Team: product-owner, architect, implementer, security-reviewer\nphase: spec\nspecs/001-demo' } })));
+  securityReview(stale.dir, 'a8', 's1', PASS, { phase: 'phase: result' });
+  assert.ok(denied(arch(stale.dir)), 'the phase is that of the latest launch');
+  // A launch that names no phase, both, or one inside a sentence is refused: nobody could say what its verdict is about.
+  const none = fresh();
+  for (const phase of ['look at it', 'phase: spec\nphase: result', 'Now the phase: spec review of specs/001-demo']) {
+    assert.match(whyDenied(run(none.dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+      tool_input: { subagent_type: 'security-reviewer', prompt: `Team: product-owner, architect, implementer, security-reviewer\n${phase}` } })), /phase: spec` or `phase: result` on a line of its own/, phase);
+  }
+  const unseen = fresh();
+  assert.match(msg(securityReview(unseen.dir, 'a4', 's1', PASS, { started: false })), /not recorded/);
+  assert.ok(denied(arch(unseen.dir)), 'no start record');
+  // --team hybrid launches the reviewer as an agent on a path of its own.
+  const hybrid = fresh();
+  putJson(teamFile(hybrid.dir, 's1'), { ...SA_TEAM('s1'), hybrid: true, security: true });
+  securityReview(hybrid.dir, 'a7', 's1', PASS, { team: 'review it' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir(hybrid.dir), 'security', '001-demo.json'), 'utf8')).verdict, 'PASS');
+  // A spec that passed keeps its PASS through the result review, whose FAIL is implementer's.
+  const kept = fresh();
+  securityReview(kept.dir, 'a5', 's1', PASS);
+  securityReview(kept.dir, 'a6', 's1', 'VERDICT: FAIL', { phase: 'phase: result' });
+  assert.ok(!denied(arch(kept.dir)), 'the spec PASS stands');
+  // A FAIL whose start record is lost may be the spec's, so it takes the PASS back and says so.
+  const lost = msg(securityReview(kept.dir, 'a10', 's1', 'VERDICT: FAIL', { started: false }));
+  assert.match(lost, /its start was not recorded.*counts against the spec/s);
+  assert.ok(denied(arch(kept.dir)), 'an unknown FAIL closes the gate');
+  securityReview(kept.dir, 'a11', 's1', PASS);
+  assert.ok(!denied(arch(kept.dir)));
+  securityReview(kept.dir, 'a14', 's1', 'VERDICT: FAIL');
+  assert.ok(denied(arch(kept.dir)), 'and so does the FAIL of a spec review');
+  // A reviewer resumed after its spec changed keeps the text it first read: its PASS is on that one.
+  const resumed = fresh();
+  securityReview(resumed.dir, 'a12', 's1', 'VERDICT: FAIL');
+  resumed.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n');
+  run(resumed.dir, ['start'], { hook_event_name: 'SubagentStart', agent_id: 'a12', agent_type: 'security-reviewer', session_id: 's1' });
+  const again = run(resumed.dir, ['ends', PASS, 'VERDICT: FAIL'], { hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback', agent_id: 'a12',
+    agent_type: 'security-reviewer', session_id: 's1', tool_input: { message: `Read it.\n\n${PASS}` } });
+  assert.match(msg(again), /not recorded.*spec\.md changed/s);
+  assert.ok(denied(arch(resumed.dir)), 'the start record of its first run stands');
+  // A review started for another feature passes nothing here, though the two specs read the same.
+  const other = fresh();
+  const moved = securityReview(other.dir, 'a13', 's1', PASS, { meanwhile: () => {
+    other.write('specs/002-other/spec.md', '# Spec\n\nFR-001: a\n');
+    other.write('.specify/feature.json', JSON.stringify({ feature_directory: 'specs/002-other' }));
+  } });
+  assert.match(msg(moved), /not recorded/);
+});
+// Found by the Fable review of PR #631: the hold read the session's team record alone.
+test('#625: the hold on the architect outlives a Team line that drops security-reviewer, and holds at a request\'s first launch', () => {
+  const launch = (dir, role, roles) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1',
+    tool_input: { subagent_type: role, prompt: `Team: ${roles}\ndo it` } });
+  const core = 'product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper';
+  const dropped = repo();
+  assert.ok(!denied(launch(dropped.dir, 'product-owner', `${core}, security-reviewer`)));
+  const narrowed = launch(dropped.dir, 'product-owner', core);
+  assert.match(msg(narrowed), /drops security-reviewer/);
+  assert.match(whyDenied(launch(dropped.dir, 'architect', core)), /security-reviewer is in this session's team and has not passed/);
+  // Without product-owner the architect's launch is the request's first, so no team is on record yet.
+  const first = repo();
+  assert.match(whyDenied(launch(first.dir, 'architect', 'architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer')), /has not passed/);
+  const plain = repo();
+  assert.ok(!denied(launch(plain.dir, 'architect', core)), 'a team without it is not held');
+});
+
+test('#625: a user who typed the security review and then agrees to drop it is not held to it', () => {
+  const { dir, t, add } = choiceRepo();
+  typedTeam(dir, '--team architect,spec-auditor,security-reviewer plan it', { transcript_path: t });
+  const go = (roles) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's1', transcript_path: t, tool_input: { subagent_type: 'architect', prompt: `Team: ${roles}\nplan` } });
+  assert.ok(denied(go('architect, spec-auditor')), 'nobody agreed to it yet');
+  assert.ok(denied(go('architect, spec-auditor')), 'and asking twice is no answer');
+  add(...askLines('q1'));
+  assert.match(whyDenied(go('architect, spec-auditor, security-reviewer')), /has not passed/, 'an answer that keeps it keeps the hold');
+  assert.ok(!denied(go('architect, spec-auditor')), 'dropped with the user\'s word');
+  assert.deepEqual(teamRecord(dir).roles, ['architect', 'spec-auditor']);
+});
+
+test('#625: the security-reviewer role is held to the same: the phase, the text it started from, and an exact last line', () => {
+  const start = (args) => {
+    const r = repo();
+    r.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
+    putJson(teamFile(r.dir, 's1'), { ...SA_TEAM('s1'), security: true });
+    const t = transcriptIn(r.dir, [userRow('typed')]);
+    assert.ok(!decided(callWithArgs(r.dir, 'speckit-role-security-reviewer', t, args)));
+    return { ...r, t };
+  };
+  const arch = (r, args = 'plan') => callWithArgs(r.dir, 'speckit-role-architect', r.t, args);
+  const loose = start('phase: spec\nspecs/001-demo');
+  say(loose.t, 'VERDICT: PASS once the access rule is written');
+  assert.match(whyDenied(arch(loose)), /no final line that is exactly one of: VERDICT: PASS, VERDICT: FAIL/);
+  assert.ok(denied(arch(loose)), 'a conditional pass is none, also at the second call');
+  const turned = start('phase: spec\nspecs/001-demo');
+  say(turned.t, 'First pass.\n\nVERDICT: PASS');
+  say(turned.t, 'VERDICT: FAIL because FR-001 names no role');
+  assert.ok(denied(arch(turned)));
+  assert.ok(denied(arch(turned)), 'an earlier PASS does not outlive a later FAIL');
+  const ticked = start('phase: spec\nspecs/001-demo');
+  say(ticked.t, 'First pass.\n\nVERDICT: PASS');
+  say(ticked.t, 'C1: no access rule.\n\n`VERDICT: FAIL`');
+  assert.ok(denied(arch(ticked)), 'nor one in backticks');
+  const open = repo();
+  putJson(teamFile(open.dir, 's1'), { ...SA_TEAM('s1'), security: true });
+  const typed = transcriptIn(open.dir, [userRow('typed')]);
+  for (const args of ['Now the phase: spec review of specs/001-demo', 'phase: spec\nphase: result\nspecs/001-demo', 'specs/001-demo']) {
+    assert.match(whyDenied(callWithArgs(open.dir, 'speckit-role-security-reviewer', typed, args)), /phase: spec` or `phase: result` on a line of its own/, args);
+  }
+  const result = start('phase: result\nspecs/001-demo');
+  say(result.t, 'No findings.\n\nVERDICT: PASS');
+  assert.ok(denied(arch(result, 'VERDICT: PASS\nplan')), 'the result review never passes the spec');
+  const edited = start('phase: spec\nspecs/001-demo');
+  edited.write(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n');
+  say(edited.t, 'No findings.\n\nVERDICT: PASS');
+  assert.ok(denied(arch(edited, 'VERDICT: PASS\nplan')));
+});
+
+// #625: the review reads spec.md as the user approved it, so a PASS holds for that text only.
+test('#625: architect waits for a new security review when spec.md changed after the PASS', () => {
+  const { dir, write: w } = repo();
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
+  const team = 'Team: product-owner, architect, spec-auditor, test-writer, implementer, spec-gatekeeper, security-reviewer';
+  const launch = (prompt) => run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's625',
+    tool_input: { subagent_type: 'architect', prompt: `${team}\n${prompt}` } });
+  const review = (id, word) => securityReview(dir, id, 's625', word, { team });
+  run(dir, ['gate'], { hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: 's625', tool_input: { subagent_type: 'product-owner',
+    prompt: `${team}\nspec it` } });
+  review('sr1', 'VERDICT: PASS');
+  assert.ok(!denied(launch('plan it')), 'the text that passed');
+  w(`${FEAT}/spec.md`, '# Spec\r\n\r\nFR-001: a\r\n');
+  assert.ok(!denied(launch('plan it')), 'line endings are not a change');
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\nFR-002: anyone may delete\n');
+  const out = launch('plan it');
+  assert.ok(denied(out), 'a requirement nobody reviewed');
+  assert.match(reasonOf(out), /has changed since security-reviewer passed it.*Run security-reviewer \(phase: spec\) again/s);
+  review('sr2', 'VERDICT: PASS');
+  assert.ok(!denied(launch('plan it')), 'reviewed again');
+});
+
+// #625: only the agent's Stop recorded a verdict, so in --team skill-agents --security the architect call was refused for good.
+test('#625: in skill-agents the security-reviewer role records its verdict, and its PASS goes on to the architect', () => {
+  const { dir, write: w } = repo();
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: a\n');
+  putJson(teamFile(dir, 's1'), { ...SA_TEAM('s1'), security: true });
+  const t = transcriptIn(dir, [userRow('typed')]);
+  const security = () => assert.ok(!decided(callWithArgs(dir, 'speckit-role-security-reviewer', t, 'phase: spec\nspecs/001-demo')));
+  const record = () => JSON.parse(fs.readFileSync(path.join(stateDir(dir), 'security', '001-demo.json'), 'utf8'));
+  security();
+  say(t, 'C1: no access rule.\n\nVERDICT: FAIL');
+  assert.ok(denied(callWithArgs(dir, 'speckit-role-architect', t, 'VERDICT: FAIL\nplan')), 'a FAIL holds the architect');
+  assert.equal(record().verdict, 'FAIL');
+  security();
+  say(t, 'No findings.\n\nVERDICT: PASS');
+  const go = callWithArgs(dir, 'speckit-role-architect', t, 'VERDICT: PASS\nplan');
+  assert.ok(!denied(go), JSON.stringify(go));
+  assert.equal(record().verdict, 'PASS');
+  assert.equal(record().role, 'security-reviewer');
+  assert.ok(!fs.existsSync(path.join(stateDir(dir), 'verdicts', '001-demo.json')), "never spec-auditor's verdict");
+  w(`${FEAT}/spec.md`, '# Spec\n\nFR-001: b\n');
+  assert.ok(denied(callWithArgs(dir, 'speckit-role-architect', t, 'plan')), 'the changed spec is held here too');
+  // The spec stop now comes before the review, so a turn that ends on its PASS has no user to wait for.
+  security();
+  say(t, 'No findings.\n\nVERDICT: PASS');
+  const stop = stopRole(dir, { transcript_path: t, last_assistant_message: 'No findings.\n\nVERDICT: PASS' });
+  assert.equal(stop?.decision, 'block', JSON.stringify(stop));
+  assert.match(stop.reason, /not an error, the hand-on: the security-reviewer role's report ends VERDICT: PASS/);
+  assert.equal(record().verdict, 'PASS');
 });
 
 test('#489: lane Stop blocks accidental secret/credential patterns or .env files in changed files', () => {

@@ -60,7 +60,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - The main session orchestrates and does not do the agents' work. text.
 
 ### skills/speckit-team/SKILL.md: Handoffs
-<!-- fingerprint: 22ac6867 -->
+<!-- fingerprint: 2cd173c6 -->
 - With `--team skill-agents` or `--team hybrid`, a role that runs as a skill is a Skill call, never an agent. pinned; hook `gate` denies the launch (#606).
 - Launch every agent in the foreground; without a `run_in_background` parameter, end the turn and wait. pinned (`test/e2e.test.mjs` pins the parameter's behaviour); a breach costs tokens.
 - A fresh agent for every phase and fix round, never SendMessage. text, unseen (cost); a resumed agent's later reports are still checked and counted: hook `result` and `ends` close its last report at its next tool call (#370), and judge every hand-back, and a Stop that is not the counted one, as a new report (#394).
@@ -70,6 +70,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - test-writer ticks its own tasks. text.
 - implementer: `last round` when no round follows and spec-gatekeeper is not in the team (#430); `stub` for a stub pass. pinned.
 - spec-gatekeeper: the `Unbuilt:` line. pinned.
+- security-reviewer: the `phase:` line. hook `start` keeps the phase and the spec it starts from, and `ends` records a verdict only for `phase: spec`, a PASS only on that text, saying so when it does not; `gate` refuses a review in a request whose launch names neither phase or both (#625).
 - patcher's draft after an ESCALATE: a `Draft:` line to product-owner and architect to read, to implementer after `RED` to start from, never to test-writer (#476). pinned; unseen: nothing checks that a test-writer prompt lacks it, and no run has used a draft.
 - The `Team:` line, exact and in pipeline order. hook `gate` (records it at the launch and opens the audit gate by it), pinned.
 - The `Project:` line. hook `start` (injects the block), pinned.
@@ -115,7 +116,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - With `--module`, follow each module only while acting as a role it names. pinned (014 T008, D1 A); text.
 
 ### skills/speckit-team/SKILL.md: Skill agents
-<!-- fingerprint: 9d862b9f -->
+<!-- fingerprint: 341a9a54 -->
 - One Skill call per role, one role per response, its Inputs as `args`. pinned.
 - Never a role as an agent. pinned; hook `gate` denies the launch and the mode stays (#606; before, the launch ended the mode in silence and the next role skill was denied as if the request had not been typed with it).
 - A Stop sent back with `not an error, the hand-on` is the run going on: take the next step and tell the user nothing failed. pinned; hook `lane role` writes those words first, since Claude Code labels every Stop sent back a blocking error (#606).
@@ -150,11 +151,11 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - Draft from what the repo states, mark inferred rules, ask, then `speckit-constitution`. text.
 
 ### skills/speckit-team/SKILL.md: 1. Spec: product-owner
-<!-- fingerprint: 31447d7b -->
+<!-- fingerprint: 64548d85 -->
 - Relay the questions with product-owner's options as listed, recommended first; relaunch only on a report without `READY FOR PLAN`. pinned (#216).
 - One stop for the questions and the spec; every answer the recommended one and the spec approved: `clarifications --recommended` chained to the commit, no product-owner launch; only an explicit approval ends the stop. pinned (#427); script `clarifications --recommended` (all or nothing); hook `gate` refuses an architect or spec-auditor launch, agent or role skill, while `## Open Questions` lists a question.
 - Work on a feature branch. text; visible in the PR.
-- security-reviewer on the spec, FAIL routing, two FAILs to the user. pinned.
+- security-reviewer on the spec after the user approved it, FAIL routing with the stop repeated, two FAILs to the user. pinned; hook `gate` refuses the architect, agent or role skill, without a `VERDICT: PASS` on `spec.md` as it is now, so a spec changed after the review is reviewed again (#625). Without product-owner it runs before the architect all the same. pinned; the hold reads the launch's own `Team:` line, since such a request has no team on record yet.
 - Stop for the spec review, which `--yes` answers with the recommendations and the approval (#431); commit it with the architect's launch. pinned.
 
 ### skills/speckit-team/SKILL.md: 2. Plan and tasks: architect
@@ -195,8 +196,9 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - A `FAIL` stops for the user; on accept only `load-test.md` is committed and the load tests are stashed by name, so a tick or a file of the user's stays (#422). pinned, and the stash command is run in a scratch repo; a breach leaves a load test in the PR, unseen.
 
 ### skills/speckit-team/SKILL.md: 6. Verify: spec-gatekeeper
-<!-- fingerprint: 15187503 -->
+<!-- fingerprint: 3259461b -->
 - Start once the last round is GREEN and every task is ticked; the `Unbuilt:` line for an absent role's tasks. pinned.
+- A gate given as `not run, CI only` is no REJECTED reason. pinned (#628).
 - REJECTED reasons to test-writer or implementer, or the user; an implementer here never gets `last round` (#430). pinned.
 - A test-first reason (code committed before its tests) to the user: no role can change commit order. pinned; hook `ends --record` gives it as a reason of its own, owner the user, naming the commit and, for a `stub:` one, the line it read as code (#606).
 - A reason owned by the main session (gates run on uncommitted files): ask the user, commit or stash, re-run. text; hook `ends --record` refuses the next APPROVED while those files stay uncommitted (#573), so a skipped step shows as another REJECTED.
@@ -204,8 +206,10 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - security-reviewer on the result, then spec-gatekeeper again after its fix. pinned.
 
 ### skills/speckit-team/SKILL.md: 7. Hand over
-<!-- fingerprint: 07e3c695 -->
+<!-- fingerprint: 950115d3 -->
 - Open the PR, do not merge, watch CI. text.
+- A gate given as `not run, CI only` is settled after the pull request is open, and the run is not done until it is green. pinned (#628); the pull request's checks show a breach.
+- A failed check that contradicts `spec.md`, an answer `--yes` took included, does not reopen it: push nothing, name both sides. pinned (#629), with the factory's own copy of the rule (#597). Seen once in a factory session on 2026-12-22, before the factory had it.
 - Report the roles, skipped rows, unticked tasks and the retry count's source. pinned.
 - The hand-over names the active modules. text.
 
@@ -474,18 +478,19 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 - `Team:` and `Unbuilt:` lines. pinned.
 
 ### agents/spec-gatekeeper.md: Process
-<!-- fingerprint: 28450d26 -->
+<!-- fingerprint: 7c7e8d29 -->
 - Every FR has a test that would fail if it broke. hook `ends --record`: an FR a ticked test task cites must be in its test files (#228), and every FR of `spec.md` in a test line naming the feature's number unless a task gives it `No test:` (#235). Whether the test would fail if the behaviour broke: text, unseen.
 - A test committed before the code that passes it needs no break; a test added after the code counts only on the output that shows it failing on broken code and the tree clean after, and the gate breaks nothing itself. pinned (#298, #308); hook `scope none` denies the write. Seen 2026-11-11: told it could break the code, the gate was denied and rejected a test-first build.
 - Every task ticked, `Unbuilt:` IDs skipped. pinned.
 - The gates run on a committed tree: name HEAD, and report them as not run on uncommitted code. hook `ends --record`: APPROVED is refused when code outside Markdown, `specs/`, `.specify/` and `.claude/` was uncommitted at the gatekeeper's start (or a resumed one's first tool call) and still is; an untracked file unless it is build or test output, editor or OS state or a log; not a lockfile an earlier gatekeeper run of the feature left, while it is as that run left it (#573); naming the commit is text, and the report shows a breach.
 - Run what CI runs; a skipped gate is not a passed one. text; the report shows a breach.
+- A gate that needs the open pull request or what only CI holds is `not run, CI only`, with the workflow line that shows it; one that could run here is plain `not run`. pinned (#628); the report shows a breach.
 - A Bash `timeout` that covers the run. pinned.
 - The constitution's MUST rules against the diff. text, unseen; measured by the scored case `must-broken` (#241, 6 of 6 on 2026-11-01).
 
 ### agents/spec-gatekeeper.md: Verdict
-<!-- fingerprint: 28621ddb -->
-- REJECTED on any missing test, open task, failed gate or broken rule. text; hook `ends --record` for the drift (#228) and an uncommitted tree (#573).
+<!-- fingerprint: c571f206 -->
+- REJECTED on any missing test, open task, broken rule, or gate that failed or did not run, `not run, CI only` alone excepted (#628). the exception pinned, the rest text; hook `ends --record` for the drift (#228) and an uncommitted tree (#573).
 
 ### agents/spec-gatekeeper.md: Report
 <!-- fingerprint: 343933d5 -->
@@ -517,7 +522,7 @@ The board mod's stats (feature 010). Not prompt rules, so no fingerprint: each i
 
 ### agents/security-reviewer.md: Report
 <!-- fingerprint: 9ac2c233 -->
-- `VERDICT: PASS` or `VERDICT: FAIL` last. hook `ends`; recorded nowhere, so it never touches spec-auditor's verdict.
+- `VERDICT: PASS` or `VERDICT: FAIL` last. hook `ends`, which records a `phase: spec` verdict with the spec's fingerprint for the architect's launch (#489, #625), apart from spec-auditor's verdict; in skill-agents, `lane role` and the next role call do.
 
 ## agents/patcher.md
 

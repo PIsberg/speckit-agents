@@ -268,7 +268,7 @@ Antigravity payloads, in CI; the written live check on a real login.
 
 **Slice A1**: Antigravity's payloads and answers (FR-006, FR-012, FR-013, FR-026, FR-027)
 
-- [ ] T029 [US4] Test in `test/hosts.test.mjs` on T028's fixtures. Covers FR-006, FR-012, FR-013,
+- [X] T029 [US4] Test in `test/hosts.test.mjs` on T028's fixtures. Covers FR-006, FR-012, FR-013,
   FR-020, FR-026, FR-027, US4-2, US4-5, contracts/hosts.md sections 2 and 3. A per-agent `PreToolUse`
   with `--role test-writer` refuses a production write as `{"decision":"deny","reason":...}` and answers
   `{"decision":"allow"}` to a test write; `invoke_subagent` becomes the launch the gate reads; a role's
@@ -279,12 +279,12 @@ Antigravity payloads, in CI; the written live check on a real login.
   command typed twice is judged twice (D4, data-model.md); `call_mcp_tool` is
   refused to a role and `send_message` and `manage_task` are not (R25). Then,
   for every `GUARDRAILS` entry `held` on Antigravity, the named case exists in this file.
-- [ ] T030 [US4] Implement `HOSTS.antigravity` in `hooks/speckit-hosts.mjs`: `fromHost`, `toHost`, the
+- [X] T030 [US4] Implement `HOSTS.antigravity` in `hooks/speckit-hosts.mjs`: `fromHost`, `toHost`, the
   `--role <role>` argument read in `hooks/speckit-team.mjs` beside `--host`.
 
 **Slice A2**: the installer for Antigravity (FR-001 to FR-005, FR-017, US4-1, US4-3, US4-4, US6)
 
-- [ ] T031 [US4] Test `--host antigravity` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002,
+- [X] T031 [US4] Test `--host antigravity` in `test/install-hosts.test.mjs`. Covers FR-001, FR-002,
   FR-003, FR-004, FR-005, FR-017, US4-1, US4-3, US4-4, US6-2, SC-006, contracts/hosts.md section 1.
   Into a throwaway `--antigravity-dir`: nine `agents/<role>.md` with `tools` in Antigravity's names (each
   one a name T028 recorded), `hooks: [./<role>-hooks.json]`, no `model`, and the hooks file beside each
@@ -293,12 +293,12 @@ Antigravity payloads, in CI; the written live check on a real login.
   whose matcher matches every tool; a skill over 24,000 bytes is a short `SKILL.md` that names its `FULL.md`, and that
   file is within one read (D5); the user's other groups keep their bytes and order; an unparseable `hooks.json` stops the install
   with nothing written; the hook path is quoted, also in a folder with a space; uninstall leaves the folder byte-equal.
-- [ ] T032 [US4] Implement `HOST_WRITERS.antigravity` and `agyAgent(role: string, text: string): string`
+- [X] T032 [US4] Implement `HOST_WRITERS.antigravity` and `agyAgent(role: string, text: string): string`
   in `install.mjs`, `--antigravity-dir` in `FLAGS`.
 
 **Slice A3**: in force, experimental, and the edges (FR-015, FR-016, FR-020, FR-025)
 
-- [ ] T033 [US4] Test in `test/hosts.test.mjs` and `test/install-hosts.test.mjs`. Covers FR-015, FR-016,
+- [X] T033 [US4] Test in `test/hosts.test.mjs` and `test/install-hosts.test.mjs`. Covers FR-015, FR-016,
   FR-020, FR-025, the edge cases "a role's shell cannot find node" and "a repository set up for Claude
   Code in Spec Kit". `check` with `--host antigravity` exits 1 when an installed agent file or the group
   is missing or changed or the installed release is older than the pinned one, and `check launch` when the launched role's own
@@ -306,11 +306,11 @@ Antigravity payloads, in CI; the written live check on a real login.
   the word experimental; in a repository whose `.specify/integration.json` names another integration it
   names that integration and what to do. The Antigravity rendering of spec-gatekeeper says a gate whose
   command cannot run is reported as not run, and of the three `phase` roles that they stop.
-- [ ] T034 [US4] Implement the Antigravity half of `check` (the release floor), the typed-prompt record, the launch
+- [X] T034 [US4] Implement the Antigravity half of `check` (the release floor), the typed-prompt record, the launch
   entry's refusal of a role hooks file missing or of another build, the role's own `SessionStart` record, the asked record at the `invoke_subagent`
   entry, and the host blocks for Antigravity in the skills and agents.
 
-- [ ] T035 [US4] Fill Antigravity's column of `GUARDRAILS` and write the docs (FR-023 (No test: docs),
+- [X] T035 [US4] Fill Antigravity's column of `GUARDRAILS` and write the docs (FR-023 (No test: docs),
   FR-024 (No test: docs)): README.md as in T026, with Antigravity called experimental; `docs/hosts.md`
   "Antigravity live check" with its steps (quickstart.md) and the measured cost of a role's wait (US4-6);
   CLAUDE.md; `install.mjs --help`.
@@ -322,7 +322,7 @@ Antigravity payloads, in CI; the written live check on a real login.
 
 ## Phase 7: Polish
 
-- [ ] T037 Open one issue per item of the spec's Scope "Out" list (`--team skill-agents` and `--team
+- [x] T037 Open one issue per item of the spec's Scope "Out" list (`--team skill-agents` and `--team
   hybrid`, `install.mjs --models`, `--side-by-side`, project-level installs on the new hosts) and one for
   a PowerShell shell judge (D2 A), each ranked against the open issues (No test: backlog). Gemini CLI and
   the board mod get none: the first is closed by the spec's clarification, the second is being retired.

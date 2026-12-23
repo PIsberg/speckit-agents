@@ -17,7 +17,9 @@ node install.mjs [--host claude|codex|antigravity] [--codex-dir <dir>] [--antigr
   before anything is written, each with its reason (spec, Scope and Edge Cases).
 - Default folders: `CODEX_HOME` or `~/.codex`; `~/.gemini/config` (R11). `--codex-dir` and
   `--antigravity-dir` override them, for tests.
-- Every file written carries the marker line; a file there without it is left alone unless `--force`;
+- Every file written carries the marker line, but for Antigravity's `agents/<role>-hooks.json`, JSON in the host's own shape,
+  which is the installer's when `speckit-agents` is its only group and every command in it runs the team's hook;
+  a file there that is not the installer's is left alone unless `--force`;
   the host's hooks file is parsed before anything is written and an unparseable one stops the install
   (FR-003). Uninstall removes the files of the host's install record and the hook entries it lists, and
   leaves the user's entries with their bytes and order (FR-004, SC-006).

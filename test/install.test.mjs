@@ -884,7 +884,7 @@ test('installed skill keeps the main session short and tells the user what each 
   assert.equal(install(dir).status, 0);
   const skill = flat(fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8'));
   assert.match(skill.slice(skill.indexOf('## 0.'), skill.indexOf('## 0b.')), /`\/clear`/);
-  assert.equal(skill.split('in the message that launches').length - 1, 3, 'the spec, the plan and, side by side, the round\'s tests are committed with the next launch');
+  assert.equal(skill.split('in the message that launches').length - 1, 4, 'the spec (with the architect\'s launch, or the security review\'s, #625), the plan and, side by side, the round\'s tests are committed with the next launch');
   for (const term of ['Before each launch', '`duration_ms`', 'Agent call\'s `description`']) assert.ok(skill.includes(term), term);
 });
 
@@ -2094,11 +2094,59 @@ test('installed speckit-team skill re-verifies a security fix and stops security
   const dir = claudeDir();
   assert.equal(install(dir).status, 0);
   const text = flat(fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8'));
-  const spec = /If security-reviewer is in the team: launch security-reviewer[^\n]*?phase: spec`.*?proceed to the spec review stop\./.exec(text)?.[0];
+  const spec = /If security-reviewer is in the team: after that approval[^\n]*?phase: spec`.*?On PASS, launch the architect\./.exec(text)?.[0];
   const result = /If security-reviewer is in the team: after spec-gatekeeper.*?proceed to handover\./.exec(text)?.[0];
   assert.ok(spec && result, 'both security-reviewer phases are in the skill');
   for (const phase of [spec, result]) assert.match(phase, /After two FAILs, hand the findings to the user/);
   assert.match(result, /re-run spec-gatekeeper[^.]*before[^.]*security-reviewer/);
+});
+
+
+// #629: the factory's sessions had this rule from #597; a session started any other way changed the spec to pass a check.
+test('#629: the skill says a failed check does not reopen the spec, as the factory tells its sessions', async () => {
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  const step = flat(skillSection(fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8'), '## 7. Hand over'));
+  const rule = /A failed check does not reopen the spec:[^]*?for the user to decide\./.exec(step)?.[0];
+  assert.ok(rule, step);
+  const { ciHealPrompt } = await import(new URL('../tools/factory.mjs', import.meta.url).href);
+  const factory = ciHealPrompt([{ name: 'test', bucket: 'fail' }], 'x').prompt;
+  for (const said of [/contradicts `?spec\.md`? \(the request, where there is none\)/, /an answer `?--yes`? took included/, /push nothing/, /name the line and the check that disagree/]) {
+    assert.match(rule, said);
+    assert.match(factory, said, 'both places say it');
+  }
+  assert.ok(step.indexOf('watch CI until it is green') < step.indexOf(rule), 'where the skill says to watch CI');
+});
+
+// #625, owner decision 2026-12-22: the review reads the spec with the user's answers in it, not the draft.
+test('#625: the skill has the spec reviewed for security after the user approved it, and again after a later change', () => {
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  const step = flat(skillSection(fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8'), '## 1. Spec: product-owner'));
+  const stop = step.indexOf('**Stop:** one stop for the questions and the spec');
+  const approved = step.indexOf('Only an explicit approval of `spec.md` ends the stop');
+  const review = step.indexOf('`phase: spec`');
+  assert.ok(stop >= 0 && approved > stop && review > approved, `${stop} ${approved} ${review}`);
+  assert.equal(step.indexOf('`phase: spec`', review + 1), -1, 'one launch of it');
+  assert.match(step, /repeat the stop on the revision/);
+  assert.match(step, /The hook refuses the architect while `spec\.md` differs from the text that passed/);
+  // Without product-owner the step has no stop, and the review still comes before the architect.
+  assert.match(step, /without it, do only the security review that ends this step/);
+  assert.match(step, /\(without product-owner, before the architect\), launch security-reviewer/);
+});
+
+// #628, owner decision 2026-12-22: three real sessions were REJECTED for a gate no local run can pass, and each opened
+// its pull request over the verdict.
+test('#628: a gate only CI can run does not reject, one that was merely not run does, and the hand-over waits for it', () => {
+  const dir = claudeDir();
+  assert.equal(install(dir).status, 0);
+  const gate = flat(fs.readFileSync(path.join(dir, 'agents', 'spec-gatekeeper.md'), 'utf8'));
+  assert.match(gate, /`not run, CI only`, owner the main session/);
+  assert.match(gate, /name the workflow line that shows it/);
+  assert.match(gate, /A gate you could run here and did not \(a missing tool, a timeout\) is plain `not run`/);
+  assert.match(gate, /any gate failed or did not run \(`not run, CI only` alone does not reject\)/);
+  const skill = fs.readFileSync(path.join(dir, 'skills', 'speckit-team', 'SKILL.md'), 'utf8');
+  assert.match(flat(skillSection(skill, '## 7. Hand over')), /`not run, CI only`.*the run is not done until that check is green/);
 });
 
 

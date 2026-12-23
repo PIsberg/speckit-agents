@@ -54,6 +54,9 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
   `specs/014-context-modules-jira/contracts/module.md` C6), and `SubagentStart` gives each module's block,
   or the command that prints it when the start has no room, to the roles it names. Both halves are held together by `test/install.test.mjs` (014 T008) and
   `test/modules.test.mjs`.
+- `phase:` line of security-reviewer's launch prompt or role-skill `args` (`phase: spec`, `phase: result`): the skill writes it on a line
+  of its own, the hook reads it with `phaseIn` at the launch, refuses one that names neither or both, and records only a `phase: spec` verdict for the architect's gate (#625).
+  The skill's half is held by `test/install.test.mjs`, the hook's by `test/hook.test.mjs`.
 - `--team noagents` reaches the hook only from the user's typed `/speckit-team` (`UserPromptExpansion`,
   `typedRoles`), never from a launch prompt, because it opens the main session's `/speckit-implement`
   gate. Held by `test/install.test.mjs` and `test/hook.test.mjs`; the typed path by `test/e2e.test.mjs`.
@@ -76,12 +79,17 @@ halves and the test in the same change. Read this before editing `agents/`, `ski
 - `ciHealPrompt` in `tools/factory.mjs` sends a `/speckit-patch` session's fix round through that skill's steps 2, 3
   and 4 by number, and names `patcher`; renumbering or renaming them in `skills/speckit-patch/SKILL.md` needs the same
   change there. Held by `test/full-run.test.mjs` (#564).
+- That a failed check does not reopen the spec is said twice: step 7 of `skills/speckit-team/SKILL.md` and `SPEC_STANDS` in
+  `tools/factory.mjs`, whose sessions run unattended and may have an older team installed. Held by `test/install.test.mjs` (#629).
 - The host edge (011): the hook decides on Claude Code's payloads; `fromHost` and `toHost` in `hooks/speckit-hosts.mjs`
   translate another host's. A guardrail never branches on the host. `GUARDRAILS` there has one entry per row of
   README.md's guardrail table, in its order: a row added, moved or reworded in its first cell needs the same change
   there and in `docs/hosts.md`. Held by `test/hosts.test.mjs`, with the rule that no host flag changes nothing.
   A `held` cell names a test that exists; a new Codex behaviour the edge relies on gets a case in
   `test/e2e-codex.test.mjs` that fails with `SPECKIT_E2E_NO_HOOK=1`. The skills and agents have one source:
-  `renderFor` in `install.mjs` adds `--host`, the `$` prefix and the `## On Codex` section (`hostSkillNote`,
+  `renderFor` in `install.mjs` adds `--host`, the `$` prefix (Codex) and the `## On Codex` or `## On Antigravity` section (`hostSkillNote`,
   `hostAgentNote`) at install, so write no host's wording into `skills/` or `agents/`; held by
   `test/install-hosts.test.mjs`. After moving `config.codex`, run `test/e2e-codex.test.mjs` on that version.
+- Antigravity's install record (011) holds a hash of each agent and its hooks file and the `speckit-agents` group: `install.mjs`
+  writes them, `roleFilesProblem` in the hook reads them for `check` and at each launch. `check launch` is named by
+  `hostSkillNote` and answered by `checkLaunch`. Both halves held by `test/install-hosts.test.mjs`.

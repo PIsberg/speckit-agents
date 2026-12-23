@@ -56,12 +56,13 @@ refused (spec, Edge Cases: a role's call that arrives with no identity).
 
 ## Typed-prompt record (Antigravity): `.git/speckit-team/typed/<conversation id>.json`
 
-`{ "step": <index>, "at": "<ISO time>" }`: the transcript step of the last typed prompt the gate judged. `PreInvocation` fires
+`{ "step": "step-<index> <created_at>", "at": "<ISO time>" }`: the transcript step of the last typed prompt the gate judged, with its
+time, since a conversation taken back a few steps uses an index again. `PreInvocation` fires
 before every model call, with `invocationNum` 0 and the first prompt's `lastUserInput` again when a role wakes the session
 (R29). So the gate judges a call only when the transcript's step at `initialNumSteps` - 1 is `USER_EXPLICIT` `USER_INPUT`
 and is not the recorded step: measured in the TUI, where typed prompts sat at steps 0, 2 and 4 with `initialNumSteps` 1, 3
 and 5, and in a wake-up, where it was 5 with no typed step after 0. A command typed twice is judged twice. A transcript that
-cannot be read is judged as typed.
+cannot be read is judged as typed. Steps a hook injected (`SYSTEM_SDK`) after the typed one are read past.
 
 ## Launch records (Antigravity): `.git/speckit-team/launched/<root conversation id>/`
 
@@ -69,6 +70,7 @@ cannot be read is judged as typed.
 `SessionStart` hook; both `{ "role": "<role>", "build": "<build>", "at": "<ISO time>" }`. `check launch` passes only when every
 role asked for has a record of its own hooks, of this build and not older than the asking: a hook that fails there fails
 without a sign (R21), so the always-on entry's record alone proves nothing about the role's.
+The asking is written only for a launch no gate refused, and one older than 2 minutes, or of another build, is no launch.
 `check launch` is a shell command with no payload: it reads the folder with the newest `asked-*` record, and when two folders
 have one from the last 10 minutes (two sessions in one repository) it exits 1 and says why, the safe reading. The skill
 runs it straight after each launch, in the same turn, and it waits up to 20 s for the role's record. A role whose hooks
@@ -79,7 +81,8 @@ failed has started by then and runs on unguarded until it ends; the run stops an
 One per host's config folder, as today. New field `host` (`"claude"`, `"codex"`, `"antigravity"`); a record
 without it reads as `"claude"` (constitution V). For Codex and Antigravity it also lists `hookEntries`: the
 exact entries the installer merged into the host's hooks file, so uninstall removes those and nothing
-else.
+else; `checkedOn`, the pin at install; and for Antigravity `files`, the sha256 of each `agents/<role>.md` and
+`agents/<role>-hooks.json`, which `check` and every launch compare with what is there.
 
 ## Pinned host versions: `package.json` `config`
 

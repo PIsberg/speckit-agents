@@ -131,7 +131,9 @@ const starterText = (name) => `# ${name}: project instructions\n\n`
 const ARGV = process.argv.slice(2);
 const HOST = ARGV[0] === '--host' ? String(ARGV[1] ?? '') : 'claude';
 // `role` (below) replaces both with the command the acting role's frontmatter has for the event.
-let [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(2) : ARGV;
+// `--role <role>` after it names the agent whose own hooks file runs the command, on a host whose payload names none.
+const HOST_ROLE = HOST !== 'claude' && ARGV[2] === '--role' ? String(ARGV[3] ?? '') : null;
+let [mode, ...args] = ARGV[0] === '--host' ? ARGV.slice(HOST_ROLE === null ? 2 : 4) : ARGV;
 // `project` and `check` are run by the skills from Bash, not by Claude Code: they answer on stdout with
 // exit 0 or 1, written synchronously, since a pipe on Windows drops what is still queued at process.exit.
 const CLI = mode === 'project' || mode === 'module' || mode === 'check' || mode === 'audit' || mode === 'decisions' || mode === 'clarifications' || mode === 'phase' || mode === 'probe';
@@ -170,9 +172,10 @@ if (HOST !== 'claude') {
     process.exit(0);
   }
   if (!inputProblem) {
-    sentTool = typeof input.tool_name === 'string' ? input.tool_name : null;
+    const sent = input.tool_name ?? input.toolCall?.name;
+    sentTool = typeof sent === 'string' ? sent : null;
     try {
-      const translated = hostEdge.fromHost(HOST, input);
+      const translated = hostEdge.fromHost(HOST, input, process.platform, HOST_ROLE);
       if (translated && typeof translated === 'object' && !Array.isArray(translated)) input = translated;
     } catch (e) {
       input = {};
@@ -184,6 +187,7 @@ if (HOST !== 'claude') {
 const CORE_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'spec-gatekeeper'];
 const TEAM_ROLES = ['product-owner', 'architect', 'spec-auditor', 'test-writer', 'implementer', 'load-tester', 'spec-gatekeeper', 'security-reviewer'];
 const SESSION_ID = /^[\w-]{1,128}$/;
+if (HOST_ROLE !== null && !inputProblem && ![...TEAM_ROLES, 'patcher'].includes(HOST_ROLE)) inputProblem = `unknown role "${HOST_ROLE}" after --role: reinstall the team (node install.mjs --host ${HOST})`;
 // 011, security review 2026-11-29: Codex puts the folder a call names for itself (its workdir) in the payload's
 // `cwd` (measured on 0.166.0, test/e2e-codex.test.mjs), and the hook finds its repository from `cwd`. A role could so
 // pick the repository it is judged in: a nested one with no audit record and no lane, or a folder that is none. So
@@ -219,6 +223,8 @@ if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].i
           const ti = input.tool_input;
           if (input.tool_name === 'Edit' && Array.isArray(ti?.file_paths)) {
             input = { ...input, tool_input: { ...ti, file_paths: ti.file_paths.map((p) => (typeof p === 'string' ? path.resolve(sent, p) : p)) } };
+          } else if (typeof ti?.file_path === 'string') {
+            input = { ...input, tool_input: { ...ti, file_path: path.resolve(sent, ti.file_path) } };
           } else if ((input.tool_name === 'Bash' || input.tool_family === 'Bash') && !input.host_unreadable) {
             input = { ...input, host_unreadable: "a shell command run from another folder than the session's (run it from the repository's folder)" };
           }
@@ -230,16 +236,22 @@ if (hostEdge && mode === 'role' && !inputProblem && [...TEAM_ROLES, 'patcher'].i
     startUnknown = `where ${input.agent_type} started could not be read (${e?.message ?? e})`;
   }
 }
-const event = input.hook_event_name;
+let event = input.hook_event_name;
 // What the hook answers with, as its host reads it: Claude Code's JSON unless another host was named.
 const answerText = (obj) => (hostEdge ? hostEdge.toHost(HOST, event, obj) : JSON.stringify(obj));
-const sayAnswer = (obj) => { const text = answerText(obj); hostAnswered = true; if (text) process.stdout.write(text); };
+let refusedCall = false;
+const sayAnswer = (obj) => {
+  const text = answerText(obj); hostAnswered = true; refusedCall = obj?.hookSpecificOutput?.permissionDecision === 'deny' || obj?.decision === 'block';
+  if (text) process.stdout.write(text);
+};
 if (hostEdge?.HOSTS[HOST].explicitAllow && !CLI) {
   process.on('exit', (code) => {
     if (hostAnswered || code !== 0) return;
     try { fs.writeSync(1, hostEdge.toHost(HOST, event, null)); } catch { /* nothing left to answer with */ }
   });
 }
+// An always-on entry of the main session that fired inside a launched agent: that agent's own entries decide.
+if (input.host_skip === true) process.exit(0);
 // A team role's tool call from a folder that cannot be checked against where the role started: refused here, before
 // the hook looks for a repository in a folder the role chose. Its report (a stop) is not a tool call and goes on.
 if (startUnknown && event === 'PreToolUse') {
@@ -704,6 +716,17 @@ function readState(f) {
 }
 
 
+// What is wrong with the agent and hooks files of these roles in an install folder, against the hashes its record holds; null
+// for nothing. For a host whose roles carry their own hooks (Antigravity).
+function roleFilesProblem(home, build, roles) {
+  const rec = readState(path.join(home, 'hooks', 'speckit-agents.install.json'));
+  if (!rec || typeof rec !== 'object' || !rec.files || typeof rec.files !== 'object' || rec.build !== build) return 'the install record (hooks/speckit-agents.install.json) is missing, unreadable or of another build';
+  const bad = roles.flatMap((r) => [`agents/${r}.md`, `agents/${r}-hooks.json`]).filter((rel) => {
+    try { return createHash('sha256').update(fs.readFileSync(path.join(home, rel))).digest('hex') !== rec.files[rel]; } catch { return true; }
+  });
+  return bad.length ? `${bad.join(', ')} ${bad.length > 1 ? 'are' : 'is'} missing or not as installed` : null;
+}
+
 // 011 FR-007: `role`, the one command of a host whose hooks are global to every session and cannot be tied to an
 // agent (Codex). It finds the acting role in the payload's agent_type and runs the commands that role's Claude Code
 // frontmatter has for the event, and for every caller the commands Claude Code's settings.json gets; both come from
@@ -723,6 +746,10 @@ if (mode === 'role' && !inputProblem) {
     deny(`speckit-team: ${acting}'s call cannot be checked: ${input.host_unreadable} could not be read, so it was not run. `
       + 'Make the change with one patch that names its files, or one file at a time.');
   }
+  // A launch whose agent cannot be read, from the main session: refused when it names a team agent anywhere.
+  if (event === 'PreToolUse' && !acting && input.tool_name === 'Agent' && str(input.host_unreadable) && teamAgents.some((r) => (str(input.tool_input?.raw) ?? '').includes(r))) {
+    deny(`speckit-team: this launch cannot be checked: ${input.host_unreadable} could not be read, so it was not run. Launch one agent, by its name.`);
+  }
   if (event === 'PreToolUse' && teamAgents.includes(acting) && input.host_typed === true) {
     deny(`speckit-team: ${acting} may not type into a running command: what the text does there cannot be checked. Run the step as one command that needs no input.`);
   }
@@ -731,6 +758,28 @@ if (mode === 'role' && !inputProblem) {
     const launching = str(input.tool_input?.subagent_type);
     if ((teamAgents.includes(launching) && input.tool_input?.fork_context === true) || (!launching && teamAgents.includes(acting))) {
       deny(`speckit-team: ${launching ?? acting} starts from its prompt, not from this conversation: launch it with its agent type and without fork_context.`);
+    }
+  }
+  // 011 FR-020: on Antigravity a role's rules are in a hooks file of its own, and one that is not there, or fails, is
+  // skipped without a sign (R21). So a launch goes only while the role's files are the installed ones, and leaves a note
+  // that it was asked for, once nothing refused it; the role's own start leaves another. `check launch` compares them.
+  if (hostEdge?.HOSTS[HOST].roleHooks && SESSION_ID.test(str(input.session_id) ?? '')) {
+    const launching = event === 'PreToolUse' && !acting && input.tool_name === 'Agent' ? str(input.tool_input?.subagent_type) : null;
+    const noted = (name, role) => {
+      const f = path.join(commonDir, 'speckit-team', 'launched', input.session_id, `${name}.json`);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, JSON.stringify({ role, build: selfBuild, at: new Date().toISOString() }));
+    };
+    if (launching && !teamAgents.includes(launching) && teamAgents.includes(launching.trim().toLowerCase())) {
+      deny(`speckit-team: launch the agent by its own name, ${launching.trim().toLowerCase()}: under another spelling its start cannot be told from another role's.`);
+    }
+    if (teamAgents.includes(launching)) {
+      const bad = roleFilesProblem(path.dirname(path.dirname(selfFile)), selfBuild, [launching]);
+      if (bad) deny(`speckit-team: ${launching} was not launched: ${bad}, so it would run without its guardrails. Reinstall the team (node install.mjs --host ${HOST}) and run this again.`);
+      process.on('exit', (code) => { if (code === 0 && !refusedCall) { try { noted(`asked-${launching}`, launching); } catch { /* check launch then finds none it can use, and stops the run */ } } });
+    }
+    if (event === 'SubagentStart' && teamAgents.includes(acting) && agentId) {
+      try { noted(keyOf(agentId), acting); } catch { /* the same */ }
     }
   }
   // FR-015: the first step of both pipeline skills is a shell call of this hook's `check`. When the host's hooks are
@@ -744,11 +793,22 @@ if (mode === 'role' && !inputProblem) {
       fs.writeFileSync(path.join(armedDir, `${sid && SESSION_ID.test(sid) ? sid : 'session'}.json`), JSON.stringify({ build: selfBuild, host: HOST, at: new Date().toISOString() }));
     } catch { /* check then says the hooks are not in force, which is the safe reading */ }
   }
+  // Antigravity's prompt hook runs before every model call. The step the user typed is judged once, and typed again it is
+  // another step (data-model.md, the typed-prompt record); a record that cannot be written has it judged again.
+  if (event === 'UserPromptExpansion' && str(input.host_step) && SESSION_ID.test(str(input.session_id) ?? '')) {
+    const { host_step: step, host_relay: relay, ...typedInput } = input;
+    const typedFile = path.join(commonDir, 'speckit-team', 'typed', `${input.session_id}.json`);
+    if (readState(typedFile)?.step === step) { input = relay; event = relay.hook_event_name; } else {
+      input = typedInput;
+      try { fs.mkdirSync(path.dirname(typedFile), { recursive: true }); fs.writeFileSync(typedFile, JSON.stringify({ step, at: new Date().toISOString() })); } catch { /* judged again */ }
+    }
+  }
   // While a team role runs, a shell or write call that names no agent cannot be told from the role's own with its
   // identity dropped (spec 011, Edge Cases), so it is refused. The record is laid at the role's start, and goes at
   // its stop or when the wait for it returns.
+  // Not where a payload always tells the main session from an agent.
   const runSession = str(input.session_id);
-  const runningDir = runSession && SESSION_ID.test(runSession) ? path.join(commonDir, 'speckit-team', 'running', runSession) : null;
+  const runningDir = !hostEdge?.HOSTS[HOST].namesSession && runSession && SESSION_ID.test(runSession) ? path.join(commonDir, 'speckit-team', 'running', runSession) : null;
   const runningFile = (id) => path.join(runningDir, `${keyOf(id)}.json`);
   if (runningDir) {
     try {
@@ -793,8 +853,10 @@ if (mode === 'role' && !inputProblem) {
   if (roleTools && event === 'PreToolUse') {
     const family = str(input.tool_family) ?? str(input.tool_name);
     const writes = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
-    if (!roleTools.includes(family) && !(writes.includes(family) && roleTools.some((t) => writes.includes(t)))) {
-      const what = writes.includes(family) && sentTool !== family ? 'patch files' : `use ${sentTool ?? family}`;
+    // A report is never held back by the tools line, nor are the tools the host gives every agent.
+    const always = ['SubagentHandback', ...(hostEdge?.HOSTS[HOST].ownTools ?? [])];
+    if (!always.includes(input.tool_name) && !roleTools.includes(family) && !(writes.includes(family) && roleTools.some((t) => writes.includes(t)))) {
+      const what = HOST === 'codex' && writes.includes(family) && sentTool !== family ? 'patch files' : `use ${sentTool ?? family}`;
       deny(`speckit-team: ${acting} may not ${what}: its tools are ${roleTools.join(', ')}. Do the step with those, or report that it needs another role.`);
     }
   }
@@ -1110,6 +1172,35 @@ const saveReport = (role, feat, word, text) => {
   try { writeJson(reportFile(role), { role, feature: feat, word, text: String(text).slice(0, 4000), at: new Date().toISOString() }); } catch { /* non-blocking */ }
 };
 const specFingerprint = (feat) => createHash('sha256').update(readOr(path.join(root, feat, 'spec.md'), '<missing>').replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
+// #625: what a security review is about, taken when it starts: the phase its launch prompt or `args` names, and the spec.md
+// it reads. As the audit's start record (#77): a verdict stamped at the end would pass text nobody reviewed. The phase is a
+// line of its own, and two that differ are none.
+const phaseIn = (prompt) => {
+  const named = new Set([...prompt.matchAll(/^[ \t*`-]*phase:[ \t]*(spec|result)[ \t*`.]*\r?$/gim)].map((m) => m[1].toLowerCase()));
+  return named.size === 1 ? [...named][0] : null;
+};
+const securityStart = (feat, prompt) => ({ feature: feat, specFingerprint: feat ? specFingerprint(feat) : null,
+  phase: phaseIn(prompt ?? '') });
+// Record the verdict of a spec review for holdSecuritySpec; returns why it was not, or null. A result review leaves the
+// spec's verdict as it is: its findings are implementer's, and its PASS says nothing about the spec. A launch names one of the
+// two (needPhase), so a phase this does not know is a lost record: its PASS passes nothing and its FAIL counts.
+function recordSecurity(who, feat, verdict, start, by) {
+  if (start?.phase === 'result') return null;
+  const unnamed = !start || typeof start !== 'object' ? 'its start was not recorded' : start.phase !== 'spec' ? 'its launch named no phase' : null;
+  if (unnamed && verdict === 'PASS') {
+    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${unnamed}, so it passes no spec. Run it again with \`phase: spec\` on a line of its own in its prompt before the architect.`;
+  }
+  if (verdict === 'PASS' && (start.feature !== feat || start.specFingerprint !== specFingerprint(feat))) {
+    return `speckit-team: ${who}'s VERDICT: PASS was not recorded: ${feat}/spec.md changed after it started reading, so it passes no spec. Run it again with \`phase: spec\` on a line of its own in its prompt before the architect.`;
+  }
+  writeJsonAtomic(securityFile(feat), { verdict, word: `VERDICT: ${verdict}`, feature: feat, specFingerprint: specFingerprint(feat), head: git(root, 'rev-parse', 'HEAD'), at: new Date().toISOString(), ...by });
+  return unnamed ? `speckit-team: ${unnamed}, so ${who}'s VERDICT: ${verdict} counts against the spec: the architect waits for a \`phase: spec\` review that passes it.` : null;
+}
+// #625: a review that names no phase, or both, gives a verdict nobody can place, so it is not started.
+const needPhase = (prompt, how) => {
+  if (phaseIn(prompt)) return;
+  deny(`speckit-team: this security review names no phase, so its verdict could not be told from the other review's. ${how} with \`phase: spec\` or \`phase: result\` on a line of its own.`);
+};
 // #242: spec-auditor FAILs in a row, per feature (see holdAudit). Defined here, above the gate mode that calls it.
 const AUDIT_FAIL_LIMIT = 2;
 const auditFile = (feat) => path.join(stateDir, 'audit', `${path.basename(feat)}.json`);
@@ -1226,8 +1317,8 @@ const HYBRID_START = (load) => `speckit-team: hybrid for this request: product-o
 // The start message of a typed --team skill-agents request; it names load-tester only when --load-test was typed (#419:
 // 012 FR-002, no added text in a run without the role).
 const SKILL_AGENTS_START = (load) => (load
-  ? `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer, load-tester and spec-gatekeeper, spec-auditor's verdict and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer, and inside load-tester (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`
-  : `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer and spec-gatekeeper, spec-auditor's verdict and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`);
+  ? `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer, load-tester and spec-gatekeeper, spec-auditor's and security-reviewer's verdicts and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer, and inside load-tester (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`
+  : `speckit-team: skill-agents for this request: the roles run as skills in this session. Enforced by the hook: each role's lane, the audit gate before test-writer, implementer and spec-gatekeeper, spec-auditor's and security-reviewer's verdicts and spec-gatekeeper's word, and the retry limit at each implementer call (3 RESULT: RED in a row on the active feature). Not enforced: the audit gate on each tool call inside test-writer and implementer (a spec, plan or tasks edit there is caught when the next of them or spec-gatekeeper starts), the retry limit without an active feature (the skill counts), the check that a report ends in its word, each role's own context (every role sees this conversation), each agent's tool list (a role may use every tool of this session, MCP tools included, and a read-only role's write through one is not checked), and a role's lane after its turn ends without a Stop (an interrupt or an API error; the role's lane check and report then do not run).`);
 // The project of a session's launches (feature 007, contracts/project.md section 5): a name, never content.
 const projectFile = (sessionId) => path.join(stateDir, 'project', `${sessionId}.json`);
 const parseProject = (prompt) => /^Project: ?([A-Za-z0-9][A-Za-z0-9_-]{0,63})[ \t]*$/m.exec(prompt)?.[1] ?? null;
@@ -1445,7 +1536,7 @@ function roleTexts(file, offset) {
 // Record what the closing role reported (contract section 6, step 2): the auditor's VERDICT or the gatekeeper's word.
 // `last` is one more text after the transcript's: the first `args` line of the next Skill call, or the Stop's last message.
 function recordReport(rec, last = null, where = 'stop') {
-  if (rec.role !== 'spec-auditor' && rec.role !== 'spec-gatekeeper') return;
+  if (rec.role !== 'spec-auditor' && rec.role !== 'spec-gatekeeper' && rec.role !== 'security-reviewer') return;
   // A null offset: the transcript was unreadable when the role started, so its texts cannot be told from
   // earlier turns' and only `last` counts.
   const startUnknown = rec.offset === null;
@@ -1481,6 +1572,20 @@ function recordReport(rec, last = null, where = 'stop') {
       else writeJson(auditFile(feat), { feature: feat, fails: (Number(auditRecord(feat).fails) || 0) + 1, approved: false, at });
     }
     addNote(`spec-auditor role recorded VERDICT: ${verdict} for ${feat}`);
+    return;
+  }
+  // #625: as the agent's at `ends`, for holdSecuritySpec: unrecorded, the architect role was refused for good.
+  if (rec.role === 'security-reviewer') {
+    const verdict = securityWord(texts);
+    if (!verdict) {
+      if (read === null) return unread();
+      refuseOnce(rec, where, 'word', noWordWhy(rec.role, where));
+      addNote('speckit-team: the security-reviewer role ended without a final VERDICT: PASS or VERDICT: FAIL line, so no verdict was recorded.');
+      return;
+    }
+    if (!feat) { addNote(`speckit-team: the security-reviewer role's VERDICT: ${verdict} was not recorded: no active feature.`); return; }
+    const unrecorded = recordSecurity('the security-reviewer role', feat, verdict, rec.security, { agent_id: null, role: rec.role });
+    if (unrecorded) addNote(unrecorded);
     return;
   }
   // #185: the report and the hand-over can share one response, so the last word line counts, not the last line.
@@ -1782,7 +1887,7 @@ function closeRole(rec, at, gate = null) {
 // At a call the record keeps the key, so the same call made again goes through. Returns when it stands.
 // #351: why a role's report is sent back for its missing end word, in the words of the agent's `ends`.
 function noWordWhy(role, at) {
-  const words = { 'spec-auditor': ['VERDICT: PASS', 'VERDICT: FAIL'], 'spec-gatekeeper': ['APPROVED', 'REJECTED'], ...END_WORDS }[role];
+  const words = { 'spec-auditor': ['VERDICT: PASS', 'VERDICT: FAIL'], 'spec-gatekeeper': ['APPROVED', 'REJECTED'], 'security-reviewer': ['VERDICT: PASS', 'VERDICT: FAIL'], ...END_WORDS }[role];
   return `The ${role} role's report has no final line that is exactly one of: ${words.join(', ')}. `
     + (at === 'skill' ? "Start the `args` of this Skill call with the report's last line, that word, and make the call again."
       : at === 'agent' ? "Start this launch's prompt with the report's last line, that word, on a line of its own, and make the launch again." : 'End the report with that line.');
@@ -1838,6 +1943,8 @@ function handOnWord(rec) {
     return verdict === 'FAIL' && !(feat && Number(auditRecord(feat).fails) >= AUDIT_FAIL_LIMIT) ? 'VERDICT: FAIL' : null;
   }
   if (rec.role === 'spec-gatekeeper') return lastGatekeeperWord(text) === 'REJECTED' ? 'REJECTED' : null;
+  // #625: the spec stop comes before the review, so its PASS goes on to the architect (and the result's to the hand-over).
+  if (rec.role === 'security-reviewer') return securityWord([text]) === 'PASS' ? 'VERDICT: PASS' : null;
   if (!Object.hasOwn(HAND_ON, rec.role)) return null;
   const word = text.split('\n').map(lastWord).reverse().find((w) => END_WORDS[rec.role].includes(w));
   if (word === 'RESULT: RED' && feat && redCount(readState(retryFile(feat)), feat) >= MAX_RED) return null;
@@ -1873,6 +1980,11 @@ function lastWord(text) {
   const last = text.trim().split('\n').pop() ?? '';
   return last.replace(/^[\s*>#`]+|[\s*`.]+$/g, '').toUpperCase();
 }
+// The verdict of a security review's texts, or undefined: the last of them with a VERDICT line has to end on it exactly, as
+// the agent's `ends` asks. "VERDICT: PASS once ..." is none, and an earlier PASS does not outlive a later line.
+function securityWord(texts) {
+  return /^VERDICT: (PASS|FAIL)$/.exec(lastWord([...texts].reverse().find((t) => t.split('\n').some((l) => lastWord(l).startsWith('VERDICT'))) ?? ''))?.[1];
+}
 // The last line of a text that is only APPROVED or REJECTED once markdown is stripped, or null: a word
 // inside a sentence is not one.
 function lastGatekeeperWord(text) {
@@ -1893,8 +2005,9 @@ function recordLaunch(sid, prompt, role = 'implementer') {
   locked(f, () => {
     const prev = readState(f);
     const now = Date.now();
-    const kept = (Array.isArray(prev) ? prev : []).filter((l) => now - Date.parse(l?.at) < 30 * 60_000);
-    writeJsonAtomic(f, [...kept, { role, ...launchOf(prompt), at: new Date(now).toISOString() }], 1000);
+    const kept = (Array.isArray(prev) ? prev : []).filter((l) => now - Date.parse(l?.at) < 30 * 60_000
+      && !(role === 'security-reviewer' && l.role === role)); // #625: one review at a time, so an older one never started
+    writeJsonAtomic(f, [...kept, { role, ...launchOf(prompt), ...(role === 'security-reviewer' ? { phase: securityStart(null, prompt).phase } : {}), at: new Date(now).toISOString() }], 1000);
   });
 }
 function claimLaunch(sid, key, role = 'implementer') {
@@ -2105,11 +2218,38 @@ function repoState() {
   } else if (feat) out.push(`state: feature ${feat} (${featureCheckpoint(feat)})`);
   return out;
 }
+// 011 FR-020, `check launch`: whether the hooks of the role launched just now run. It has no payload, so it reads the
+// session with the newest launch, and with two that launched in the last ten minutes it cannot tell which is its own.
+function checkLaunch(build) {
+  if (!hostEdge?.HOSTS[HOST].roleHooks) projectRefuse('launch is for --host antigravity, where each role carries its own hooks.');
+  const dir = path.join(stateDir, 'launched');
+  const NEAR_MS = 10 * 60_000;
+  const read = (sid) => { try { return fs.readdirSync(path.join(dir, sid)).map((n) => ({ sid, n, ...readState(path.join(dir, sid, n)) })).map((r) => ({ ...r, t: Date.parse(r.at) })).filter((r) => r.role && r.t); } catch { return []; } };
+  let sids = []; try { sids = fs.readdirSync(dir); } catch { /* none */ }
+  const asked = sids.flatMap(read).filter((r) => r.n.startsWith('asked-') && r.build === build && r.t <= Date.now() + 5000).sort((a, b) => b.t - a.t);
+  // The skill runs this right after the launch, so an older note is another launch's and says nothing of this one.
+  if (!asked.length || Date.now() - asked[0].t > 2 * 60_000) projectRefuse('no launch of a team role in the last 2 minutes is on record: the launch was refused, or the team\'s hooks are not in force and no guardrail holds. Launch nothing more; run the first step\'s check and show its output.');
+  const recent = asked.filter((r) => r.sid === asked[0].sid ? asked[0].t - r.t < NEAR_MS : Date.now() - r.t < NEAR_MS);
+  if (new Set(recent.map((r) => r.sid)).size > 1) projectRefuse('two sessions launched a team role in this repository in the last 10 minutes, so this one\'s cannot be told apart. Run one at a time: stop the role, and start again when the other is done.');
+  // A role starts a moment after its launch, so its record is waited for: 20 s, or less where a test says so.
+  const asks = Number(process.env.SPECKIT_TEAM_LAUNCH_WAIT_MS);
+  const until = Date.now() + (asks > 0 ? Math.min(asks, 20_000) : 20_000);
+  let missing;
+  for (;;) {
+    const starts = read(asked[0].sid).filter((r) => !r.n.startsWith('asked-') && r.build === build);
+    missing = recent.filter((a) => !starts.some((r) => r.role === a.role && r.t >= a.t)).map((a) => a.role);
+    if (!missing.length || Date.now() >= until) break;
+    pause(200);
+  }
+  if (missing.length) projectRefuse(`${missing.join(', ')}: its own hooks left no sign of a start, so it runs with no guardrail. Stop it, take none of its work, and show the user this line.`);
+  projectSay(`speckit-team: check launch: ok, the hooks of ${recent.map((a) => a.role).join(', ')} are in force.`, 0);
+}
 if (mode === 'check') {
   const self = STAMP.exec(readOr(fileURLToPath(import.meta.url), ''));
   if (!self) projectRefuse('this hook is not an installed copy (it carries no build stamp). Install the team with node install.mjs and run the skill from it.');
   const [, version, build] = self;
   // #338: `check [team] --project <name>` also prints the project mode's block, so a skill's first step is one call.
+  if (args[0] === 'launch' && args.length === 1) checkLaunch(build);
   const team = args[0] === 'team';
   const rest = args.slice(team ? 1 : 0);
   // 014: --project <name> and --module <name>[,<name>...], in any order, each at most once (contracts/module.md C5).
@@ -2174,6 +2314,23 @@ if (mode === 'check') {
           + 'If they are trusted, see that codex features list shows hooks as true. Then run this again.');
       }
     }
+    const again = `Reinstall the team: node install.mjs --host ${HOST}.`;
+    if (hostEdge.HOSTS[HOST].roleHooks) {
+      hostLines.push(`experimental: the team on ${HOST} is experimental; docs/hosts.md of the speckit-agents repo says what holds there.`);
+      const bad = roleFilesProblem(TEAM_DIR, build, [...TEAM_ROLES, 'patcher']);
+      if (bad) problems.push(`${bad}, so a role would run without its guardrails. ${again}`);
+      const entries = readState(path.join(TEAM_DIR, 'hooks', 'speckit-agents.install.json'))?.hookEntries;
+      const group = readState(path.join(TEAM_DIR, 'hooks.json'))?.['speckit-agents'];
+      if (!group || !entries || JSON.stringify(group) !== JSON.stringify(entries)) problems.push(`the speckit-agents group of ${here}/hooks.json is missing or not as installed, so neither a launch nor a typed command is checked. ${again}`);
+    }
+    // The repository's Spec Kit, set up for another assistant only: its skills lie where this host does not look.
+    const kit = hostEdge.HOSTS[HOST].specKit?.integration;
+    const setUp = readState(path.join(root, '.specify', 'integration.json'))?.installed_integrations;
+    if (kit && Array.isArray(setUp) && setUp.length && setUp.every((x) => typeof x === 'string') && !setUp.includes(kit)) {
+      // The file is the repository's: a name is shown only when it is one.
+      const names = setUp.length <= 8 && setUp.every((x) => /^[a-z0-9][a-z0-9_-]{0,39}$/i.test(x)) ? setUp.join(', ') : 'another assistant';
+      notes.push(`note: this repository's Spec Kit is set up for ${names}, not for ${HOST}. The team runs as it is, since its roles read Spec Kit's steps from where they lie; to type Spec Kit's own commands on ${HOST} too, run specify init --here --integration ${kit}.`);
+    }
     // One line per reason, with every rule it covers.
     const weaker = new Map();
     for (const g of hostEdge.GUARDRAILS ?? []) {
@@ -2193,7 +2350,11 @@ if (mode === 'check') {
         env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } }).stdout ?? '')?.[0] ?? null;
     } catch { /* not on PATH */ }
     const [a, b] = [parts(installed), parts(pinned)];
-    if (a && b && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
+    const ahead = a && b ? a[0] - b[0] || a[1] - b[1] || a[2] - b[2] : null;
+    if (ahead > 0) hostLines.push(`newer: ${HOST} ${installed} is newer than ${pinned}, the last version checked`);
+    // Plan D6: an older Antigravity lets a call through, or refuses it, on other answers than the ones checked.
+    if (hostEdge.HOSTS[HOST].floor && ahead < 0) problems.push(`${HOST} ${installed} is older than ${pinned}, the oldest release the team's hooks are known to work on. Update it, then run this again.`);
+    if (hostEdge.HOSTS[HOST].floor && ahead === null) notes.push(`note: agy --version gave no version, so whether this release is one the hooks were checked on (${pinned ?? 'unknown'} or newer) is not known.`);
   }
   if (problems.length) projectSay(problems.map((p) => `speckit-team: check: ${p}`).join('\n'), 1);
   const shown = flags['--project'] !== undefined ? renderProject(flags['--project']) : null;
@@ -2343,7 +2504,14 @@ if (mode === 'gate') {
         + `the request again without --team ${typedAs}.`);
     }
     if (role === 'architect' || role === 'spec-auditor') holdQuestions(feature());
-    if (role === 'architect') holdSecuritySpec(feature());
+    if (role === 'architect') {
+      const line = parseTeam(input.tool_input.prompt);
+      const own = line && !('bad' in line) ? line.roles : [];
+      // The typed team holds until the user has answered; a launch without the review after that is their choice.
+      const choice = readState(choiceFile(id));
+      const typed = Array.isArray(choice?.typed) && !(own.length && choice.typed.includes('security-reviewer') && !own.includes('security-reviewer') && answeredLater(choice, id)) ? choice.typed : [];
+      holdSecuritySpec(feature(), [...own, ...typed]);
+    }
     if (role === 'spec-auditor') holdAudit(feature(), str(input.tool_use_id));
     const line = parseTeam(input.tool_input.prompt);
     if (role === 'implementer' && (!line || 'bad' in line || line.roles.includes('test-writer'))) {
@@ -2372,9 +2540,11 @@ if (mode === 'gate') {
     // and report are checked as at the next role skill call: a gate never starts on a writer's unchecked changes.
     const hy = teamOf();
     if (hy?.hybrid && !HYBRID_WRITERS.includes(role)) {
+      if (role === 'security-reviewer') needPhase(input.tool_input.prompt, 'Launch it again');
       const live = readState(roleFile(id));
       if (live !== undefined) closeRole(live, 'agent');
       dropRoleFiles(id);
+      if (role === 'security-reviewer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: its PASS is then not recorded, and says so */ } }
       // #510: the role's word on the prompt's first line was read above; the gate is launched without it.
       const rest = withoutWord(live, input.tool_input.prompt);
       if (rest !== null) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, prompt: rest } } });
@@ -2391,7 +2561,6 @@ if (mode === 'gate') {
         deny(`speckit-team: the user typed --team ${choice.typed.join(',')}, and this Team: line drops ${dropped.join(', ')}. `
           + 'Launch with the roles the user typed, in pipeline order; to run fewer, ask the user first and launch only after the answer.');
       }
-      fs.rmSync(choiceFile(id), { force: true });
     } else if (choice !== undefined) {
       const smaller = Boolean(team) && !('bad' in team) && !CORE_ROLES.every((r) => team.roles.includes(r));
       if (smaller && !answeredLater(choice, id)) {
@@ -2401,7 +2570,6 @@ if (mode === 'gate') {
           : 'speckit-team: nobody chose this team. The request was typed without --team, so the full team runs: launch with no Team: line. '
             + 'To run fewer roles the user types /speckit-team --team <roles> <request>, or --team ? <request> to be asked.');
       }
-      fs.rmSync(choiceFile(id), { force: true });
     }
     // No Team line, or one naming a non-role: the full team (FR-002).
     let roles = team && !('bad' in team) ? team.roles : CORE_ROLES;
@@ -2421,20 +2589,25 @@ if (mode === 'gate') {
           + 'Go on without it; if the user asked for it in this request, launch it with a Team: line that names it.');
       }
     }
-    // Within a request the team never loses spec-auditor once it has it (#101); a typed /speckit-team
-    // starts the next request. The rest of the line still narrows the team.
-    if (was?.roles.includes('spec-auditor') && !roles.includes('spec-auditor')) {
-      roles = TEAM_ROLES.filter((r) => r === 'spec-auditor' || roles.includes(r));
-      addNote("speckit-team: the Team line drops spec-auditor, which this request's team has; the audit gate stays on. A new /speckit-team request chooses a new team.");
+    // An @-mention outside any request is the user's own review, whatever its phase.
+    if (role === 'security-reviewer' && (team || choice !== undefined || was?.request === true)) needPhase(input.tool_input.prompt, 'Launch it again');
+    // Within a request the team never loses spec-auditor once it has it (#101), nor security-reviewer (#625): each has a
+    // gate that reads the team. A typed /speckit-team starts the next request. The rest of the line still narrows the team.
+    for (const [gatekeeper, gate] of [['spec-auditor', 'the audit gate stays on'], ['security-reviewer', 'the architect still waits for its PASS on the spec']]) {
+      if (!was?.roles.includes(gatekeeper) || roles.includes(gatekeeper) || (gatekeeper === 'security-reviewer' && was.skillAgents)) continue;
+      roles = TEAM_ROLES.filter((r) => r === gatekeeper || roles.includes(r));
+      addNote(`speckit-team: the Team line drops ${gatekeeper}, which this request's team has; ${gate}. A new /speckit-team request chooses a new team.`);
     }
     writeJsonAtomic(teamFile(id), { session_id: id, roles, ...(choice !== undefined || was?.request === true ? { request: true } : {}), at: new Date().toISOString() });
+    // Only once the team is on record: a launch refused above leaves the choice, so the next one is held to it too.
+    if (choice !== undefined) fs.rmSync(choiceFile(id), { force: true });
     if (team && 'bad' in team) addNote(`speckit-team: the Team line names ${team.bad}, not a team role; the full team's gates apply`);
     else if (team) addNote(`speckit-team: team for this session: ${roles.join(', ')}; audit gate ${roles.includes('spec-auditor') ? 'on' : 'off, spec-auditor is not in the team'}`);
     if (was?.noagents) addNote("speckit-team: a team agent was launched in a no-agents request; the full team's gates apply from here");
     // #429: under `--models fast` a stub pass and a dictated revision go out on haiku. Only the model changes, and only
     // when the call names none.
     // #463, #490: the test-writer or implementer launch this gate lets through, for its SubagentStart to claim.
-    if (role === 'implementer' || role === 'test-writer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: the transcript decides */ } }
+    if (role === 'implementer' || role === 'test-writer' || role === 'security-reviewer') { try { recordLaunch(id, input.tool_input.prompt, role); } catch { /* unrecorded: the transcript decides */ } }
     const quick = quickModel(role, input.tool_input);
     if (quick) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, model: quick } } });
     finish();
@@ -2459,6 +2632,7 @@ if (mode === 'gate') {
       if (teamOf().hybrid && !HYBRID_WRITERS.includes(roleSkill)) {
         deny(`speckit-role-${roleSkill} does not run in --team hybrid: ${roleSkill} runs as an agent there. Launch @agent-${roleSkill} in the foreground.`);
       }
+      if (roleSkill === 'security-reviewer') needPhase(str(input.tool_input?.args) ?? '', 'Call the Skill again');
       const auditGate = () => {
         const gap = ['test-writer', 'implementer', 'load-tester', 'spec-gatekeeper'].includes(roleSkill) ? auditProblem() : null;
         if (gap) deny(`Implementation gate: ${gap}. Run ${auditorRef()} and get VERDICT: PASS first.`);
@@ -2489,6 +2663,7 @@ if (mode === 'gate') {
           feature: feat, fingerprint: roleSkill === 'spec-auditor' && feat ? fingerprint(feat) : null, at: new Date().toISOString(),
           // #479: what the unticked-task check needs of the call's args, never their text.
           launch: roleSkill === 'implementer' ? launchOf(str(input.tool_input?.args) ?? '') : null,
+          ...(roleSkill === 'security-reviewer' ? { security: securityStart(feat, str(input.tool_input?.args)) } : {}),
         };
         try { writeJsonAtomic(roleFile(id), rec); } catch (e) { dropRoleFiles(id); throw e; }
         dropRoleClaims(id);
@@ -3021,16 +3196,23 @@ function dryRunDecisions(feat) {
   return r.problems.length ? `Open Decisions check: ${r.problems.join('; ')}. Fix the formatting in ${planRel} so decisions --recommended can record them.` : null;
 }
 // #489: when security-reviewer is in the session's team (not default skill-agents/hybrid unless --security was active), architect
-// waits for security-reviewer's last verdict on the feature to be PASS. Not tied to the spec's text: the answers of the spec
-// stop are written into spec.md after the review, so the record's specFingerprint differs in every run that had a question.
-function holdSecuritySpec(feat) {
+// waits for security-reviewer's last verdict on the feature to be PASS, on spec.md as it is now (#625): the review comes after
+// the spec stop, so the answers are in the text it read, and a later change (a decision's Spec: line, an audit fix) is not.
+// `named`: the roles of the launch's own Team line and of the typed request, since a request's first launch comes before its
+// team is on record.
+function holdSecuritySpec(feat, named = []) {
   if (!feat) return;
   const t = teamOf();
-  if (!t || !t.roles.includes('security-reviewer') || (t.skillAgents && !t.security)) return;
+  const onRecord = Boolean(t) && t.roles.includes('security-reviewer') && !(t.skillAgents && !t.security);
+  if (!onRecord && !named.includes('security-reviewer')) return;
   const s = readState(securityFile(feat));
   if (!s || typeof s !== 'object' || s.verdict !== 'PASS') {
     deny(`speckit-team: security-reviewer is in this session's team and has not passed ${feat}/spec.md${s?.verdict ? ` (last verdict: ${s.verdict})` : ''}. `
       + 'Run security-reviewer (phase: spec) and get VERDICT: PASS before launching architect.');
+  }
+  if (s.specFingerprint !== specFingerprint(feat)) {
+    deny(`speckit-team: ${feat}/spec.md has changed since security-reviewer passed it, so the plan would rest on text nobody reviewed. `
+      + 'Run security-reviewer (phase: spec) again and get VERDICT: PASS before launching architect.');
   }
 }
 if (mode === 'audit') {
@@ -3100,6 +3282,7 @@ function holdTests(id, prompt, launch, again) {
     + `Then ${again}. A file that is not this run's stays as it is: the same launch made again goes through.`);
 }
 
+const securityStartFile = (key) => path.join(stateDir, 'agents', `${key}.security-start.json`);
 const auditStartFile = (key) => path.join(stateDir, 'agents', `${key}.audit-start.json`);
 if (mode === 'verdict') {
   // The auditor's start (`start` at SubagentStart, #445) records the files it starts from: a verdict is about the files
@@ -3337,18 +3520,18 @@ if (mode === 'ends') {
     markReport(ok, viaHandback);
     if (feat) writeJson(endsFile(feat), { word, feature: feat, at, agent_id: agentId });
     // #489, #492: record security-reviewer and load-tester verdicts and persist accepted report under .git/speckit-team/reports/.
+    let securityNote = null;
     const activeFeat = feature();
     const roleForRep = str(input.agent_type) ?? (record ? 'spec-gatekeeper' : null);
     if (activeFeat && roleForRep) saveReport(roleForRep, activeFeat, word, reportText(viaHandback));
     if (activeFeat && input.agent_type === 'security-reviewer') {
-      const v = verdictIn(word) ?? word;
-      writeJson(securityFile(activeFeat), { verdict: v, word, feature: activeFeat, specFingerprint: specFingerprint(activeFeat), head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
+      securityNote = recordSecurity('security-reviewer', activeFeat, verdictIn(word), agentKey ? readState(securityStartFile(agentKey)) : null, { agent_id: agentId });
     } else if (activeFeat && input.agent_type === 'load-tester') {
       writeJson(loadFile(activeFeat), { word, feature: activeFeat, head: git(root, 'rev-parse', 'HEAD'), at, agent_id: agentId });
     }
     const notes = [drifted?.failed ? driftUnchecked(gk, drifted.failed) : null,
       drifted?.unchecked?.length ? driftPartly(gk, drifted.unchecked) : null, atStart.unreadable ? uncommittedUnread(gk) : atStart.unlisted ? uncommittedUnread(gk, UNLISTED) : atStart.missing ? uncommittedUnread(gk, 'no start record (its SubagentStart was not seen)') : null,
-      faultNote, citedNote].filter(Boolean);
+      faultNote, citedNote, securityNote].filter(Boolean);
     if (notes.length) emit({ systemMessage: notes.join('\n') });
     if (recordActivity) recordActivity('record');
     process.exit(0);
@@ -3371,18 +3554,21 @@ if (mode === 'ends') {
 // hold a feature's standing. Nothing here may throw, since a hook that crashes fails open.
 const PRUNE_DAYS = 30;
 const DAY_MS = 86400000;
+// 011: one folder a session under launched/, each pruned as the flat ones are and dropped when it is empty.
+const launchedDirs = () => { try { return fs.readdirSync(path.join(stateDir, 'launched')).map((d) => `launched/${d}`); } catch { return []; } };
 function pruneState(now = Date.now()) {
   if (!fs.existsSync(stateDir)) return;
   const stamp = path.join(stateDir, '.pruned');
   try { if (now - fs.statSync(stamp).mtimeMs < DAY_MS) return; } catch { /* never pruned here */ }
   const cutoff = now - PRUNE_DAYS * DAY_MS;
-  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'patch-clean', 'reports', 'tests-held', 'launches', 'notices', 'role']) {
+  for (const d of ['agents', 'team', 'project', 'module', 'choice', 'patch', 'patch-clean', 'reports', 'tests-held', 'launches', 'notices', 'role', 'typed', ...launchedDirs()]) {
     let names;
     try { names = fs.readdirSync(path.join(stateDir, d)); } catch { continue; }
     for (const n of names) {
       const f = path.join(stateDir, d, n);
       try { const s = fs.lstatSync(f); if (s.isFile() && s.mtimeMs < cutoff) fs.rmSync(f, { force: true }); } catch { /* the next file */ }
     }
+    if (d.startsWith('launched/')) { try { fs.rmdirSync(path.join(stateDir, d)); } catch { /* still in use */ } }
   }
   try {
     const st = fs.lstatSync(activityFile);
@@ -3573,13 +3759,16 @@ if (mode === 'start') {
   // #463, #490: test-writer or implementer claims the oldest launch the gate recorded for this session.
   const sid = str(input.session_id);
   let claimedLaunch = null;
-  if ((type === 'implementer' || type === 'test-writer') && agentId && AGENT_ID.test(agentId) && sid && SESSION_ID.test(sid)) {
+  if ((type === 'implementer' || type === 'test-writer' || type === 'security-reviewer') && agentId && AGENT_ID.test(agentId) && sid && SESSION_ID.test(sid)) {
     try { claimedLaunch = claimLaunch(sid, agentKey, type); } catch { /* the transcript decides */ }
   }
   // #445: spec-auditor's audit starts with the agent, so its verdict PreToolUse entry runs only on SubagentHandback.
   if (type === 'spec-auditor' && agentId && AGENT_ID.test(agentId) && !fs.existsSync(auditStartFile(agentKey))) {
     const feat = feature();
     if (feat) writeJson(auditStartFile(agentKey), { feature: feat, fingerprint: fingerprint(feat), at: new Date().toISOString() });
+  }
+  if (type === 'security-reviewer' && agentId && AGENT_ID.test(agentId) && !fs.existsSync(securityStartFile(agentKey))) {
+    writeJson(securityStartFile(agentKey), { ...securityStart(feature(), null), phase: claimedLaunch?.phase ?? null, at: new Date().toISOString() });
   }
   // #587: the writer agents' record too, so their lane check at Stop does not hang on the first tool call's gate, whose
   // hook may not finish (past its timeout the host lets the call through, #571). A worktree launch keeps the gate's
@@ -3899,17 +4088,48 @@ function ansiC(body) {
     return esc[e] ?? `\\${e}`;
   });
 }
-// The text between the bracket at src[i] and its partner, and the index after the partner.
-function balanced(src, i, openCh, closeCh) {
-  let depth = 0;
-  for (let k = i; k < src.length; k++) {
-    if (src[k] === '\\') { k++; continue; }
-    if (src[k] === "'") { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
-    if (src[k] === openCh) depth++;
-    else if (src[k] === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1];
+// The index after the double quote that closes the one at src[i].
+function doubleEnd(src, i) {
+  for (let k = i + 1; k < src.length; k++) {
+    if (src[k] === '\\') k++;
+    else if (src[k] === '"') return k + 1;
+    else if (src[k] === '$' && src[k + 1] === '(') k = balanced(src, k + 1, '(', ')')[1] - 1;
+    else if (src[k] === '$' && src[k + 1] === '{') k = balanced(src, k + 1, '{', '}', true)[1] - 1;
+    else if (src[k] === '`') { const e = src.indexOf('`', k + 1); k = e < 0 ? src.length : e; }
   }
-  return [src.slice(i + 1), src.length];
+  return src.length;
 }
+// The text between the bracket at src[i] and its partner, the index after the partner, and whether there is one.
+// Quotes and a nested $(...) are stepped over; an apostrophe is only a quote outside double quotes (#632), so
+// `inDouble` is for a ${...} that stands in them.
+function balanced(src, i, openCh, closeCh, inDouble = false) {
+  let depth = 0; let before = '';
+  for (let k = i; k < src.length; k++) {
+    const c = src[k]; const last = before; before = 'x'; // the character before, as the shell joins the line; x: inside a word
+    if (c === '\\') { if (src[k + 1] === '\n') before = last; k++; continue; }
+    if (c === '$' && src[k + 1] === "'" && !inDouble) { k += 2; while (k < src.length && src[k] !== "'") k += src[k] === '\\' ? 2 : 1; continue; }
+    if (c === "'" && !inDouble) { const e = src.indexOf("'", k + 1); k = e < 0 ? src.length : e; continue; }
+    if (c === '"') { k = doubleEnd(src, k) - 1; continue; }
+    // A comment in a $(...) or an array ends at its line; an apostrophe in it opens nothing.
+    if (c === '#' && openCh === '(' && /[ \t\n;&|()<>]/.test(last)) { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; before = '\n'; continue; }
+    if (c === '$' && src[k + 1] === '(') { k = balanced(src, k + 1, '(', ')')[1] - 1; continue; }
+    if (c === '$' && src[k + 1] === '{') { k = balanced(src, k + 1, '{', '}', inDouble)[1] - 1; continue; }
+    before = c;
+    if (c === openCh) depth++;
+    else if (c === closeCh && --depth === 0) return [src.slice(i + 1, k), k + 1, true];
+  }
+  return [src.slice(i + 1), src.length, false];
+}
+// The text of the arithmetic at src[i], where `((` stands, and the index after its `))`; null when the inner bracket
+// does not close right before the outer one, where the shell runs it as commands: `((cp a b) )` (#632).
+function arithmetic(src, i) {
+  if (src[i] !== '(' || src[i + 1] !== '(') return null;
+  const [inner, after] = balanced(src, i + 1, '(', ')');
+  return src[after] === ')' ? [inner, after + 1] : null;
+}
+// A simple command without the shell's own words before it (`then cp a b`, `! rm x`, `do sed -i ...`), #632.
+const RESERVED = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', 'coproc']);
+const unreserved = (words) => { const k = words.findIndex((w) => !RESERVED.has(w)); return k < 0 ? [] : words.slice(k); };
 // A value only known at run time: a substitution's output, $@ or $1, an unset variable, an expansion
 // this reading does not compute. Where git's subcommand or a program word would be, it is denied.
 const DYN = '\u0004';
@@ -3936,6 +4156,18 @@ function mktempPath(inner) {
 // Not a complete list, nor meant to be: scope none is not airtight (an interpreter's writes pass, README, Known limits); it
 // catches a role's mistaken write, and this keeps a plain mktemp from being one.
 const MAY_SET_TMPDIR = /tmpdir|path|bash_env|bash_cmds|\b(eval|source|read|mapfile|readarray|declare|typeset|export|local|readonly|env|alias|hash|enable|function|let|getopts|select)\b|\bprintf\s+-v|\w\s*\(\s*\)|\w\[[^\]]*\]\+?=|(^|[;&|(\n]\s*)\.\s/i;
+// What pwd or git rev-parse prints for the folder the command starts in, asked of git, so that `rm "$(git rev-parse
+// --show-toplevel)/a"` names a (#632): the plain command only. After a word of MOVES, or git's own variables, it is not known.
+const MOVES = new Set(['cd', 'pushd', 'popd', 'eval', 'source', '.', 'alias']);
+const asked = new Map();
+function namedPath(inner) {
+  const s = String(inner).trim();
+  if (s === 'pwd') return slashed(cwd);
+  if (!/^git rev-parse (--show-toplevel|--git-dir|--absolute-git-dir|--git-common-dir|--git-path [\w./-]+)$/.test(s)) return null;
+  if (!asked.has(s)) { const out = git(cwd, ...s.split(' ').slice(1))?.trim(); asked.set(s, out ? slashed(path.resolve(cwd, out)) : null); }
+  return asked.get(s);
+}
+const slashed = (p) => p.split(path.sep).join('/');
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'busybox']);
 // `withWrites` (#209, #210, for scope on Bash) also reads what the command writes: each simple command
 // carries its redirection targets as `writes`, a here-document's body is text unless a shell reads it,
@@ -3949,29 +4181,48 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   let curWrites = []; let heredocs = []; let lineStart = 0;
   const record = (name, value) => { vars[name] = value; if (assigned) (assigned[name] ??= new Set()).add(value); };
   // IFS unset is the shell's default, so an unquoted ${IFS} splits words (git${IFS}push).
-  const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : undefined));
+  const value = (name) => (pin && pin.name === name ? pin.value : vars[name] ?? (name === 'IFS' ? ' \t\n' : name === 'PWD' && !vars['#moved'] ? slashed(cwd) : undefined));
+  const printed = (inner) => (vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner))
+    || (!vars['#moved'] && !Object.keys(vars).some((k) => k.startsWith('GIT_')) && namedPath(inner)) || DYN;
   const push = () => {
     if (word === null) return;
     const w = word; word = null; braces = 0;
     const m = /^([A-Za-z_]\w*)=([^]*)$/.exec(w);
-    if (m && cur.every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); return; }
+    if (m && unreserved(cur).every((c) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(c) || c.startsWith('-'))) { record(m[1], m[2]); return; }
     cur.push(...braceExpand(w).filter((x) => x !== '' || !w.includes(BRACE_OPEN)));
   };
   // Text the shell runs as a command (a substitution, sh -c, eval, a here-string to a shell) is
   // read as commands of its own, with the variables known at that point.
-  const sub = (inner) => { cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); };
+  const sub = (inner, own = true) => { if (vars['#word']) return; if (own) edge(1); cmds.push(...shellCommands(inner, pin, assigned, depth + 1, vars, withWrites)); if (own) edge(-1); };
+  // Where a subshell starts (1) and ends (-1), as a command of no words: a cd inside it ends with it (#632).
+  const edge = (n) => { if (withWrites) cmds.push(Object.assign([], { subshell: n })); };
+  // The substitutions in text that is no command itself: arithmetic, ${x:-...}, a here-document's body (#632).
+  const embedded = (text) => {
+    for (let k = 0; k < text.length; k++) {
+      if (text[k] === '\\') k++;
+      else if (text[k] === '$' && text[k + 1] === '(') {
+        const sum = arithmetic(text, k + 1);
+        const [inner, after] = sum ?? balanced(text, k + 1, '(', ')');
+        if (sum) embedded(inner); else sub(inner);
+        k = after - 1;
+      } else if (text[k] === '`') { const e = text.indexOf('`', k + 1); sub(text.slice(k + 1, e < 0 ? undefined : e)); k = e < 0 ? text.length : e; }
+    }
+  };
   // A word's text as the shell expands it, joined, for text that is run again.
-  const expanded = (text) => shellCommands(text, pin, null, depth + 1, vars).flat().join(' ');
+  // The commands substituted in it are not its text: embedded() reads those.
+  const expanded = (text) => shellCommands(text, pin, null, depth + 1, { ...vars, '#word': '1' }).flat().join(' ');
   const end = () => {
     push();
-    const done = cur; cur = [];
+    const done = withWrites ? unreserved(cur) : cur; cur = [];
     if (curWrites.length) { done.writes = curWrites; curWrites = []; }
-    if (done[0] === 'for' && done[2] === 'in') for (const v of done.slice(3)) record(done[1], v);
+    const loop = unreserved(done);
+    if (loop[0] === 'for' && loop[2] === 'in') for (const v of loop.slice(3)) record(loop[1], v);
+    if (done.some((w) => MOVES.has(w))) vars['#moved'] = '1';
     if (done.length || done.writes) cmds.push(done);
     const shellAt = done.findIndex((w, k) => SHELLS.has(program(w)) && /^-[a-z]*c[a-z]*$/i.test(done[k + 1] ?? ''));
     if (shellAt >= 0 && done[shellAt + 2] !== undefined) sub(done[shellAt + 2]);
     const evalAt = done.indexOf('eval');
-    if (evalAt >= 0) sub(done.slice(evalAt + 1).join(' '));
+    if (evalAt >= 0) sub(done.slice(evalAt + 1).join(' '), false);
   };
   const add = (s) => { word = (word ?? '') + s; };
   // An unquoted expansion is split into words on IFS (the command's own, if it sets one).
@@ -3984,14 +4235,17 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
   // $... at src[i]: returns the index after it, having added its value to the word.
   const dollar = (i, quoted) => {
     const put = (v, split = false) => { const s = v ?? DYN; if (quoted && !split) add(s); else addSplit(s); };
-    if (src[i] === '`') { const e = src.indexOf('`', i + 1); const inner = src.slice(i + 1, e < 0 ? undefined : e); sub(inner); add((vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner)) || DYN); return e < 0 ? src.length : e + 1; }
+    if (src[i] === '`') { const e = src.indexOf('`', i + 1); const inner = src.slice(i + 1, e < 0 ? undefined : e); sub(inner); add(printed(inner)); return e < 0 ? src.length : e + 1; }
     const c = src[i + 1];
     if (c === '(') {
-      if (src[i + 2] === '(') { const [, after] = balanced(src, i + 1, '(', ')'); add('0'); return after; }
-      const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); add((vars.TMPDIR === undefined && !vars['#tmpdir'] && mktempPath(inner)) || DYN); return after;
+      const sum = arithmetic(src, i + 1);
+      if (sum) { embedded(sum[0]); add('0'); return sum[1]; }
+      const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); add(printed(inner)); return after;
     }
     if (c === '{') {
-      const [inner, after] = balanced(src, i + 1, '{', '}');
+      const [inner, after, closed] = balanced(src, i + 1, '{', '}', quoted);
+      if (withWrites && !closed) throw new Error('a ${ with no }');
+      embedded(inner);
       const m = /^(!?)(#?)([A-Za-z_]\w*|[@*#?$!0-9-])(\[[^\]]*\])?([^]*)$/.exec(inner);
       if (!m) { add(DYN); return after; }
       const [, bang, hash, name, index, op] = m;
@@ -4029,13 +4283,7 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       }
       const body = src.slice(bodyStart, bodyEnd);
       if (toShell) sub(body);
-      else if (!h.quoted) {
-        for (let k = 0; k < body.length; k++) {
-          if (body[k] === '\\') { k++; continue; }
-          if (body[k] === '$' && body[k + 1] === '(' && body[k + 2] !== '(') { const [inner, after] = balanced(body, k + 1, '(', ')'); sub(inner); k = after - 1; }
-          if (body[k] === '`') { const e = body.indexOf('`', k + 1); sub(body.slice(k + 1, e < 0 ? undefined : e)); k = e < 0 ? body.length : e; }
-        }
-      }
+      else if (!h.quoted) embedded(body);
     }
     heredocs = [];
     return j;
@@ -4060,8 +4308,11 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     }
     if (c === '$' || c === '`') { i = dollar(i, false); continue; }
     if (withWrites && c === '#' && word === null) { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e; continue; }
-    if (withWrites && c === '(' && src[i + 1] === '(' && word === null && !cur.length) { end(); i = balanced(src, i, '(', ')')[1]; continue; }
-    if (withWrites && (c === '<' || c === '>') && cur[0] === '[[') { add(c); i++; continue; }
+    if (withWrites && c === '(' && word === null && (!unreserved(cur).length || (cur.length === 1 && cur[0] === 'for'))) {
+      const sum = arithmetic(src, i);
+      if (sum) { end(); embedded(sum[0]); i = sum[1]; continue; }
+    }
+    if (withWrites && (c === '<' || c === '>') && unreserved(cur)[0] === '[[') { add(c); i++; continue; }
     if (c === '<' || c === '>' || (c === '&' && src[i + 1] === '>')) {
       if ((c === '<' || c === '>') && src[i + 1] === '(') { const [inner, after] = balanced(src, i + 1, '(', ')'); sub(inner); i = after; continue; }
       if (word !== null && /^\d+$/.test(word)) word = null; else push();
@@ -4074,8 +4325,12 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
       // The target: one word, quotes kept together. A here-string may be a script for a shell.
       const from = k;
       while (k < src.length && !/[\s;&|<>()]/.test(src[k])) {
-        if (src[k] === "'" || src[k] === '"') { const e = src.indexOf(src[k], k + 1); k = e < 0 ? src.length : e + 1; } else k++;
+        if (withWrites && src[k] === '"') k = doubleEnd(src, k);
+        else if (withWrites && src[k] === '$' && (src[k + 1] === '(' || src[k + 1] === '{')) k = balanced(src, k + 1, src[k + 1], src[k + 1] === '(' ? ')' : '}')[1];
+        else if (withWrites && src[k] === '`') { const e = src.indexOf('`', k + 1); k = e < 0 ? src.length : e + 1; }
+        else if (src[k] === "'" || src[k] === '"') { const e = src.indexOf(src[k], k + 1); k = e < 0 ? src.length : e + 1; } else k++;
       }
+      if ((withWrites || op === '<<<') && op !== '<<' && !/^'[^']*'$/.test(src.slice(from, k))) embedded(src.slice(from, k));
       if (op === '<<<') sub(expanded(src.slice(from, k)));
       if (withWrites && op.includes('>')) curWrites.push(expanded(src.slice(from, k)));
       if (withWrites && op === '<<') {
@@ -4086,12 +4341,14 @@ function shellCommands(src, pin = null, assigned = null, depth = 0, inherit = {}
     }
     // An array assignment, a=(git push): its words are its value, as "${a[@]}" gives them back.
     if (c === '(' && word !== null && /^[A-Za-z_]\w*\+?=$/.test(word) && cur.every((w) => ['export', 'declare', 'local', 'readonly', 'typeset'].includes(w) || w.startsWith('-'))) {
-      const [inner, after] = balanced(src, i, '(', ')');
-      record(word.replace(/\+?=$/, ''), shellCommands(inner, pin, null, depth + 1, vars).flat().join(' '));
+      const [inner, after, closed] = balanced(src, i, '(', ')');
+      if (withWrites && !closed) throw new Error('an array with no )');
+      embedded(inner);
+      record(word.replace(/\+?=$/, ''), expanded(inner));
       word = null; i = after; continue;
     }
     if (c === '\n' && withWrites) { end(); i = hereBodies(i + 1); lineStart = cmds.length; continue; }
-    if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); i++; continue; }
+    if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')') { end(); if (c === '(' || c === ')') edge(c === '(' ? 1 : -1); i++; continue; }
     if (/\s/.test(c)) { push(); i++; continue; }
     if ((c === '{' || c === '}') && word === null && /[\s;]/.test(src[i + 1] ?? ' ')) { end(); i++; continue; }
     if (c === '{') { braces++; add(BRACE_OPEN); i++; continue; }
@@ -4151,9 +4408,34 @@ const TO_DEST_OPTIONS = {
   ln: { short: 'S', long: [['--suffix', 3]] },
   install: { short: 'mogS', long: [['--suffix', 3], ['--mode', 3], ['--owner', 3], ['--group', 3], ['--strip-program', 9]] },
 };
+// The git commands that write nothing, in every form or in the forms gitReadsOnly names; any other (an alias, a git
+// command added since) is a write only the run can tell, so a read-only role is refused it (#632).
+const GIT_READS = new Set(['annotate', 'archive', 'blame', 'cat-file', 'check-attr', 'check-ignore', 'check-mailmap', 'check-ref-format', 'cherry',
+  'count-objects', 'describe', 'diff', 'diff-files', 'diff-index', 'diff-tree', 'for-each-ref', 'format-patch', 'fsck', 'get-tar-commit-id', 'grep', 'help',
+  'log', 'ls-files', 'ls-remote', 'ls-tree', 'merge-base', 'merge-tree', 'name-rev', 'patch-id', 'range-diff', 'request-pull', 'rev-list', 'rev-parse',
+  'shortlog', 'show', 'show-branch', 'show-index', 'show-ref', 'status', 'stripspace', 'var', 'verify-commit', 'verify-pack', 'verify-tag', 'version', 'whatchanged']);
+const GIT_CONFIG_VALUED = ['-f', '--file', '--blob', '--type', '--default', '--comment', '--value', '--url'];
+const GIT_CONFIG_WORDS = ['get', 'list', 'set', 'unset', 'rename-section', 'remove-section', 'edit'];
+// The file `git config -f` names, read as git reads it: options end at the first name, a subcommand aside, and the
+// value of another option (--comment -f) is not one. `file` is undefined without one; `end` is where the names start; `opts` are the options, without their values.
+function configOptions(a) {
+  let file; let k = 0; const opts = [];
+  for (; k < a.length; k++) {
+    const w = a[k];
+    if (w === '--') { k++; break; }
+    if (!w.startsWith('-')) { if (k === 0 && GIT_CONFIG_WORDS.includes(w)) continue; break; }
+    opts.push(w);
+    if (longIs(w, '--no-file', 6)) file = undefined;
+    else if (longIs(w, '--file', 5)) file = w.includes('=') ? w.slice(w.indexOf('=') + 1) : a[++k];
+    else if (w.startsWith('--')) { if (!w.includes('=') && GIT_CONFIG_VALUED.some((v) => v.startsWith('--') && longIs(w, v, 3))) k++; }
+    else if (w.includes('f')) file = w.slice(w.indexOf('f') + 1) || a[++k];
+  }
+  return { file, opts, end: k };
+}
 const GIT_TREE = new Set(['add', 'am', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'commit-tree', 'fetch',
   'filter-branch', 'gc', 'init', 'merge', 'notes', 'prune', 'pull', 'push', 'rebase', 'replace', 'reset', 'revert', 'stash', 'submodule',
-  'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'worktree']);
+  'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'worktree',
+  'bisect', 'bundle', 'checkout-index', 'config', 'hash-object', 'interpret-trailers', 'read-tree', 'lfs', 'reflog', 'remote', 'repack', 'sparse-checkout']);
 // The forms of those that only read.
 function gitReadsOnly(sub, a) {
   const pos = a.filter((w) => !w.startsWith('-'));
@@ -4161,6 +4443,22 @@ function gitReadsOnly(sub, a) {
     && (!pos.length || a.some((w) => /^(-l|--list|-a|--all|-r|--remotes|--contains|--no-contains|--merged|--no-merged|--points-at)$/.test(w)));
   if (sub === 'tag') return !a.some((w) => /^-[dafsmuF]$|^--(delete|annotate|force|sign|message|file)/.test(w))
     && (!pos.length || a.some((w) => /^(-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at)$/.test(w)));
+  if (sub === 'config') {
+    if (a.some((w) => w === '-e' || ['--add', '--replace-all', '--unset', '--unset-all', '--rename-section', '--remove-section', '--edit'].some((name) => longIs(w, name, 3)))) return false;
+    // Git's options end at the first name: in `git config a.b -f` the -f is the value it sets.
+    const { opts, end } = configOptions(a); const words = [...(GIT_CONFIG_WORDS.includes(a[0]) ? [a[0]] : []), ...a.slice(end)];
+    if (['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(words[0])) return false;
+    return words.length < 2 || ['get', 'list'].includes(words[0]) || opts.some((w) => w === '-l' || w === '--list' || /^--get(-|$)/.test(w));
+  }
+  if (sub === 'remote') return !pos.length || ['show', 'get-url'].includes(pos[0]);
+  if (sub === 'reflog') return !['expire', 'delete', 'drop', 'write'].includes(a[0]);
+  if (sub === 'lfs') return !a.length || ['ls-files', 'status', 'env', 'version'].includes(a[0]);
+  if (sub === 'bisect') return ['log', 'view', 'visualize', 'terms'].includes(a[0]);
+  if (sub === 'sparse-checkout') return ['list', 'check-rules'].includes(a[0]);
+  if (sub === 'bundle') return ['verify', 'list-heads'].includes(a[0]);
+  if (sub === 'hash-object') return !a.some((w) => /^-[a-z]*w/.test(w));
+  if (sub === 'interpret-trailers') return !a.some((w) => longIs(w, '--in-place'));
+  if (sub === 'symbolic-ref') return pos.length < 2 && !a.some((w) => w === '-d' || longIs(w, '--delete', 3) || w === '-m');
   if (sub === 'stash') return ['list', 'show'].includes(a[0]);
   if (sub === 'apply') return a.some((w) => /^--(check|stat|numstat|summary)$/.test(w)) && !a.includes('--apply');
   if (sub === 'worktree') return a[0] === 'list';
@@ -4554,18 +4852,21 @@ function bashWrites(command) {
 }
 // What the simple commands of a shell command write, in bashWrites' shape; psWrites (#541) gives it PowerShell's.
 function writesOf(cmds, command, assigned) {
-  const found = { targets: [], unknown: [], tree: [] };
+  const found = { targets: [], unknown: [], tree: [], finds: [] };
   let dir = cwd;
   const shown = (w) => w.replaceAll(DYN, '$(...)');
   const at = (w, base = dir) => {
     if (w.includes(DYN)) { found.unknown.push(shown(w)); return; }
     if (/^\/dev\//.test(w) || /^nul$/i.test(w)) return;
     if (base === null && !path.isAbsolute(w)) { found.unknown.push(w); return; }
-    found.targets.push({ abs: path.resolve(base, w), shown: w });
+    found.targets.push({ abs: path.resolve(base ?? cwd, w), shown: w });
   };
   const isDir = (w) => dir !== null && !w.includes(DYN) && (() => { try { return fs.statSync(path.resolve(dir, w)).isDirectory(); } catch { return false; } })();
   const exists = (w, base) => base !== null && !w.includes(DYN) && fs.existsSync(path.resolve(base, w));
+  const outer = [];
   for (const cmd of cmds) {
+    if (cmd.subshell === 1) outer.push(dir);
+    else if (cmd.subshell === -1 && outer.length) dir = outer.pop(); // a case pattern's ) opened none
     for (const t of cmd.writes ?? []) at(t);
     const words = unprefixed(cmd);
     if (!words.length) continue;
@@ -4578,7 +4879,7 @@ function writesOf(cmds, command, assigned) {
       if (tool.unknown) found.unknown.push(tool.unknown);
       if (tool.folder !== undefined) {
         const others = cmds.filter((c) => c !== cmd).map((c) => unprefixed(c)).filter((w) => w.length).map((w) => program(w[0]));
-        const abs = tool.folder.includes(DYN) || (dir === null && !path.isAbsolute(tool.folder)) ? null : path.resolve(dir, tool.folder);
+        const abs = tool.folder.includes(DYN) || (dir === null && !path.isAbsolute(tool.folder)) ? null : path.resolve(dir ?? cwd, tool.folder);
         const doubt = folderDoubt(program(run[0]), tool.folder, abs,
           { command, others, assigned: Object.keys(assigned), wrapped: cmd.length !== words.length || run !== words });
         if (doubt) found.unknown.push(doubt);
@@ -4588,7 +4889,7 @@ function writesOf(cmds, command, assigned) {
     if (prog === 'cd' || prog === 'pushd') {
       const d = positionals(a)[0];
       if (d === undefined) dir = os.homedir();
-      else dir = d === '-' || d.includes(DYN) || (dir === null && !path.isAbsolute(d)) ? null : path.resolve(dir, d);
+      else dir = d === '-' || d.includes(DYN) || (dir === null && !path.isAbsolute(d)) ? null : path.resolve(dir ?? cwd, d);
     } else if (prog === 'popd') dir = null;
     else if (EVERY_ARG.has(prog)) positionals(a, VALUE_OPTIONS[prog]).forEach((w) => at(w));
     else if (TO_DEST.has(prog)) {
@@ -4606,6 +4907,10 @@ function writesOf(cmds, command, assigned) {
       const rest = xargsCommand(a);
       if (writesUnseen(rest)) found.unknown.push(`what xargs hands to ${rest[0]}`);
     } else if (prog === 'find') {
+      // The folders it starts in, null for one only the run can tell, for the fast track's rule on the git directory (#632).
+      let s = 0; while (/^-([HLP]|O\d*|D)$/.test(a[s] ?? '')) s += a[s] === '-D' ? 2 : 1;
+      const tests = a.findIndex((x, k) => k >= s && /^[-(!]/.test(x)); const from = a.slice(s, tests < 0 ? undefined : tests);
+      for (const r of from.length ? from : ['.']) found.finds.push(r.includes(DYN) || (dir === null && !path.isAbsolute(r)) ? null : path.resolve(dir ?? cwd, r));
       // Every -exec, not only the first (#352): `-exec echo {} ; -exec rm {} ;` runs both.
       const runs = a.flatMap((w, k) => (/^-(exec|execdir|ok|okdir)$/.test(w) ? [a.slice(k + 1)] : []));
       const writer = runs.find((rest) => writesUnseen(rest));
@@ -4614,8 +4919,9 @@ function writesOf(cmds, command, assigned) {
       if (a.includes('-delete')) found.unknown.push('what find -delete removes');
       else if (writer) found.unknown.push(`what find hands to ${writer[0]}`);
     } else if (prog === 'git') {
-      let k = 1; let base = dir;
+      let k = 1; let base = dir; let gitDir = null;
       while (k < words.length && words[k].startsWith('-')) {
+        if (longIs(words[k], '--git-dir', 9)) gitDir = words[k].includes('=') ? words[k].slice(words[k].indexOf('=') + 1) : words[k + 1] ?? '';
         if (words[k] === '-C') { const d = words[k + 1]; base = d === undefined || d.includes(DYN) || base === null ? null : path.resolve(base, d); }
         k += GIT_OPTIONS_WITH_VALUE.has(words[k]) ? 2 : 1;
       }
@@ -4673,7 +4979,7 @@ function writesOf(cmds, command, assigned) {
       if (sub.includes(DYN)) found.unknown.push(`git ${shown(sub)}`);
       else if (sub === 'rm' || sub === 'mv') positionals(ga).forEach((w) => at(w, base));
       else if (sub === 'restore') {
-        if (ga.some((w) => w.startsWith('--pathspec-from-file'))) found.unknown.push('git restore --pathspec-from-file');
+        if (ga.some((w) => longIs(w, '--pathspec-from-file', 13))) found.unknown.push('git restore --pathspec-from-file');
         positionals(ga, ['-s', '--source']).forEach((w) => at(w, base));
       } else if (sub === 'checkout' && !ga.some((w) => /^(-b|-B|--orphan|--detach)$/.test(w))) {
         const sep = ga.indexOf('--');
@@ -4681,7 +4987,21 @@ function writesOf(cmds, command, assigned) {
         const paths = sep >= 0 ? pos : pos.filter((w) => w.includes(DYN) || exists(w, base));
         paths.forEach((w) => at(w, base));
         if (sep < 0 && paths.length < pos.length) found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
-      } else if (GIT_TREE.has(sub) && !gitReadsOnly(sub, ga)) found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
+      } else if (GIT_TREE.has(sub)) {
+        if (gitReadsOnly(sub, ga)) continue;
+        // `git config -f file` writes the file it names, judged like any other.
+        const inFile = sub === 'config' ? configOptions(ga).file : undefined;
+        if (inFile !== undefined) { at(inFile, base); continue; }
+        found.tree.push(`git ${shown(words.slice(1).join(' '))}`);
+        // The configuration of this repository names programs git runs (core.hooksPath, an alias): no role's to set.
+        // Another repository's is, as a test sets one up; so is the user's own, which is outside every lane.
+        if (sub === 'config' && !(configOptions(ga).opts.some((w) => longIs(w, '--global') || longIs(w, '--system')) && !configOptions(ga).opts.some((w) => w.startsWith('--no-')))) {
+          const from = gitDir === null ? base : gitDir.includes(DYN) || (base === null && !path.isAbsolute(gitDir)) ? null : path.resolve(base ?? cwd, gitDir);
+          if (from === null) { found.unknown.push('the configuration of a repository'); continue; }
+          const own = git(from, 'rev-parse', '--absolute-git-dir');
+          if (own && inGitDir(own.trim())) found.targets.push({ abs: path.join(gitDirs[0], 'config'), shown: '.git/config' });
+        }
+      } else if (!GIT_READS.has(sub)) found.unknown.push(`what git ${shown(sub)} changes`);
     }
   }
   return found;
@@ -4874,8 +5194,8 @@ function psCommands(src, depth = 0, extra = []) {
       }
       i = e; continue;
     }
-    // A method call on a value: (Get-Item a).Delete(), $f.MoveTo(...).
-    if (c === '.' && word !== null && word.t.endsWith(DYN) && /^\.\w+\(/.test(src.slice(i))) {
+    // A method call on a value, or further down it (#632): (Get-Item a).Delete(), $f.MoveTo(...), $h.File.Delete().
+    if (c === '.' && word !== null && word.t.includes(DYN) && /^\.\w+\(/.test(src.slice(i))) {
       extra.push(`what the method call ${/^\.(\w+)/.exec(src.slice(i))[1]}() changes`);
       const open = src.indexOf('(', i);
       const [inner, after] = psBalanced(src, open, '(', ')'); sub(inner); i = after; continue;
@@ -5143,27 +5463,75 @@ function gitCalls(command) {
   }
   return calls;
 }
+// The same calls as the shell runs them: quotes and variables read, a value only the run can tell left as DYN.
+function gitCallsRead(command) {
+  let read;
+  try { read = readings(command); } catch { return []; } // historyCommand has denied a command that cannot be read
+  return read.flatMap((words) => words.flatMap((w, i) => {
+    if (programOf(w) !== 'git') return [];
+    const end = words.indexOf(SEP, i); const own = words.slice(i, end < 0 ? undefined : end);
+    const j = afterGitOptions(own, 0);
+    return j < own.length ? [{ sub: own[j], args: own.slice(j + 1) }] : [];
+  }));
+}
+// #632: a command that writes in the git directory, by the folder and path it reaches there, not by its text: the
+// run's record is kept there, and so is the configuration that names git's hooks.
+function gitDirCommand(command, shell) {
+  if (typeof command !== 'string') return null;
+  const named = 'a command that writes in the git directory';
+  let found;
+  // A command not read to its end is refused, as scope refuses it. PowerShell's reader stops at ordinary commands too
+  // (splatting, a .NET call), so there only one that names the git directory is.
+  try { found = shell === 'powershell' ? psWrites(command) : bashWrites(command); } catch (e) {
+    if (shell !== 'powershell') return `a command the hook could not read (${e?.message ?? e})`;
+    return /\.git(?![\w-])/i.test(command) ? named : null;
+  }
+  const glob = (p) => new RegExp(`^${p.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.').replace(/\[[^\]]*\]?/g, '.')}$`, 'i');
+  const holds = (abs) => {
+    if (inGitDir(abs) || /^\.git(\/|$)/.test(repoRel(abs) ?? '')) return true;
+    const c = canonical(abs);
+    if (gitDirs.some((d) => d.startsWith(`${c}/`))) return true;
+    // A pattern (.g*, .*) is compared with the name it would match in the folder it stands in.
+    const parts = c.split('/'); const k = parts.findIndex((p) => /[*?[]/.test(p));
+    if (k < 0) return false;
+    const re = glob(parts[k]);
+    return (parts[k].startsWith('.') || parts[k].startsWith('[')) && gitDirs.some((d) => {
+      const own = d.split('/'); return parts.slice(0, k).join('/') === own.slice(0, k).join('/') && own.length > k && re.test(own[k]);
+    });
+  };
+  if (found.targets.some((t) => holds(t.abs))) return named;
+  if (!found.unknown.length || shell === 'powershell') return found.unknown.length && /\.git(?![\w-])/i.test(command) ? named : null;
+  // What find or xargs hands on is not named: refused when a word leads into the git directory, or when a find that
+  // starts above it could hand on something kept there.
+  const parsed = shellCommands(command, null, null, 0, {}, true);
+  if (parsed.some((c) => [...c, ...(c.writes ?? [])].some((w) => /(^|[\\/])\.git([\\/]|$)/i.test(w) || (!w.includes(DYN) && !w.startsWith('-') && inGitDir(path.resolve(cwd, w)))))) return named;
+  if (parsed.some((c) => c.includes('rev-parse') && c.some((w) => /^--(absolute-)?git-/.test(w)))) return named;
+  // What a find's tests leave out is not worked out here: started in the folder it means, it needs none.
+  return found.finds.some((r) => r === null || holds(r)) ? 'a find that starts above the git directory and hands what it finds to a command that writes (start it in the folder you mean: find src ...)' : null;
+}
 function treeCommand(command, start) {
   if (typeof command !== 'string') return null;
   const wholesale = (w) => {
-    if (w === '.' || w === '..' || w.endsWith('/') || /[*?[]/.test(w) || w.startsWith(':')) return true;
+    if (w === '.' || w === '..' || w.includes(DYN) || w.endsWith('/') || /[*?[]/.test(w) || w.startsWith(':')) return true;
     try { if (fs.statSync(path.resolve(cwd, w)).isDirectory()) return true; } catch { /* not an existing path */ }
     const rel = repoRel(w);
     return rel !== null && Object.prototype.hasOwnProperty.call(start.dirty, rel);
   };
-  for (const { sub, args } of gitCalls(command)) {
-    if (sub === 'reset' && args.includes('--hard')) return 'git reset --hard';
-    if (sub === 'clean') return 'git clean';
+  for (const { sub, args } of [...gitCalls(command), ...gitCallsRead(command)]) {
+    const reset = sub === 'reset' && ['--hard', '--merge'].find((name) => args.some((a) => longIs(a, name, 3)));
+    if (reset) return `git reset ${reset}`;
+    if (sub === 'reset' && args.some((a) => a.includes(DYN))) return 'git reset with a word known only at run time';
+    if (sub === 'clean' || sub === 'checkout-index' || sub === 'read-tree') return `git ${sub}`;
+    if ((sub === 'checkout' || sub === 'restore') && args.some((a) => longIs(a, '--pathspec-from-file', 13))) return `git ${sub} --pathspec-from-file`;
     let paths = null;
     if (sub === 'checkout' && args.includes('--')) paths = args.slice(args.indexOf('--') + 1);
     else if (sub === 'restore') {
-      if (args.some((a) => a === '--pathspec-from-file' || a.startsWith('--pathspec-from-file='))) return 'git restore --pathspec-from-file';
       const dd = args.indexOf('--');
       if (dd >= 0) paths = args.slice(dd + 1);
       else paths = args.filter((a, k) => !a.startsWith('-') && !['-s', '--source'].includes(args[k - 1]));
     }
     const hit = paths?.find(wholesale);
-    if (hit !== undefined) return sub === 'checkout' ? `git checkout -- ${hit}` : `git restore ${hit}`;
+    if (hit !== undefined) return `git ${sub === 'checkout' ? 'checkout --' : 'restore'} ${hit.replaceAll(DYN, '$(...)')}`;
   }
   return null;
 }
@@ -5465,6 +5833,11 @@ if (mode === 'patch') {
     if (t) {
       deny(`Fast track: ${who} may not run ${t}: it can overwrite or delete files that had uncommitted changes when the run started, which are the developer's work. `
         + 'Restore a file by naming it (git checkout <sha12> -- <file>); never ., a folder or a pattern. If that is not enough, report ESCALATE.');
+    }
+    const g = gitDirCommand(cmd, input.tool_shell);
+    if (g) {
+      deny(`Fast track: ${who} may not run ${g}: the run's record and the repository's configuration are kept there, and the end-of-run check reads them. `
+        + 'Change the working tree only, run the tests, and report DONE, FAILED or ESCALATE.');
     }
     fs.rmSync(path.join(stateDir, 'patch', `${key}.untested.json`), { force: true });
   }

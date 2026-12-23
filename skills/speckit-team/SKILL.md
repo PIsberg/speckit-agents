@@ -49,7 +49,7 @@ and answers, or another agent's full report.
   one edit for every mention (`drop T013 everywhere under specs/004-x/`), which the architect
   greps for itself: a list of lines from your own grep can miss some.
 - spec-auditor: the feature directory.
-- security-reviewer: when in spec state, the feature directory and `spec.md`; when reviewing the result, the feature directory and the command to inspect the diff (`git diff main...HEAD` or `master...HEAD`).
+- security-reviewer: `phase: spec` on a line of its own, the feature directory and `spec.md`; when reviewing the result, `phase: result` on a line of its own, the feature directory and the command to inspect the diff (`git diff main...HEAD` or `master...HEAD`). The hook reads the phase: a PASS counts for the spec only with `phase: spec`.
 - load-tester: the feature directory (`.specify/feature.json` names it) and the command to inspect the diff (`git diff main...HEAD` or `master...HEAD`).
 - test-writer: the round's test task IDs. It ticks them in `tasks.md` itself once they are red:
   do not tell it otherwise. Left unticked, they hold up the gatekeeper and cost an extra
@@ -215,7 +215,7 @@ Agent tool check. Wait only at the two stops below.
    instead of roles.
 
 ## Skill agents
-Only after `--team skill-agents` was typed; the hook's start message says what is and is not enforced, so do not repeat it: add the one-line team notice of `## Team`. Steps 0 to 7 run as written, with no Agent call: each step's launch of a role is one Skill call to `speckit-role-<role>`, with `args` the role's Inputs from `## Handoffs`; never an agent, which the hook denies. Say in one line naming the role what you call, then call it. Run one role at a time, one role per response, never two in one message: the side by side launches of step 4-5 run one after the other, each after the previous role's report, and `--side-by-side` does not apply. The architect revision after product-owner's `Spec:` lines is the same Skill call. A role the user answered a question for, or that goes on in a later turn, is called again: its lane runs from that call. Read the report as the agent's report, the message before your next call; after any role's report, the next Skill call starts its `args` with that report's last line (`VERDICT: PASS`, `RED`, `RESULT: STUB`, `RESULT: GREEN`, `APPROVED`), never an earlier role's; steps 1 to 6 stop where they stop and hold for the user as written. A Stop the hook sends back with `not an error, the hand-on` is the run going on: take the next step, and tell the user nothing failed. `--project <name>`: the block is already in this session from `## Project` step 2; every role follows it as `## No agents` step 1 does, so never paste it into a Skill call's `args`. `--module <names>`: each module's block is in this session from `## Module`; follow a module only while acting as a role it names, and never paste it into a Skill call's `args`. With `--security`, security-reviewer runs at both points, the spec and the result. With `--load-test`, load-tester runs as `speckit-role-load-tester` at step 5b. Count RED yourself: 3 rounds ending `RESULT: RED` in a row go to the user. Run the audit and its verdict before test-writer, implementer and spec-gatekeeper; the hook denies a call until VERDICT: PASS. The hook stops writes outside each role's lane and records spec-auditor's verdict and spec-gatekeeper's word. Nothing runs before it writes: a role calls the Skill before it writes.
+Only after `--team skill-agents` was typed; the hook's start message says what is and is not enforced, so do not repeat it: add the one-line team notice of `## Team`. Steps 0 to 7 run as written, with no Agent call: each step's launch of a role is one Skill call to `speckit-role-<role>`, with `args` the role's Inputs from `## Handoffs`; never an agent, which the hook denies. Say in one line naming the role what you call, then call it. Run one role at a time, one role per response, never two in one message: the side by side launches of step 4-5 run one after the other, each after the previous role's report, and `--side-by-side` does not apply. The architect revision after product-owner's `Spec:` lines is the same Skill call. A role the user answered a question for, or that goes on in a later turn, is called again: its lane runs from that call. Read the report as the agent's report, the message before your next call; after any role's report, the next Skill call starts its `args` with that report's last line (`VERDICT: PASS`, `RED`, `RESULT: STUB`, `RESULT: GREEN`, `APPROVED`), never an earlier role's; steps 1 to 6 stop where they stop and hold for the user as written. A Stop the hook sends back with `not an error, the hand-on` is the run going on: take the next step, and tell the user nothing failed. `--project <name>`: the block is already in this session from `## Project` step 2; every role follows it as `## No agents` step 1 does, so never paste it into a Skill call's `args`. `--module <names>`: each module's block is in this session from `## Module`; follow a module only while acting as a role it names, and never paste it into a Skill call's `args`. With `--security`, security-reviewer runs at both points, the spec and the result. With `--load-test`, load-tester runs as `speckit-role-load-tester` at step 5b. Count RED yourself: 3 rounds ending `RESULT: RED` in a row go to the user. Run the audit and its verdict before test-writer, implementer and spec-gatekeeper; the hook denies a call until VERDICT: PASS. The hook stops writes outside each role's lane and records spec-auditor's verdict, the security review's when it runs, and spec-gatekeeper's word. Nothing runs before it writes: a role calls the Skill before it writes.
 
 ## Hybrid
 Only after `--team hybrid` was typed; the hook's start message says what is and is not enforced, so do not repeat it: add the one-line team notice of `## Team`. product-owner, architect, test-writer and implementer run as `## Skill agents` says: each launch of one is one Skill call to `speckit-role-<role>`, one role per response, and you count its RED. Never launch one of them as an agent: the hook denies it. spec-auditor, spec-gatekeeper, security-reviewer (with `--security`) and load-tester (with `--load-test`) are Agent launches in the foreground, as steps 1 to 6 say without `--team`, with no `Team:` line; the hook denies their role skills. Read a gate's report as the agent's report; its launch closes the writer role before it. A gate's launch prompt starts with the writer role's report's last line (`RESULT: GREEN`, `RED`) on a line of its own, as the next Skill call's `args` would: the hook reads the word there and takes the line out, so the gate never sees it. Side-by-side slices are not built: `--side-by-side` does not apply. `--project <name>`: the writer roles follow the block in this session as in `## Skill agents`; every Agent launch carries the `Project:` line. `--module <names>`: the writer roles follow each module in this session only while acting as a role it names; every Agent launch carries the `Module:` line.
@@ -266,7 +266,7 @@ The constitution is the user's rules: draft them, never decide them.
 **Stop:** the approval in 2. Then go on to step 1 without asking again.
 
 ## 1. Spec: product-owner
-Only when product-owner is in the team; without it, skip this step.
+Only when product-owner is in the team; without it, do only the security review that ends this step, and only when security-reviewer and architect are in the team.
 Launch with the idea. It writes `spec.md` as if each of its questions took the recommended answer, and
 lists them under `## Open Questions`, the spec's last section; relaunch it only on a report that does not
 end `READY FOR PLAN`.
@@ -274,7 +274,6 @@ Then make sure the work is on a feature branch. Spec Kit's git extension creates
 speckit-specify; Spec Kit 1.x installs that extension only with `specify init --extension git`.
 If you are still on main or master, create the branch yourself, named after the feature directory
 (`git switch -c <its basename>`); uncommitted work moves with it.
-If security-reviewer is in the team: launch security-reviewer in the foreground (`run_in_background: false`) with `phase: spec` and the feature directory to review `spec.md`. On FAIL, route CRITICAL and HIGH findings to product-owner (or to the user if product-owner is absent), a contested finding as in step 3, then relaunch security-reviewer. After two FAILs, hand the findings to the user. On PASS, proceed to the spec review stop.
 **Stop:** one stop for the questions and the spec. With `--yes` (## Team), this stop takes every recommended answer and the approval without asking. Relay the questions with AskUserQuestion,
 product-owner's options as it listed them, recommended first, and ask in the same call whether the
 user approves `spec.md` as written; with no question, the stop is the spec review alone. When every
@@ -287,6 +286,8 @@ Only an explicit approval of `spec.md` ends the stop. Then commit it, and the co
 wrote it, on that branch, in the message that launches the architect: Claude Code runs the calls of
 one message in order, so the commit lands before the architect starts and needs no request of its
 own, which would re-read your whole context.
+If security-reviewer is in the team: after that approval (without product-owner, before the architect), launch security-reviewer in the foreground (`run_in_background: false`) with `phase: spec` and the feature directory, so it reviews `spec.md` with the answers in it; the commit then goes in the message that launches it. On FAIL, route CRITICAL and HIGH findings to product-owner (or to the user if product-owner is absent), a contested finding as in step 3, repeat the stop on the revision, saying what the findings changed (with `--yes`, take it as the first), then relaunch security-reviewer. After two FAILs, hand the findings to the user. On PASS, launch the architect.
+The hook refuses the architect while `spec.md` differs from the text that passed: after a later change to it (a decision's `Spec:` line, an audit fix), relaunch security-reviewer before you relaunch the architect.
 
 ## 2. Plan and tasks: architect
 Only when architect is in the team; without it, skip this step.
@@ -425,6 +426,7 @@ A task still unticked then (a final test run, a docs task no round took), limite
 roles' tasks, is one more round: launch
 implementer for it, never `last round` (spec-gatekeeper runs the suite again), and verify after its GREEN. Hand to the user only a task no
 agent can do. A test-first reason (code committed before its tests) is history no role can change: hand it to the user.
+A gate the report gives as `not run, CI only` is no REJECTED reason: step 7 settles it.
 On REJECTED, route each other reason to test-writer or implementer, whichever is chosen (a reason for a
 role not chosen goes to the user) (an implementer then
 without `last round`), then re-run spec-gatekeeper. A reason owned by the main session, gates run on
@@ -440,6 +442,10 @@ If security-reviewer is in the team: after spec-gatekeeper verification (or afte
 
 ## 7. Hand over
 Open the PR per the git rules in CLAUDE.md (do not merge), and watch CI until it is green.
+A failed check does not reopen the spec: when it contradicts `spec.md` (the request, where there is none), an answer `--yes` took
+included, revise no spec, plan or task file, push nothing, and name the line and the check that disagree, for the user to decide.
+A gate spec-gatekeeper gave as `not run, CI only` is settled here: supply what it waited for (a changelog line with the
+pull request's number, in a commit of its own), and the run is not done until that check is green. Its failure is routed as a REJECTED reason is in step 6.
 Report the active project and modules (when one was active), the roles that ran with each one's verdict (including security-reviewer and load-tester when opted in; load-tester not asked for gets no skipped row), a row for each other absent role as skipped, the stash of an accepted load-test FAIL (the load tests it holds and how to restore them), the
 unticked tasks and anything still open. In a run with implementer, no active feature and on main or
 master, say the retry limit was the skill's count, not the hook's.

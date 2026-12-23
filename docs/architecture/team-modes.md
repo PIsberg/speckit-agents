@@ -11,7 +11,7 @@ Typed as `/speckit-team --team skill-agents <request>`, the eight team roles (ev
 as installed skills (`speckit-role-<role>`, generated from the agents) and no agent is launched. The
 hook keeps a role record from the role's Skill call to the end of that turn (its Stop, or the next
 `prompt_id`): `scope role` limits its writes,
-`lane role` checks its changes, records spec-auditor's verdict and spec-gatekeeper's word, and sends
+`lane role` checks its changes, records spec-auditor's and security-reviewer's verdicts and spec-gatekeeper's word, and sends
 back once a Stop on a report the pipeline goes on from (`VERDICT: PASS`, `RESULT: STUB`, `RED`,
 `RESULT: GREEN`, #261; a first `VERDICT: FAIL`, `REJECTED`, `FIXED`, a `RESULT: RED` under the limit,
 #332), and the
